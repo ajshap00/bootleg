@@ -1,0 +1,182 @@
+# Bootleg API contract
+
+Source of truth for backend and frontend. Shared TypeScript shapes live in
+`frontend/src/api/types.ts`; backend Pydantic response models must serialize to
+exactly those shapes (camelCase JSON keys).
+
+## Ground rules
+
+- All endpoints are under `/api`. In production FastAPI also serves `frontend/dist`
+  at `/` (SPA fallback to `index.html` for non-`/api` paths). In dev, Vite proxies
+  `/api` to `http://127.0.0.1:8000`. Same origin always, so the `<audio>` element and
+  `<img>` tags send the session cookie.
+- Auth: cookie `bootleg_session` (random token, stored hashed in `sessions` table),
+  `HttpOnly`, `SameSite=Lax`, `Max-Age` 1 year, `Secure` only when env
+  `BOOTLEG_SECURE_COOKIE=1`. Every endpoint except `POST /api/auth/login` and
+  `GET /api/health` requires a session (401 otherwise). `/api/stream` and `/api/img`
+  also require it.
+- Errors: JSON `{"error": "<code>", "message": "<human text>"}` with a proper status.
+  Extraction failures use code `extraction_failed` (status 502) and the message
+  mentions `pip install -U yt-dlp`.
+- Durations and positions are seconds (float allowed). Timestamps are ISO 8601 UTC.
+- All artwork URLs returned by the API are already rewritten to
+  `/api/img?u=<urlencoded original>` so the frontend can read pixels (dynamic color)
+  without CORS problems. Pick the largest available thumbnail (≥ 544px when possible).
+
+## Track identity
+
+`Track.id` is the stable key used everywhere (likes, playlists, history, resume):
+- normal track: `id = videoId`
+- mixtape segment: `id = "<parentVideoId>@<segmentStart as integer seconds>"`,
+  `videoId = parentVideoId`, `segmentStart`/`segmentEnd` set.
+
+When a client sends a Track to the backend (like, add to playlist, history), it sends
+the full Track object; the backend upserts it into the `tracks` table by `id`.
+
+## YouTube access
+
+Only `backend/app/youtube_service.py` imports `ytmusicapi` or `yt_dlp`.
+yt-dlp options: `format: "bestaudio[ext=m4a]/bestaudio"` (m4a/AAC for Safari),
+`js_runtimes: {"node": {}}`, requires the `yt-dlp-ejs` package and Node.js on PATH.
+Blocking calls run in a threadpool (`run_in_threadpool` / `anyio.to_thread`).
+
+## Endpoints
+
+### Health / auth / users
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/health | – | `{ok: true, ytdlpVersion}` |
+| POST | /api/auth/login | `{username, password}` | `User` + sets cookie |
+| POST | /api/auth/logout | – | `{ok: true}` clears cookie |
+| GET | /api/auth/me | – | `User` |
+| GET | /api/users | – | `User[]` (all users, for sharing) |
+| POST | /api/admin/users | `{username, password}` | `User` (admin only) |
+| POST | /api/admin/update-ytdlp | – | `{ok, before, after, output}` (admin only; runs `pip install -U yt-dlp yt-dlp-ejs` in the current interpreter) |
+
+First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]`
+(prompts for password), `python -m app.manage update-ytdlp`.
+
+### Catalog
+| Method | Path | Response |
+|---|---|---|
+| GET | /api/search?q= | `SearchResults` |
+| GET | /api/search/suggest?q= | `string[]` |
+| GET | /api/artist/{browseId} | `ArtistPage` |
+| GET | /api/album/{browseId} | `AlbumPage` |
+| GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`) |
+| GET | /api/track/{videoId} | `Track` |
+| GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay) |
+| GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` first for synced, then ytmusicapi lyrics, else 404) |
+
+Search runs YT Music (`ytmusicapi.search`) and plain YouTube (`yt-dlp` `ytsearch20:`)
+concurrently. `youtube` results exclude videoIds already in `songs`. Cache search,
+artist, album responses in memory for 10 minutes.
+
+### Stream + images
+| Method | Path | Notes |
+|---|---|---|
+| GET/HEAD | /api/stream/{videoId} | Relays audio. Full `Range` support: forwards the client's Range upstream, returns 206 with `Content-Range`, `Content-Length`, `Accept-Ranges: bytes`, correct `Content-Type` (`audio/mp4` for m4a). No Range: 200 with full length. Must answer Safari's `bytes=0-1` probe correctly. Resolved URLs cached in memory until `expire` query param minus 5 min; on upstream 403/410 re-resolve once and retry. Stream with an `httpx.AsyncClient`, chunked, close upstream when the client disconnects. |
+| POST | /api/stream/{videoId}/prepare | Resolves and caches the URL ahead of time. `{ok: true}` |
+| GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`. Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
+
+### Mixtape mode
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/mixtape/{videoId} | – | `Mixtape` |
+| PUT | /api/mixtape/{videoId} | `{entries: MixtapeEntry[]}` | `Mixtape` (source `"manual"`, saved per instance, shared by all users) |
+| DELETE | /api/mixtape/{videoId} | – | `Mixtape` (drops manual edit, re-detects) |
+
+Detection order: saved manual edit, yt-dlp `chapters`, description timestamps
+(`0:00 Intro`, `03:45 - Track Name`, `1. Track Name 0:00`, `[1:02:03] Name`, `Name (4:10)`),
+else `source: "none"` with an empty tracklist. Segment end = next start, last = video
+duration. Ignore parse results with fewer than 2 entries or non-increasing starts.
+Entry titles go through the same title cleaner; `"Artist - Title"` splits into artist/title.
+
+### Library (per user)
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/library/likes | – | `Track[]` (newest first) |
+| PUT | /api/library/likes | `Track` | `{ok}` |
+| DELETE | /api/library/likes/{trackId} | – | `{ok}` |
+| GET | /api/library/like-ids | – | `string[]` (all liked track ids, for fast heart state) |
+| GET | /api/library/albums | – | `AlbumSummary[]` |
+| PUT | /api/library/albums | `AlbumSummary` | `{ok}` |
+| DELETE | /api/library/albums/{browseId} | – | `{ok}` |
+| GET | /api/library/artists | – | `ArtistSummary[]` |
+| PUT | /api/library/artists | `ArtistSummary` | `{ok}` |
+| DELETE | /api/library/artists/{browseId} | – | `{ok}` |
+
+### Playlists (per user)
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/playlists | – | `PlaylistSummary[]` |
+| POST | /api/playlists | `{name, tracks?: Track[]}` | `Playlist` |
+| GET | /api/playlists/{id} | – | `Playlist` |
+| PATCH | /api/playlists/{id} | `{name?}` | `Playlist` |
+| DELETE | /api/playlists/{id} | – | `{ok}` |
+| POST | /api/playlists/{id}/tracks | `{tracks: Track[], position?: number}` | `Playlist` |
+| DELETE | /api/playlists/{id}/tracks/{entryId} | – | `Playlist` |
+| PUT | /api/playlists/{id}/order | `{entryIds: number[]}` | `Playlist` |
+| POST | /api/playlists/{id}/cover | multipart `file` (jpg/png/webp ≤ 5 MB) | `Playlist` |
+| DELETE | /api/playlists/{id}/cover | – | `Playlist` (back to mosaic) |
+
+`PlaylistSummary.mosaic` = artwork of the first 4 distinct-artwork tracks.
+
+### History, resume, stats
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | /api/history | `{track: Track, position?: number}` | `{ok}` (client posts once a track has played ≥ 30 s or ended) |
+| GET | /api/history?limit=100 | – | `HistoryEntry[]` (newest first) |
+| GET | /api/resume/{trackId} | – | `{position: number \| null}` |
+| PUT | /api/resume/{trackId} | `{position}` | `{ok}` (client sends for tracks > 600 s, every 10 s and on pause; position 0 clears) |
+| GET | /api/stats?days=30 | – | `Stats` |
+
+### Imports
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | /api/import/youtube | `{url}` (YT or YT Music playlist URL) | `Playlist` (created for the user) |
+| POST | /api/import/spotify | multipart `file` (Exportify CSV) | `SpotifyImportPreview` |
+| POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
+
+Spotify matching: for each CSV row search YT Music songs with `"<track> <first artist>"`;
+confidence 0–1 from normalized title similarity, artist match and duration delta
+(±3 s full credit, > 20 s heavy penalty). `confidence < 0.7` means it needs review. Run
+at most 4 searches concurrently.
+
+### Sharing
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | /api/shares | `{toUserId, kind: "track" \| "playlist", track?: Track, playlistId?: number, message?}` | `Share` |
+| GET | /api/shares | – | `Share[]` (inbox, newest first) |
+| POST | /api/shares/{id}/seen | – | `{ok}` |
+
+A shared playlist is copied into the recipient's playlists when they open it via
+`POST /api/shares/{id}/accept` → `Playlist`.
+
+## Title cleaning and labels (`backend/app/titles.py`, pure functions, unit tested)
+
+`clean_title(raw, channel) -> (title, artist)`: strip `[Official Video]`, `(Official Music Video)`,
+`(Official Audio)`, `(Lyrics)`, `(Lyric Video)`, `HD`, `HQ`, `4K`, `(Visualizer)`, `| ...` trailers,
+emoji clutter, repeated whitespace; split `"Artist - Title"` / `"Artist – Title"`; strip
+` - Topic` and `VEVO` from channel names; keep `feat.` credits in the title.
+
+`detect_labels(title, channel, description, duration, is_ytmusic_song) -> Label[]`:
+`official` (YT Music song/album track, VEVO or `- Topic` channel, "official" in title),
+`mixtape` ("mixtape" / "full tape" or duration > 20 min with tracklist),
+`live`, `remix`, `sped_up`, `slowed` ("slowed", "reverb"), `fan_made` ("fan made", "unreleased edit", "AI"),
+`leak` ("leak", "unreleased", "snippet", "CDQ"). Word-boundary regexes, case-insensitive.
+
+## Player and platform decisions
+
+- One persistent `<audio>` element owns playback (iOS lock-screen requirement). In
+  `ended`, swap `src` and call `play()` synchronously. Next one or two tracks are
+  `POST /prepare`d when a track starts.
+- Mixtape segments: the engine plays the parent stream and watches `timeupdate`; at
+  `segmentEnd` it advances. When the next track is the adjacent segment of the same
+  `videoId` it only updates the current track (no `src` swap). Position, duration,
+  scrubbing and Media Session `setPositionState` are segment-relative.
+- Crossfade (0–12 s) uses a second `<audio>` element and only runs on desktop
+  (not iOS / standalone PWA). The setting shows "Not available on iPhone" there. Gapless
+  everywhere comes from pre-resolved URLs plus the synchronous swap.
+- No service worker dependency (plain HTTP over a Tailscale IP is not a secure context).
+  The manifest and apple meta tags are enough for Add to Home Screen.

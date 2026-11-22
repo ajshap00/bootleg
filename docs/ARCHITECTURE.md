@@ -1,0 +1,135 @@
+# Bootleg architecture
+
+Companion to `docs/API.md` (wire contract) and `frontend/src/api/types.ts` (shared shapes).
+This file fixes module boundaries, state ownership and which files each phase owns, so
+parallel builders never edit the same file.
+
+## Shapes considered
+
+- **A. Layered** (backend `routers/ services/ repos/`, frontend `components/ hooks/ pages/`).
+  Every feature touches every layer, so parallel builders collide on shared folders and
+  barrel files.
+- **B. Feature modules on a small core** (chosen). Backend: a core of pure or isolated
+  modules (`youtube_service`, `titles`, `mixtape_parse`, `stream`, `db`) plus one router
+  file per feature. Frontend: `features/<name>/` folders on top of a shared `ui/` kit,
+  `design/` tokens and `api/` client. A builder owns whole folders. Cross-feature
+  dependencies go only through `api/`, `ui/`, `design/` and the player store's public actions.
+
+## Backend (`backend/app/`)
+
+| Module | Owns | Notes |
+|---|---|---|
+| `config.py` | settings from env (`BOOTLEG_DB`, `BOOTLEG_DATA_DIR`, `BOOTLEG_SECURE_COOKIE`, `BOOTLEG_HOST`, `BOOTLEG_PORT`, `BOOTLEG_FRONTEND_DIST`) | pydantic-settings or plain `os.environ` |
+| `db.py` | engine, `get_session` dependency, `init_db()` | SQLite, WAL mode |
+| `models.py` | all SQLModel tables | single file, schema owner |
+| `schemas.py` | Pydantic response/request models (camelCase aliases) matching `types.ts` | single owner of the wire shapes |
+| `auth.py` | password hashing (argon2), sessions, `current_user` / `admin_user` deps, `/api/auth/*`, `/api/users`, `/api/admin/*` router | |
+| `youtube_service.py` | **only** module importing `ytmusicapi` / `yt_dlp`. search, artist, album, playlist, track, related, lyrics(ytmusic), stream URL resolve, video info (chapters, description), playlist import fetch | returns `schemas` objects; raises `ExtractionError` |
+| `titles.py` | `clean_title`, `detect_labels` | pure, unit tested |
+| `mixtape_parse.py` | `parse_timestamps(description, duration) -> list[MixtapeEntry]`, `entries_to_tracks` | pure, unit tested |
+| `stream.py` | URL cache with expiry, Range relay, `/api/stream/*`, `/api/img*` router | httpx.AsyncClient on app lifespan |
+| `lyrics.py` | LRCLIB client + fallback to youtube_service | |
+| `routers/catalog.py` | search, suggest, artist, album, ytplaylist, track, related, lyrics | TTL cache helper lives in `cache.py` |
+| `routers/library.py` | likes, saved albums/artists | |
+| `routers/playlists.py` | playlist CRUD, covers | |
+| `routers/history.py` | history, resume, stats | |
+| `routers/mixtape.py` | mixtape GET/PUT/DELETE | |
+| `routers/imports.py` | YouTube + Spotify CSV import | |
+| `routers/shares.py` | shares | |
+| `main.py` | app factory, lifespan, error handlers, router include, SPA static serving | |
+| `manage.py` | CLI: `adduser`, `update-ytdlp` | |
+| `tests/` | pytest: titles, mixtape_parse, stream range (mock upstream), auth, playlists | |
+
+## Frontend (`frontend/src/`)
+
+```
+main.tsx, App.tsx            app bootstrap, providers, router
+design/tokens.ts             colors, spacing, radii, type scale, springs, durations (single source)
+design/tokens.css            CSS variables generated from / mirroring tokens.ts; Tailwind theme reads these
+design/motion.ts             shared spring presets, reduced-motion helpers, page transition variants
+api/types.ts                 shared shapes (contract)
+api/client.ts                fetch wrapper, ApiError, 401 → login redirect
+api/queries.ts               TanStack Query keys + hooks for every GET (one place)
+api/mutations.ts             optimistic mutations (like, playlist edits, queue-independent)
+ui/                          stateless kit: Button, IconButton, Pressable, Artwork (fade-in,
+                             reserved aspect), Skeleton*, Sheet, ContextMenu, Toast host,
+                             SwipeRow, VirtualList, CollapsingHeader, LabelChip, Icons
+layout/                      AppShell, Sidebar (desktop), TabBar (mobile), PageTransition,
+                             RightPanel, scroll restoration
+player/
+  store.ts                   Zustand: queue, context, nextUp, index, shuffle, repeat,
+                             volume, autoplay, crossfade, desired isPlaying. ALL playback
+                             commands are actions here (play(tracks, i, context), next,
+                             prev, seek, playNext, addToQueue, reorder, remove…)
+  progress.ts                tiny separate store: position, duration, buffered (high-freq,
+                             subscribed only by progress UI)
+  engine.ts                  singleton owning the one <audio> element (+ desktop crossfade
+                             element). Subscribes to store, performs effects, segment logic,
+                             synchronous ended→swap, prefetch /prepare, error→skip+toast,
+                             history + resume reporting
+  mediaSession.ts            Media Session metadata/handlers/positionState
+  color.ts                   dominant color extraction from artwork, cached per url
+  MiniPlayer.tsx, PlayerBar.tsx (desktop), NowPlaying.tsx (full screen, swipe dismiss),
+  Queue.tsx, Scrubber.tsx, VolumeControl.tsx
+features/
+  search/                    Search page, search-as-you-type, recent searches, result groups
+  artist/                    Artist page
+  album/                     Album + YT playlist page (shared AlbumView)
+  library/                   Library, liked songs, saved albums/artists, recently played
+  playlists/                 Playlist page, picker sheet, create/rename/cover/reorder
+  auth/                      Login page, session gate
+  mixtape/                   Mixtape page + tracklist editor
+  lyrics/                    Synced lyrics panel (used by NowPlaying + RightPanel)
+  settings/                  Settings (crossfade, autoplay, sleep timer, account, admin)
+  palette/                   Cmd/Ctrl+K command palette, shortcuts, ? cheat sheet
+  imports/                   YouTube URL + Spotify CSV import with review screen
+  stats/                     History + stats views
+  shares/                    Share sheet + inbox
+  tracks/                    TrackRow, TrackList, track context menu / swipe actions
+                             (shared by every list; uses player actions + mutations)
+```
+
+### State ownership (one owner each)
+
+- Playback intent (queue, current index, shuffle, repeat, volume, desired playing):
+  `player/store.ts`. UI never touches the `<audio>` element.
+- Actual media state (position, duration, buffering, real playing/paused): written only by
+  `engine.ts` into `progress.ts` / store status fields.
+- Server data: TanStack Query cache. Optimistic writes only through `api/mutations.ts`.
+- Liked state: the `like-ids` query (a `Set`), toggled optimistically.
+- Route + scroll: React Router plus `layout/` scroll restoration keyed by location.
+- Settings (crossfade, autoplay, recent searches): Zustand `persist` (localStorage), inside
+  the store that uses them.
+
+### Routes
+
+`/` home (recently played, quick picks from history, shares inbox teaser) · `/search` ·
+`/artist/:id` · `/album/:id` · `/ytplaylist/:id` · `/playlist/:id` · `/mixtape/:videoId` ·
+`/library` (+ `/library/liked`, `/library/albums`, `/library/artists`, `/library/history`) ·
+`/stats` · `/import` · `/settings` · `/login`. Now Playing is an overlay, not a route.
+
+### Shared-element transitions
+
+`layoutId` naming: `art-album-<browseId>`, `art-playlist-<id>`, `art-artist-<browseId>`,
+`art-mixtape-<videoId>`, and `art-nowplaying` between MiniPlayer and NowPlaying. Wrap the
+shell in one `LayoutGroup`.
+
+## Phase ownership (parallel builders must stay inside their files)
+
+| Phase | Builders (parallel) and owned paths |
+|---|---|
+| 1 Backend foundation | B1: `backend/` (whole backend incl. all routers — the backend is one coherent owner; frontend never touches it) |
+| 2 Shell + design | F1: `frontend/` scaffold, `design/`, `ui/`, `layout/`, `api/client.ts`, `App.tsx`, PWA files. Runs alongside B1. |
+| 3 Player | F2: `player/` + `features/tracks/` (minimal TrackRow) |
+| 4 Catalog pages | parallel: `features/search/` · `features/artist/` + `features/album/` · `api/queries.ts` owned by phase lead (written first) |
+| 5 Library/auth | parallel: `features/auth/` + `features/library/` · `features/playlists/` · `api/mutations.ts` written first |
+| 6 Mixtape | `features/mixtape/` |
+| 7 QoL | parallel: `features/lyrics/` · `features/palette/` + `features/settings/` (sleep timer UI) · `features/imports/` + `features/stats/` + `features/shares/` |
+| 8 Polish | reviewer-driven fixes, any file, serialized |
+
+Rule: a builder that needs a change in a file it does not own reports it instead of editing.
+The phase lead applies cross-cutting edits (router table in `App.tsx`, nav links, query hooks).
+
+## Accepted deviations
+
+(none yet — record here with who accepted)

@@ -1,0 +1,202 @@
+// Shared API shapes. Must match docs/API.md and the backend's response models.
+
+export type Source = 'ytmusic' | 'youtube';
+
+export type Label =
+  | 'official'
+  | 'mixtape'
+  | 'live'
+  | 'remix'
+  | 'sped_up'
+  | 'slowed'
+  | 'fan_made'
+  | 'leak';
+
+export interface Track {
+  /** videoId, or `${parentVideoId}@${segmentStart}` for mixtape segments */
+  id: string;
+  videoId: string;
+  source: Source;
+  title: string; // cleaned display title
+  originalTitle: string;
+  artist: string;
+  artistId?: string | null;
+  album?: string | null;
+  albumId?: string | null;
+  duration: number; // seconds (segment length for segments)
+  artworkUrl?: string | null; // already proxied: /api/img?u=...
+  labels: Label[];
+  segmentStart?: number | null;
+  segmentEnd?: number | null;
+  parentVideoId?: string | null;
+}
+
+export interface User {
+  id: number;
+  username: string;
+  isAdmin: boolean;
+}
+
+export interface AlbumSummary {
+  browseId: string;
+  title: string;
+  artist: string;
+  year?: string | null;
+  artworkUrl?: string | null;
+  kind: 'album' | 'single' | 'ep' | 'playlist' | 'mixtape';
+}
+
+export interface ArtistSummary {
+  browseId: string;
+  name: string;
+  artworkUrl?: string | null;
+  subscribers?: string | null;
+}
+
+export interface YtPlaylistSummary {
+  playlistId: string;
+  title: string;
+  author?: string | null;
+  artworkUrl?: string | null;
+  count?: string | null;
+}
+
+export type TopResult =
+  | { type: 'track'; track: Track }
+  | { type: 'album'; album: AlbumSummary }
+  | { type: 'artist'; artist: ArtistSummary }
+  | { type: 'playlist'; playlist: YtPlaylistSummary };
+
+export interface SearchResults {
+  query: string;
+  top: TopResult | null;
+  songs: Track[];
+  albums: AlbumSummary[];
+  artists: ArtistSummary[];
+  playlists: YtPlaylistSummary[];
+  /** plain-YouTube results: mixtapes, fan uploads, live versions */
+  youtube: Track[];
+}
+
+export interface ArtistPage {
+  browseId: string;
+  name: string;
+  description?: string | null;
+  headerUrl?: string | null;
+  artworkUrl?: string | null;
+  subscribers?: string | null;
+  topSongs: Track[];
+  albums: AlbumSummary[];
+  singles: AlbumSummary[];
+  /** unofficial material found via plain YouTube search for the artist */
+  fromYoutube: Track[];
+}
+
+export interface AlbumPage {
+  browseId: string; // albumId or playlistId
+  kind: AlbumSummary['kind'];
+  title: string;
+  artist: string;
+  artistId?: string | null;
+  year?: string | null;
+  artworkUrl?: string | null;
+  description?: string | null;
+  trackCount: number;
+  duration: number;
+  tracks: Track[];
+}
+
+export interface LyricLine {
+  t: number; // seconds
+  text: string;
+}
+
+export interface Lyrics {
+  synced: LyricLine[] | null;
+  plain: string | null;
+  source: 'lrclib' | 'ytmusic';
+}
+
+export interface MixtapeEntry {
+  title: string;
+  artist?: string | null;
+  start: number; // seconds into the parent video
+}
+
+export interface Mixtape {
+  videoId: string;
+  title: string; // cleaned video title
+  artist: string; // uploader / detected artist
+  artworkUrl?: string | null;
+  duration: number;
+  source: 'manual' | 'chapters' | 'description' | 'none';
+  entries: MixtapeEntry[];
+  /** entries expanded into playable segment tracks */
+  tracks: Track[];
+}
+
+export interface PlaylistSummary {
+  id: number;
+  name: string;
+  trackCount: number;
+  coverUrl?: string | null; // custom cover if uploaded
+  mosaic: string[]; // up to 4 artwork urls
+  updatedAt: string;
+}
+
+export interface PlaylistEntry {
+  entryId: number;
+  position: number;
+  addedAt: string;
+  track: Track;
+}
+
+export interface Playlist extends PlaylistSummary {
+  entries: PlaylistEntry[];
+  duration: number;
+}
+
+export interface HistoryEntry {
+  id: number;
+  playedAt: string;
+  position?: number | null;
+  track: Track;
+}
+
+export interface Stats {
+  days: number;
+  totalPlays: number;
+  totalSeconds: number;
+  topArtists: { artist: string; plays: number; artworkUrl?: string | null }[];
+  topTracks: { track: Track; plays: number }[];
+}
+
+export interface SpotifyMatch {
+  row: number;
+  query: { title: string; artist: string; album?: string | null; duration?: number | null };
+  match: Track | null;
+  alternatives: Track[];
+  confidence: number; // 0..1
+  needsReview: boolean; // confidence < 0.7
+}
+
+export interface SpotifyImportPreview {
+  name: string; // from CSV filename
+  matches: SpotifyMatch[];
+}
+
+export interface Share {
+  id: number;
+  from: User;
+  kind: 'track' | 'playlist';
+  track?: Track | null;
+  playlist?: PlaylistSummary | null;
+  message?: string | null;
+  createdAt: string;
+  seen: boolean;
+}
+
+export interface ApiError {
+  error: string;
+  message: string;
+}
