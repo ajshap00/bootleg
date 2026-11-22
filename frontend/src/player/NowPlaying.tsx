@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import type { PanInfo } from 'motion/react';
@@ -11,6 +10,7 @@ import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { Sheet } from '../ui/Sheet';
 import { LikeButton } from '../features/tracks/LikeButton';
+import { LyricsView } from '../features/lyrics';
 import { pickerStore } from '../features/playlists/pickerStore';
 import { useArtworkColors } from './color';
 import type { ArtworkColors } from './color';
@@ -18,6 +18,7 @@ import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } 
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
+import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
 import { usePlayerStore } from './store';
 
 const DISMISS_OFFSET = 130;
@@ -63,19 +64,14 @@ function GradientBackground() {
   );
 }
 
-export interface NowPlayingProps {
-  /** Lyrics view, supplied by the lyrics phase. The lyrics button only shows when set. */
-  lyrics?: ReactNode;
-}
-
 /** Full-screen overlay. Opened from the mini player or bar; swipe down to dismiss. */
-export function NowPlaying({ lyrics }: NowPlayingProps) {
+export function NowPlaying() {
   const open = useNowPlayingUi((s) => s.open);
   const current = usePlayerStore((s) => s.current);
-  return createPortal(<AnimatePresence>{open && current && <Overlay lyrics={lyrics} />}</AnimatePresence>, document.body);
+  return createPortal(<AnimatePresence>{open && current && <Overlay />}</AnimatePresence>, document.body);
 }
 
-function Overlay({ lyrics }: NowPlayingProps) {
+function Overlay() {
   const setOpen = useNowPlayingUi((s) => s.setOpen);
   const track = usePlayerStore((s) => s.current?.track);
   const playing = usePlayerStore((s) => s.playing);
@@ -84,6 +80,7 @@ function Overlay({ lyrics }: NowPlayingProps) {
   const controls = useDragControls();
   const [view, setView] = useState<View>('art');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [sleepOpen, setSleepOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
@@ -130,31 +127,47 @@ function Overlay({ lyrics }: NowPlayingProps) {
           <span className="size-11" />
         </div>
 
-        {view === 'art' ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center py-4" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
+        <AnimatePresence mode="wait" initial={false}>
+          {view === 'art' ? (
             <motion.div
-              animate={{ scale: playing ? 1 : 0.86 }}
-              transition={reduce ? fadeFast : springs.smooth}
-              style={{ width: 'min(100%, calc(100dvh - 24rem), 26rem)' }}
-              className="aspect-square shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
+              key="art"
+              className="flex min-h-0 flex-1 items-center justify-center py-4"
+              onPointerDown={startDrag}
+              style={{ touchAction: 'none' }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: fadeFast }}
+              exit={{ opacity: 0, transition: fadeFast }}
             >
-              <Artwork src={track.artworkUrl} shape="lg" layoutId="art-nowplaying" className="size-full" priority />
+              <motion.div
+                animate={{ scale: playing ? 1 : 0.86 }}
+                transition={reduce ? fadeFast : springs.smooth}
+                style={{ width: 'min(100%, calc(100dvh - 24rem), 26rem)' }}
+                className="aspect-square shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
+              >
+                <Artwork src={track.artworkUrl} shape="lg" layoutId="art-nowplaying" className="size-full" priority />
+              </motion.div>
             </motion.div>
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col pt-3">
-            <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
-              <Artwork src={track.artworkUrl} shape="sm" size={52} layoutId="art-nowplaying" priority />
-              <div className="min-w-0">
-                <div className="truncate text-body font-bold text-fg">{track.title}</div>
-                <div className="truncate text-caption text-fg-2">{track.artist}</div>
+          ) : (
+            <motion.div
+              key={view}
+              className="flex min-h-0 flex-1 flex-col pt-3"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1, transition: fadeFast }}
+              exit={{ opacity: 0, transition: fadeFast }}
+            >
+              <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
+                <Artwork src={track.artworkUrl} shape="sm" size={52} priority />
+                <div className="min-w-0">
+                  <div className="truncate text-body font-bold text-fg">{track.title}</div>
+                  <div className="truncate text-caption text-fg-2">{track.artist}</div>
+                </div>
               </div>
-            </div>
-            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-elevated/90">
-              {view === 'queue' ? <Queue rowBg="bg-elevated" /> : <div className="h-full overflow-y-auto">{lyrics}</div>}
-            </div>
-          </div>
-        )}
+              <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-elevated/90">
+                {view === 'queue' ? <Queue rowBg="bg-elevated" /> : <LyricsView />}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <motion.div
           className="shrink-0 pt-3 pb-4"
@@ -184,11 +197,8 @@ function Overlay({ lyrics }: NowPlayingProps) {
             <RepeatButton />
           </div>
           <div className="mt-2 flex items-center justify-between">
-            {lyrics ? (
-              <IconButton icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
-            ) : (
-              <span className="size-11" />
-            )}
+            <IconButton icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
+            <SleepIndicator />
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
               <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
@@ -212,7 +222,18 @@ function Overlay({ lyrics }: NowPlayingProps) {
               Add to playlist…
             </Pressable>
           </li>
+          <li>
+            <SleepRow
+              onClick={() => {
+                setMoreOpen(false);
+                setSleepOpen(true);
+              }}
+            />
+          </li>
         </ul>
+      </Sheet>
+      <Sheet open={sleepOpen} onClose={() => setSleepOpen(false)} title="Sleep timer">
+        <SleepTimerPicker onDone={() => setSleepOpen(false)} />
       </Sheet>
     </motion.div>
   );

@@ -12,6 +12,11 @@ import { HomePage } from './features/home';
 import { HistoryPage, LibraryPage, LikedSongsPage, SavedAlbumsPage, SavedArtistsPage } from './features/library';
 import { PlaylistPage, PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
 import { SettingsPage } from './features/settings';
+import { MixtapePage } from './features/mixtape';
+import { ImportPage } from './features/imports';
+import { StatsPage } from './features/stats';
+import { SharesPage, ShareHost } from './features/shares';
+import { PaletteHost } from './features/palette';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -30,6 +35,8 @@ function ShellWithPlaylists() {
     <>
       <AppShell sidebarPlaylists={<SidebarPlaylists />} />
       <PlaylistPickerHost />
+      <PaletteHost />
+      <ShareHost />
     </>
   );
 }
@@ -48,14 +55,15 @@ const router = createBrowserRouter([
       { path: '/album/:id', element: <AlbumPage /> },
       { path: '/ytplaylist/:id', element: <YtPlaylistPage /> },
       { path: '/playlist/:id', element: <PlaylistPage /> },
-      { path: '/mixtape/:videoId', element: <Placeholder title="Mixtape" variant="detail" /> },
+      { path: '/mixtape/:videoId', element: <MixtapePage /> },
       { path: '/library', element: <LibraryPage /> },
       { path: '/library/liked', element: <LikedSongsPage /> },
       { path: '/library/albums', element: <SavedAlbumsPage /> },
       { path: '/library/artists', element: <SavedArtistsPage /> },
       { path: '/library/history', element: <HistoryPage /> },
-      { path: '/stats', element: <Placeholder title="Stats" variant="empty" icon="clock" /> },
-      { path: '/import', element: <Placeholder title="Import" variant="empty" icon="plus" /> },
+      { path: '/stats', element: <StatsPage /> },
+      { path: '/import', element: <ImportPage /> },
+      { path: '/shares', element: <SharesPage /> },
       { path: '/settings', element: <SettingsPage /> },
       { path: '*', element: <Placeholder title="Not found" variant="empty" icon="search" description="That page does not exist." /> },
         ],

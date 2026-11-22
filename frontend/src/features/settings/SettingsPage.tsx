@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { fade } from '../../design/motion';
 import { crossfadeAvailable } from '../../player/engine';
+import { SleepTimerPicker } from '../../player/SleepTimerControls';
 import { usePlayerStore } from '../../player/store';
 import { Button } from '../../ui/Button';
 import { useLogout, useMe } from '../auth';
@@ -62,6 +63,10 @@ export function SettingsPage() {
             disabled={!canCrossfade}
           />
           {!canCrossfade && <p className="pb-2 text-caption text-fg-3">Not available on iPhone</p>}
+        </div>
+        <div className="border-t border-border pt-3">
+          <div className="px-4 pb-2 text-body text-fg">Sleep timer</div>
+          <SleepTimerPicker />
         </div>
       </Section>
 

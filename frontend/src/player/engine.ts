@@ -5,7 +5,8 @@ import { setProgress } from './progress';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
-const STALL_MS = 15_000;
+// A cold resolve (yt-dlp + googlevideo warm-up) can take ~15 s; leave headroom before skipping.
+const STALL_MS = 30_000;
 const HISTORY_SECONDS = 30;
 const RESUME_MIN_DURATION = 600;
 const RESUME_INTERVAL_MS = 10_000;

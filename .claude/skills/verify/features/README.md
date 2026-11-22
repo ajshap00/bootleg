@@ -28,3 +28,12 @@ Maintained source for verifying user-facing behavior. Read this, then the featur
 - [Library](./library.md) - liked/saved/history pages. Built, journey `library` (vite dev, users alice+bob).
 - [Playlists](./playlists.md) - create, picker, reorder, undo, rename, play. Built, journey `library`.
 - [Settings](./settings.md) - account, admin section visibility. Built, journey `library`.
+- [Mixtape](./mixtape.md) - tracklist, segment playback, editor. Built, journey `mixtape` (vite dev).
+- [Lyrics](./lyrics.md) - synced lyrics in Now Playing. Built, journey `listening`.
+- [Palette and shortcuts](./palette.md) - Ctrl+K, `?`, `L`. Built, journey `listening` (desktop).
+- [Sleep timer](./sleep-timer.md) - Now Playing sheet + indicator. Built, journey `listening` (mobile).
+- [Imports](./imports.md) - YouTube playlist link, Spotify CSV review. Built, journey `social`.
+- [Stats](./stats.md) - listening totals and tops. Built, journey `social`.
+- [Shares](./shares.md) - send/receive tracks between users. Built, journey `social` (users alice + bob).
+
+Env for the polish journeys: `VERIFY_USER=alice VERIFY_PASS=alice-pass-123`, `BOB_USER/BOB_PASS` (default bob / bob-pass-123), `VERIFY_PORT=<vite port>`, `BOOTLEG_API=<backend url>` for vite. Run order does not matter; each journey resets what it needs.

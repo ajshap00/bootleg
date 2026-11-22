@@ -1,0 +1,233 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { animate, AnimatePresence, motion } from 'motion/react';
+import type { AnimationPlaybackControls } from 'motion/react';
+import type { LyricLine, Track } from '../../api/types';
+import { useLyrics } from '../../api/queries';
+import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
+import { useProgress } from '../../player/progress';
+import { usePlayerStore } from '../../player/store';
+import { cn } from '../../ui/cn';
+import { EmptyState } from '../../ui/EmptyState';
+import { ErrorState } from '../../ui/ErrorState';
+import { Pressable } from '../../ui/Pressable';
+import { Skeleton } from '../../ui/Skeleton';
+
+const RESUME_MS = 4000;
+
+export interface LyricsViewProps {
+  /** Smaller type for the desktop side panel. */
+  compact?: boolean;
+  className?: string;
+}
+
+/** Segment tracks share their parent's videoId, so key lookups by the segment id instead. */
+function lyricsParams(track: Track | undefined) {
+  if (!track) return null;
+  return {
+    videoId: track.segmentStart != null ? track.id : track.videoId,
+    title: track.title,
+    artist: track.artist,
+    duration: track.duration,
+  };
+}
+
+/** Index of the last line whose time has passed, or -1 before the first line. */
+function activeIndex(lines: LyricLine[], position: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if ((lines[mid]?.t ?? Infinity) <= position + 0.15) {
+      ans = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return ans;
+}
+
+export function LyricsView({ compact = false, className }: LyricsViewProps) {
+  const track = usePlayerStore((s) => s.current?.track);
+  const params = lyricsParams(track);
+  const q = useLyrics(params);
+
+  const stale = q.isPlaceholderData;
+  if (!track) return <EmptyState icon="lyrics" title="No lyrics yet" description="Lyrics appear while a track plays." />;
+  if (q.isPending || stale) return <LyricsSkeleton compact={compact} className={className} />;
+  if (q.isError) return <ErrorState title="Couldn't load lyrics" error={q.error} onRetry={() => void q.refetch()} />;
+  const data = q.data;
+  if (data?.synced && data.synced.length > 0) {
+    return <SyncedLyrics key={params?.videoId} lines={data.synced} compact={compact} className={className} />;
+  }
+  if (data?.plain?.trim()) {
+    return (
+      <div className={cn('h-full overflow-y-auto px-6 py-6', className)}>
+        <p className={cn('whitespace-pre-wrap font-semibold text-fg', compact ? 'text-sub' : 'text-heading')}>
+          {data.plain.trim()}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <EmptyState
+      icon="lyrics"
+      title="No lyrics found"
+      description={`We couldn't find lyrics for ${track.title}.`}
+      className={className}
+    />
+  );
+}
+
+function LyricsSkeleton({ compact, className }: { compact: boolean; className?: string }) {
+  const widths = ['72%', '90%', '58%', '84%', '66%', '92%', '50%', '78%'];
+  return (
+    <div className={cn('flex h-full flex-col gap-6 overflow-hidden px-6 py-8', className)} aria-busy="true" aria-label="Loading lyrics">
+      {widths.map((w, i) => (
+        <Skeleton key={i} className={compact ? 'h-5' : 'h-7'} style={{ width: w }} />
+      ))}
+    </div>
+  );
+}
+
+function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compact: boolean; className?: string }) {
+  const reduce = useIsReducedMotion();
+  const active = useProgress((s) => activeIndex(lines, s.position));
+  const scroller = useRef<HTMLDivElement>(null);
+  const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const anim = useRef<AnimationPlaybackControls | null>(null);
+  const resumeTimer = useRef<number>(0);
+  const followingRef = useRef(true);
+  const [following, setFollowingState] = useState(true);
+  const [pad, setPad] = useState(200);
+
+  const setFollowing = useCallback((v: boolean) => {
+    followingRef.current = v;
+    setFollowingState(v);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const measure = () => setPad(Math.round(el.clientHeight * 0.42));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const scrollToActive = useCallback(
+    (index: number, instant: boolean) => {
+      const el = scroller.current;
+      const line = lineRefs.current[Math.max(0, index)];
+      if (!el || !line) return;
+      const target = Math.max(0, line.offsetTop - el.clientHeight / 2 + line.offsetHeight / 2);
+      anim.current?.stop();
+      if (instant || reduce) {
+        el.scrollTop = target;
+        return;
+      }
+      anim.current = animate(el.scrollTop, target, {
+        ...springs.smooth,
+        onUpdate: (v) => {
+          el.scrollTop = v;
+        },
+      });
+    },
+    [reduce],
+  );
+
+  useEffect(() => {
+    if (followingRef.current) scrollToActive(active, false);
+  }, [active, scrollToActive]);
+
+  useEffect(() => {
+    scrollToActive(activeIndex(lines, useProgress.getState().position), true);
+    return () => {
+      window.clearTimeout(resumeTimer.current);
+      anim.current?.stop();
+    };
+  }, [lines, scrollToActive]);
+
+  const onUserScroll = useCallback(() => {
+    anim.current?.stop();
+    setFollowing(false);
+    window.clearTimeout(resumeTimer.current);
+    resumeTimer.current = window.setTimeout(() => {
+      setFollowing(true);
+      scrollToActive(activeIndex(lines, useProgress.getState().position), false);
+    }, RESUME_MS);
+  }, [lines, scrollToActive, setFollowing]);
+
+  const backToCurrent = () => {
+    window.clearTimeout(resumeTimer.current);
+    setFollowing(true);
+    scrollToActive(active, false);
+  };
+
+  const seekTo = (t: number) => {
+    usePlayerStore.getState().seek(t);
+    window.clearTimeout(resumeTimer.current);
+    setFollowing(true);
+  };
+
+  const sizes = useMemo(() => (compact ? 'text-sub' : 'text-title'), [compact]);
+
+  return (
+    <div className={cn('relative h-full', className)}>
+      <div
+        ref={scroller}
+        onWheel={onUserScroll}
+        onTouchMove={onUserScroll}
+        onKeyDown={(e) => {
+          if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) onUserScroll();
+        }}
+        className="h-full overflow-y-auto overscroll-contain px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        role="list"
+        aria-label="Lyrics"
+      >
+        <div style={{ height: pad }} aria-hidden="true" />
+        {lines.map((line, i) => {
+          const isActive = i === active;
+          const past = i < active;
+          return (
+            <div role="listitem" key={i}>
+              <Pressable
+                ref={(el: HTMLButtonElement | null) => {
+                  lineRefs.current[i] = el;
+                }}
+                pressScale={0.98}
+                aria-current={isActive ? 'true' : undefined}
+                onClick={() => seekTo(line.t)}
+                className={cn(
+                  'block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg',
+                  sizes,
+                )}
+                initial={false}
+                animate={{ opacity: isActive ? 1 : past ? 0.28 : 0.5, scale: isActive ? 1 : 0.92 }}
+                transition={reduce ? fadeFast : springs.smooth}
+              >
+                {line.text.trim() ? line.text : '♪'}
+              </Pressable>
+            </div>
+          );
+        })}
+        <div style={{ height: pad }} aria-hidden="true" />
+      </div>
+      <AnimatePresence>
+        {!following && (
+          <motion.button
+            type="button"
+            onClick={backToCurrent}
+            className="absolute bottom-4 left-1/2 min-h-11 -translate-x-1/2 rounded-full bg-fg px-5 text-caption font-semibold text-bg shadow-[0_6px_20px_rgb(0_0_0/0.4)]"
+            initial={{ opacity: 0, y: reduce ? 0 : 12 }}
+            animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.bouncy }}
+            exit={{ opacity: 0, transition: fadeFast }}
+            whileTap={{ scale: 0.95 }}
+          >
+            Back to current line
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

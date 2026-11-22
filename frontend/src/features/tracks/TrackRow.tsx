@@ -8,6 +8,7 @@ import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
 import { Icon } from '../../ui/Icons';
 import { pickerStore } from '../playlists/pickerStore';
+import { shareStore } from '../shares/shareStore';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenu } from '../../ui/ContextMenu';
 import type { ContextMenuItem } from '../../ui/ContextMenu';
@@ -17,7 +18,7 @@ import { SwipeRow } from '../../ui/SwipeRow';
 import { toast } from '../../ui/toast';
 import { cn } from '../../ui/cn';
 
-/** Optional overrides. Like and Add to Playlist default to the library handlers; Share shows only when set. */
+/** Optional overrides. Like, Add to Playlist and Share default to the library handlers. */
 export interface TrackRowActions {
   onLike?: (track: Track) => void;
   liked?: boolean;
@@ -88,7 +89,7 @@ function TrackRowImpl({
   items.push({ label: 'Add to Playlist…', icon: 'plus', onSelect: () => addToPlaylist(track) });
   if (track.artistId) items.push({ label: 'Go to Artist', icon: 'library', onSelect: () => void navigate(`/artist/${track.artistId}`) });
   if (track.albumId) items.push({ label: 'Go to Album', icon: 'library', onSelect: () => void navigate(`/album/${track.albumId}`) });
-  if (onShare) items.push({ label: 'Share', icon: 'share', onSelect: () => onShare(track) });
+  items.push({ label: 'Share…', icon: 'share', onSelect: () => (onShare ?? ((t: Track) => shareStore.getState().open('track', t)))(track) });
 
   return (
     <SwipeRow

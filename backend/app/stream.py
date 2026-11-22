@@ -110,7 +110,9 @@ async def _open_upstream(
     if range_header:
         headers["Range"] = range_header
     req = client.build_request("GET", info.url, headers=headers)
-    return await client.send(req, stream=True)
+    # googlevideo sometimes 302s to another edge host; relaying the redirect would leak
+    # an IP-bound URL to the browser (and it carries no usable Location for us anyway).
+    return await client.send(req, stream=True, follow_redirects=True)
 
 
 # googlevideo answers 403 for a freshly resolved URL until it has propagated (observed

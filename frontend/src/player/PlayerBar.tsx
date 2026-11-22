@@ -6,6 +6,7 @@ import { useUiStore } from '../layout/uiStore';
 import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Elapsed, Remaining, Scrubber } from './Scrubber';
+import { SleepIndicator } from './SleepTimerControls';
 import { VolumeControl } from './VolumeControl';
 import { usePlayerStore } from './store';
 
@@ -55,6 +56,7 @@ export function PlayerBar() {
       </div>
 
       <div className="flex items-center justify-end gap-1">
+        <SleepIndicator className="mr-1" />
         <IconButton
           icon="lyrics"
           label="Lyrics"

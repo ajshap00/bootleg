@@ -27,13 +27,14 @@ import { Mosaic } from './Mosaic';
 import { mosaicFrom } from './mosaicFrom';
 import { NameForm } from './NameForm';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
+import { shareStore } from '../shares/shareStore';
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 export interface PlaylistViewProps {
   playlist: Playlist;
-  /** Shows a Share item in the menu when set. */
+  /** Overrides the default share sheet. */
   onShare?: () => void;
 }
 
@@ -98,7 +99,9 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
     { label: 'Change cover', icon: 'plus', onSelect: pickCover },
     ...(cover ? [{ label: 'Remove cover', icon: 'close' as const, onSelect: () => removeCover.mutate({ playlistId: id }) }] : []),
-    ...(onShare ? [{ label: 'Share', icon: 'share' as const, onSelect: onShare }] : []),
+    ...(id > 0
+      ? [{ label: 'Share…', icon: 'share' as const, onSelect: onShare ?? (() => shareStore.getState().open('playlist', { id, name: playlist.name })) }]
+      : []),
     { label: 'Delete playlist', icon: 'close', danger: true, onSelect: () => setConfirmDelete(true) },
   ];
 

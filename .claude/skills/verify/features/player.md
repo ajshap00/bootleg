@@ -25,3 +25,4 @@ Journey `player` (both viewports): `apiLogin`, in-page fetch `/api/search?q=fran
 - Seek goes through the store (`seek(d-3)`), not a dragged scrubber; scrubber pointer drag is not driven.
 - Desktop Home shows endless skeletons (placeholder page), not a player issue.
 - WebKit enforces gesture rules like iOS, so the journey clicks first. Lock-screen and Media Session stay unverified.
+- A cold `/api/stream/<id>` (never played, no cached upstream URL) takes ~15 s here (403 warm-up polling). Engine `STALL_MS` is 15 s, so a first play can be skipped to the next queue item. Journeys pre-warm with `GET /api/stream/<id>` + `Range: bytes=0-1`.

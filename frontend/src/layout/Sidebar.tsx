@@ -6,7 +6,7 @@ import { IconButton } from '../ui/IconButton';
 import { Icon } from '../ui/Icons';
 import { PressableLink } from '../ui/Pressable';
 import { cn } from '../ui/cn';
-import { NAV_ITEMS, isNavActive } from './nav';
+import { NAV_ITEMS, SECONDARY_NAV_ITEMS, isNavActive } from './nav';
 
 export interface SidebarProps {
   /** Rendered in the scrollable playlists area. The shell does not fetch data. */
@@ -33,7 +33,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
       <Wordmark />
       <nav aria-label="Primary">
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {NAV_ITEMS.map((item) => {
+          {[...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((item) => {
             const active = isNavActive(item, pathname);
             return (
               <li key={item.to} className="relative">

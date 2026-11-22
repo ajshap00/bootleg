@@ -14,6 +14,7 @@ import { IconButton } from '../../ui/IconButton';
 import { Shelf, ShelfSkeleton } from '../cards';
 import { SettingsButton } from '../auth';
 import { LikedArt, PlaylistArt } from '../library';
+import { SharedShelf } from '../shares/SharedShelf';
 
 const HISTORY_CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
 const QUICK_COUNT = 6;
@@ -203,6 +204,7 @@ export function HomePage() {
               </Shelf>
             </>
           )}
+          <SharedShelf />
           {(hasLikes || !firstRun) && <LikedShortcut />}
           {mine.length > 0 && (
             <Shelf

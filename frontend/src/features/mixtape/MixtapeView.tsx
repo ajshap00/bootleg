@@ -1,0 +1,175 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { useCreatePlaylist } from '../../api/mutations';
+import type { Mixtape, MixtapeEntry } from '../../api/types';
+import { useIsDesktop } from '../../layout/useMediaQuery';
+import { usePlayerStore } from '../../player/store';
+import type { PlaybackContext } from '../../player/store';
+import { Artwork } from '../../ui/Artwork';
+import { Button } from '../../ui/Button';
+import { CollapsingHeader } from '../../ui/CollapsingHeader';
+import { EmptyState } from '../../ui/EmptyState';
+import { IconButton } from '../../ui/IconButton';
+import { toast } from '../../ui/toast';
+import { formatTotalDuration } from '../album/format';
+import { useArtworkTint } from '../album/useArtworkTint';
+import { TrackList } from '../tracks';
+import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
+import { TracklistEditor } from './TracklistEditor';
+
+const SOURCE_BADGE: Record<Mixtape['source'], string> = {
+  chapters: 'Chapters',
+  description: 'From description',
+  manual: 'Edited',
+  none: 'No tracklist',
+};
+
+export interface MixtapeViewProps {
+  mixtape: Mixtape;
+  route: string;
+  layoutId: string;
+}
+
+export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
+  const navigate = useNavigate();
+  const desktop = useIsDesktop();
+  const tint = useArtworkTint(mixtape.artworkUrl);
+  const createPlaylist = useCreatePlaylist();
+  const [editing, setEditing] = useState(false);
+  const save = useSaveTracklist(mixtape.videoId);
+  const reset = useResetTracklist(mixtape.videoId);
+
+  const onSave = async (entries: MixtapeEntry[]) => {
+    try {
+      await save.mutateAsync(entries);
+      toast('Tracklist saved');
+      return true;
+    } catch {
+      return false; // hook already toasted; editor stays open with the draft
+    }
+  };
+  const onReset = async () => {
+    const previous = mixtape.entries;
+    try {
+      await reset.mutateAsync();
+    } catch {
+      return false;
+    }
+    toast('Reset to detected tracklist', {
+      action: { label: 'Undo', onClick: () => save.mutate(previous) },
+    });
+    return true;
+  };
+
+  const none = mixtape.source === 'none' || mixtape.tracks.length === 0;
+  const tracks = none ? [wholeTrack(mixtape)] : mixtape.tracks;
+  const context: PlaybackContext = { kind: 'mixtape', label: mixtape.title, route };
+  const subtitle = [
+    none ? 'Mixtape' : `Mixtape · ${tracks.length} tracks`,
+    mixtape.duration > 0 ? formatTotalDuration(mixtape.duration) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const playAll = () => usePlayerStore.getState().play(tracks.slice(), 0, context);
+  const shuffleAll = () => {
+    const s = usePlayerStore.getState();
+    s.setShuffle(true);
+    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), context);
+  };
+  const saveAsPlaylist = () => {
+    createPlaylist.mutate(
+      { name: mixtape.title, tracks },
+      { onSuccess: (p) => toast(`Saved "${p.name}" to playlists`, { action: { label: 'View', onClick: () => void navigate(`/playlist/${p.id}`) } }) },
+    );
+  };
+
+  const badge = (
+    <span className="inline-flex min-h-6 items-center rounded-full bg-surface-high px-2.5 text-caption font-semibold text-fg-2">
+      {SOURCE_BADGE[mixtape.source]}
+    </span>
+  );
+
+  const actions = (
+    <div className="mt-2 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+      <Button variant="primary" size="lg" icon="play" onClick={playAll}>
+        {none ? 'Play mixtape' : 'Play'}
+      </Button>
+      {!none && <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} />}
+      {!none && (
+        <IconButton icon="plus" label="Save as playlist" variant="filled" className="size-12" onClick={saveAsPlaylist} disabled={createPlaylist.isPending} />
+      )}
+      <Button variant="secondary" onClick={() => setEditing(true)}>
+        Edit tracklist
+      </Button>
+    </div>
+  );
+
+  const artist = <span className="inline-flex min-h-11 items-center font-semibold text-fg">{mixtape.artist}</span>;
+  const art = <Artwork src={mixtape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority />;
+
+  return (
+    <div>
+      {desktop ? (
+        <header
+          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
+        >
+          <Artwork src={mixtape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <div className="min-w-0 flex-1">
+            <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
+            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{mixtape.title}</h1>
+            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
+              {artist}
+              <span aria-hidden="true">·</span>
+              <span>{subtitle}</span>
+              {badge}
+            </p>
+            {actions}
+          </div>
+        </header>
+      ) : (
+        <div style={tint ? ({ '--accent-rgb': tint } as React.CSSProperties) : undefined}>
+          <CollapsingHeader title={mixtape.title} onBack={() => void navigate(-1)} artwork={art}>
+            <div className="flex flex-col items-center">
+              {artist}
+              <p className="mb-2 text-caption text-fg-2">{subtitle}</p>
+              {badge}
+              {actions}
+            </div>
+          </CollapsingHeader>
+        </div>
+      )}
+
+      {none ? (
+        <EmptyState
+          icon="clock"
+          title="No tracklist found"
+          description="We couldn't find chapters or timestamps in this video. Play it as one long track, or add the tracklist yourself."
+          action={
+            <div className="flex flex-wrap justify-center gap-3">
+              <Button variant="primary" icon="play" onClick={playAll}>
+                Play whole mixtape
+              </Button>
+              <Button variant="secondary" icon="plus" onClick={() => setEditing(true)}>
+                Add tracklist
+              </Button>
+            </div>
+          }
+        />
+      ) : (
+        <TrackList tracks={tracks} context={context} numbered className="px-1 lg:px-5" />
+      )}
+
+      <TracklistEditor
+        mixtape={mixtape}
+        open={editing}
+        onClose={() => setEditing(false)}
+        onSave={onSave}
+        onReset={onReset}
+        saving={save.isPending}
+        resetting={reset.isPending}
+      />
+    </div>
+  );
+}
