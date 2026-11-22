@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { fadeFast, springs } from '../design/motion';
+import { Icon } from './Icons';
+import type { IconName } from './Icons';
+import { Pressable } from './Pressable';
+import { Sheet } from './Sheet';
+import { cn } from './cn';
+
+export interface ContextMenuItem {
+  label: string;
+  icon?: IconName;
+  danger?: boolean;
+  onSelect: () => void;
+}
+
+export interface ContextMenuProps {
+  items: ContextMenuItem[];
+  children: ReactNode;
+  className?: string;
+  disabled?: boolean;
+}
+
+type Open = { x: number; y: number; touch: boolean };
+
+const LONG_PRESS_MS = 420;
+const MOVE_TOLERANCE = 8;
+const MENU_W = 232;
+const ROW_H = 44;
+
+/**
+ * Right-click on desktop opens a popover at the cursor; long-press on touch
+ * opens the same actions in a bottom sheet.
+ */
+export function ContextMenu({ items, children, className, disabled }: ContextMenuProps) {
+  const [open, setOpen] = useState<Open | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const start = useRef({ x: 0, y: 0 });
+  const justOpened = useRef(false);
+  const staleTimer = useRef<number | undefined>(undefined);
+
+  const close = useCallback(() => setOpen(null), []);
+  const cancelPress = () => window.clearTimeout(timer.current);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      window.clearTimeout(staleTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!open || open.touch) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [open, close]);
+
+  const inside = (e: React.SyntheticEvent) => e.currentTarget.contains(e.target as Node);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!inside(e)) return;
+    justOpened.current = false;
+    if (disabled || e.pointerType === 'mouse') return;
+    start.current = { x: e.clientX, y: e.clientY };
+    cancelPress();
+    timer.current = window.setTimeout(() => {
+      justOpened.current = true;
+      navigator.vibrate?.(12);
+      setOpen({ x: start.current.x, y: start.current.y, touch: true });
+    }, LONG_PRESS_MS);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!inside(e)) return;
+    if (Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > MOVE_TOLERANCE) cancelPress();
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!inside(e)) return;
+    cancelPress();
+    if (justOpened.current) {
+      window.clearTimeout(staleTimer.current);
+      staleTimer.current = window.setTimeout(() => {
+        justOpened.current = false;
+      }, 400);
+    }
+  };
+
+  const menuHeight = items.length * ROW_H + 12;
+  const pos = open && {
+    left: Math.max(8, Math.min(open.x, window.innerWidth - MENU_W - 8)),
+    top: Math.max(8, Math.min(open.y, window.innerHeight - menuHeight - 8)),
+  };
+
+  return (
+    <div
+      className={className}
+      style={{ WebkitTouchCallout: 'none' }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={(e) => inside(e) && cancelPress()}
+      onContextMenu={(e) => {
+        if (!inside(e) || disabled) return;
+        e.preventDefault();
+        if (justOpened.current) return; // long-press already opened the sheet
+        setOpen({ x: e.clientX, y: e.clientY, touch: false });
+      }}
+      onClickCapture={(e) => {
+        if (inside(e) && justOpened.current) {
+          justOpened.current = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
+      {children}
+
+      <Sheet open={!!open?.touch} onClose={close}>
+        <MenuItems items={items} onDone={close} />
+      </Sheet>
+
+      {createPortal(
+        <AnimatePresence>
+          {open && !open.touch && pos && (
+            <>
+              <div
+                className="fixed inset-0 z-menu"
+                onPointerDown={close}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  close();
+                }}
+              />
+              <motion.div
+                role="menu"
+                className="fixed z-menu origin-top-left rounded-md border border-line-strong bg-surface-high p-1.5 shadow-[0_16px_48px_rgb(0_0_0/0.55)]"
+                style={{ left: pos.left, top: pos.top, width: MENU_W }}
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity: 1, scale: 1, transition: springs.snappy }}
+                exit={{ opacity: 0, transition: fadeFast }}
+              >
+                <MenuItems items={items} onDone={close} compact />
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+function MenuItems({ items, onDone, compact }: { items: ContextMenuItem[]; onDone: () => void; compact?: boolean }) {
+  return (
+    <div className={cn('flex flex-col', !compact && 'px-2 pb-2')}>
+      {items.map((item) => (
+        <Pressable
+          key={item.label}
+          role="menuitem"
+          pressScale={0.98}
+          onClick={() => {
+            onDone();
+            item.onSelect();
+          }}
+          className={cn(
+            'flex min-h-11 w-full items-center gap-3 rounded-sm px-3 text-left text-body font-medium transition-colors hover:bg-white/8',
+            item.danger ? 'text-danger' : 'text-fg',
+          )}
+        >
+          {item.icon && <Icon name={item.icon} size={20} className={item.danger ? '' : 'text-fg-2'} />}
+          {item.label}
+        </Pressable>
+      ))}
+    </div>
+  );
+}

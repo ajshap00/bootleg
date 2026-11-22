@@ -1,0 +1,105 @@
+"""Likes and saved albums / artists (per user)."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+from sqlmodel import select
+
+from .. import schemas as s
+from ..auth import CurrentUser, DbSession, current_user
+from ..models import Like, SavedAlbum, SavedArtist
+from ..tracks_repo import load_tracks, upsert_track
+
+router = APIRouter(prefix="/api/library", dependencies=[Depends(current_user)])
+
+
+@router.get("/likes", response_model=list[s.Track])
+def get_likes(user: CurrentUser, session: DbSession) -> list[s.Track]:
+    likes = session.exec(select(Like).where(Like.user_id == user.id).order_by(Like.created_at.desc())).all()  # type: ignore[attr-defined]
+    tracks = load_tracks(session, (l.track_id for l in likes))
+    return [tracks[l.track_id] for l in likes if l.track_id in tracks]
+
+
+@router.put("/likes")
+def put_like(track: s.Track, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    upsert_track(session, track)
+    session.flush()
+    existing = session.get(Like, (user.id, track.id))
+    if existing is None:
+        session.add(Like(user_id=user.id, track_id=track.id))  # type: ignore[arg-type]
+    session.commit()
+    return {"ok": True}
+
+
+@router.delete("/likes/{track_id:path}")
+def delete_like(track_id: str, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    row = session.get(Like, (user.id, track_id))
+    if row:
+        session.delete(row)
+        session.commit()
+    return {"ok": True}
+
+
+@router.get("/like-ids", response_model=list[str])
+def like_ids(user: CurrentUser, session: DbSession) -> list[str]:
+    rows = session.exec(select(Like.track_id).where(Like.user_id == user.id).order_by(Like.created_at.desc())).all()  # type: ignore[attr-defined]
+    return list(rows)
+
+
+@router.get("/albums", response_model=list[s.AlbumSummary])
+def get_albums(user: CurrentUser, session: DbSession) -> list[s.AlbumSummary]:
+    rows = session.exec(
+        select(SavedAlbum).where(SavedAlbum.user_id == user.id).order_by(SavedAlbum.created_at.desc())  # type: ignore[attr-defined]
+    ).all()
+    return [s.AlbumSummary.model_validate_json(r.data) for r in rows]
+
+
+@router.put("/albums")
+def put_album(album: s.AlbumSummary, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    row = session.get(SavedAlbum, (user.id, album.browse_id))
+    payload = album.model_dump_json(by_alias=True)
+    if row is None:
+        session.add(SavedAlbum(user_id=user.id, browse_id=album.browse_id, data=payload))  # type: ignore[arg-type]
+    else:
+        row.data = payload
+        session.add(row)
+    session.commit()
+    return {"ok": True}
+
+
+@router.delete("/albums/{browse_id}")
+def delete_album(browse_id: str, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    row = session.get(SavedAlbum, (user.id, browse_id))
+    if row:
+        session.delete(row)
+        session.commit()
+    return {"ok": True}
+
+
+@router.get("/artists", response_model=list[s.ArtistSummary])
+def get_artists(user: CurrentUser, session: DbSession) -> list[s.ArtistSummary]:
+    rows = session.exec(
+        select(SavedArtist).where(SavedArtist.user_id == user.id).order_by(SavedArtist.created_at.desc())  # type: ignore[attr-defined]
+    ).all()
+    return [s.ArtistSummary.model_validate_json(r.data) for r in rows]
+
+
+@router.put("/artists")
+def put_artist(artist: s.ArtistSummary, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    row = session.get(SavedArtist, (user.id, artist.browse_id))
+    payload = artist.model_dump_json(by_alias=True)
+    if row is None:
+        session.add(SavedArtist(user_id=user.id, browse_id=artist.browse_id, data=payload))  # type: ignore[arg-type]
+    else:
+        row.data = payload
+        session.add(row)
+    session.commit()
+    return {"ok": True}
+
+
+@router.delete("/artists/{browse_id}")
+def delete_artist(browse_id: str, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    row = session.get(SavedArtist, (user.id, browse_id))
+    if row:
+        session.delete(row)
+        session.commit()
+    return {"ok": True}

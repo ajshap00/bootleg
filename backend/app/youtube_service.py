@@ -1,0 +1,598 @@
+"""The only module that imports ytmusicapi / yt_dlp.
+
+Every public coroutine runs the blocking library call in a threadpool and returns
+`schemas` objects (artwork already rewritten to the image proxy). Any failure from the
+libraries becomes `ExtractionError`, which the app maps to HTTP 502.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import importlib.metadata
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from starlette.concurrency import run_in_threadpool
+
+from . import schemas as s
+from .titles import clean_title, detect_labels
+
+EXTRACTION_HINT = "try: pip install -U yt-dlp (or POST /api/admin/update-ytdlp)"
+YDL_FORMAT = "bestaudio[ext=m4a]/bestaudio"
+_OFFICIAL_TYPES = {"MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}
+
+
+class ExtractionError(Exception):
+    """A YouTube lookup failed (usually yt-dlp / ytmusicapi out of date)."""
+
+    def __init__(self, what: str, cause: BaseException | str | None = None) -> None:
+        detail = f"{what}: {str(cause).strip().splitlines()[-1][:200]}" if cause else what
+        self.message = f"{detail} ... {EXTRACTION_HINT}"
+        super().__init__(self.message)
+
+
+# ---------------------------------------------------------------- library access
+
+_ytm = None
+
+
+def _ytmusic():
+    global _ytm
+    if _ytm is None:
+        from ytmusicapi import YTMusic
+
+        _ytm = YTMusic()
+    return _ytm
+
+
+def _ydl(extra: dict[str, Any] | None = None):
+    import yt_dlp
+
+    opts: dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "js_runtimes": {"node": {}},
+        "socket_timeout": 20,
+    }
+    opts.update(extra or {})
+    return yt_dlp.YoutubeDL(opts)
+
+
+def ytdlp_version() -> str:
+    try:
+        return importlib.metadata.version("yt-dlp")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def update_ytdlp_blocking() -> dict[str, Any]:
+    """`pip install -U yt-dlp yt-dlp-ejs` in this interpreter, then drop the old modules."""
+    before = ytdlp_version()
+    proc = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-U", "yt-dlp", "yt-dlp-ejs"],
+        capture_output=True, text=True, timeout=300, check=False,
+    )
+    importlib.invalidate_caches()
+    for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith("yt_dlp.") or m.startswith("yt_dlp_ejs")]:
+        del sys.modules[name]
+    return {
+        "ok": proc.returncode == 0,
+        "before": before,
+        "after": ytdlp_version(),
+        "output": (proc.stdout + proc.stderr)[-4000:],
+    }
+
+
+async def update_ytdlp() -> dict[str, Any]:
+    return await run_in_threadpool(update_ytdlp_blocking)
+
+
+# ---------------------------------------------------------------- artwork + mapping
+
+_GOOGLE_SIZE_RE = re.compile(r"=w(\d+)-h(\d+)")
+
+
+def _is_google(url: str) -> bool:
+    host = urlparse(url).hostname or ""
+    return host.endswith("googleusercontent.com") or host.endswith("ggpht.com")
+
+
+def best_artwork(thumbs: list[dict[str, Any]] | None, square: bool = True, size: int = 544) -> str | None:
+    """Pick the largest thumbnail; upscale square Google-hosted art to `size` px."""
+    thumbs = [t for t in (thumbs or []) if t and t.get("url")]
+    if not thumbs:
+        return None
+    top = max(thumbs, key=lambda t: (t.get("width") or 0) * (t.get("height") or 0))
+    url: str = top["url"]
+    if square and _is_google(url):
+        m = _GOOGLE_SIZE_RE.search(url)
+        if m and int(m.group(1)) < size:
+            url = _GOOGLE_SIZE_RE.sub(f"=w{size}-h{size}", url, count=1)
+    return s.proxy_url(url)
+
+
+def _square_from_banner(thumbs: list[dict[str, Any]] | None, size: int = 544) -> str | None:
+    """Artist headers are wide; Google image URLs can be re-cropped to a square."""
+    thumbs = [t for t in (thumbs or []) if t and t.get("url")]
+    if not thumbs:
+        return None
+    url: str = max(thumbs, key=lambda t: t.get("width") or 0)["url"]
+    if _is_google(url) and _GOOGLE_SIZE_RE.search(url):
+        url = _GOOGLE_SIZE_RE.sub(f"=w{size}-h{size}", url, count=1)
+    return s.proxy_url(url)
+
+
+def parse_duration(value: Any) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and re.fullmatch(r"\d+(?::\d{1,2}){1,2}", value.strip()):
+        secs = 0
+        for part in value.strip().split(":"):
+            secs = secs * 60 + int(part)
+        return float(secs)
+    return 0.0
+
+
+def _artists(item: dict[str, Any]) -> list[dict[str, Any]]:
+    arts = item.get("artists") or item.get("artist") or []
+    if isinstance(arts, dict):
+        arts = [arts]
+    if isinstance(arts, str):
+        arts = [{"name": arts, "id": None}]
+    return [a for a in arts if isinstance(a, dict) and a.get("name")]
+
+
+def track_from_ytm(
+    item: dict[str, Any],
+    *,
+    fallback_thumbs: list[dict[str, Any]] | None = None,
+    album_name: str | None = None,
+    album_id: str | None = None,
+    is_song: bool | None = None,
+) -> s.Track | None:
+    """Map any ytmusicapi song/video/watch/playlist item to a Track (None if unplayable)."""
+    video_id = item.get("videoId")
+    if not video_id:
+        return None
+    raw_title = item.get("title") or ""
+    arts = _artists(item)
+    channel = arts[0]["name"] if arts else ""
+    vtype = item.get("videoType")
+    if is_song is None:
+        is_song = vtype == "MUSIC_VIDEO_TYPE_ATV" or item.get("resultType") == "song"
+    official = vtype in _OFFICIAL_TYPES if vtype else bool(is_song)
+    duration = parse_duration(item.get("duration_seconds") or item.get("length") or item.get("duration"))
+    if official and is_song:
+        title = raw_title
+        artist = ", ".join(a["name"] for a in arts) or channel
+    else:
+        title, artist = clean_title(raw_title, channel)
+        if not artist:
+            artist = channel
+    album = item.get("album")
+    if isinstance(album, dict):
+        album_name, album_id = album.get("name") or album_name, album.get("id") or album_id
+    elif isinstance(album, str):
+        album_name = album
+    thumbs = item.get("thumbnails") or item.get("thumbnail") or fallback_thumbs
+    if isinstance(thumbs, dict):
+        thumbs = thumbs.get("thumbnails")
+    return s.Track(
+        id=video_id,
+        video_id=video_id,
+        source="ytmusic" if official else "youtube",
+        title=title,
+        original_title=raw_title,
+        artist=artist,
+        artist_id=arts[0].get("id") if arts else None,
+        album=album_name,
+        album_id=album_id,
+        duration=duration,
+        artwork_url=best_artwork(thumbs, square=bool(is_song)),
+        labels=detect_labels(raw_title, channel, "", duration, bool(is_song)),
+    )
+
+
+def track_from_flat(entry: dict[str, Any]) -> s.Track | None:
+    """Map a yt-dlp flat search entry (plain YouTube) to a Track."""
+    video_id = entry.get("id")
+    if not video_id or entry.get("live_status") in {"is_live", "is_upcoming"}:
+        return None
+    raw_title = entry.get("title") or ""
+    channel = entry.get("channel") or entry.get("uploader") or ""
+    duration = float(entry.get("duration") or 0)
+    if duration <= 0:
+        return None
+    title, artist = clean_title(raw_title, channel)
+    thumbs = entry.get("thumbnails") or []
+    if not thumbs:
+        thumbs = [{"url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg", "width": 480, "height": 360}]
+    return s.Track(
+        id=video_id,
+        video_id=video_id,
+        source="youtube",
+        title=title,
+        original_title=raw_title,
+        artist=artist or channel,
+        duration=duration,
+        artwork_url=best_artwork(thumbs, square=False),
+        labels=detect_labels(raw_title, channel, entry.get("description"), duration, False),
+    )
+
+
+_KIND = {"album": "album", "single": "single", "ep": "ep"}
+
+
+def _album_summary(item: dict[str, Any], default_artist: str = "", kind: str | None = None) -> s.AlbumSummary | None:
+    browse_id = item.get("browseId")
+    if not browse_id:
+        return None
+    arts = _artists(item)
+    k = kind or _KIND.get(str(item.get("type") or "album").lower(), "album")
+    return s.AlbumSummary(
+        browse_id=browse_id,
+        title=item.get("title") or "",
+        artist=", ".join(a["name"] for a in arts) or default_artist,
+        year=item.get("year"),
+        artwork_url=best_artwork(item.get("thumbnails")),
+        kind=k,  # type: ignore[arg-type]
+    )
+
+
+def _artist_summary(item: dict[str, Any]) -> s.ArtistSummary | None:
+    browse_id = item.get("browseId")
+    name = item.get("artist") or item.get("title") or item.get("name")
+    if not browse_id or not name:
+        return None
+    return s.ArtistSummary(
+        browse_id=browse_id,
+        name=name,
+        artwork_url=_square_from_banner(item.get("thumbnails")),
+        subscribers=item.get("subscribers"),
+    )
+
+
+def _playlist_summary(item: dict[str, Any]) -> s.YtPlaylistSummary | None:
+    pid = item.get("playlistId") or item.get("browseId")
+    if not pid:
+        return None
+    if pid.startswith("VL"):
+        pid = pid[2:]
+    author = item.get("author")
+    if isinstance(author, list):
+        author = author[0].get("name") if author else None
+    elif isinstance(author, dict):
+        author = author.get("name")
+    count = item.get("itemCount")
+    return s.YtPlaylistSummary(
+        playlist_id=pid,
+        title=item.get("title") or "",
+        author=author,
+        artwork_url=best_artwork(item.get("thumbnails"), square=False),
+        count=str(count) if count else None,
+    )
+
+
+async def _call(what: str, fn, *args, **kwargs):
+    """Run a blocking library call in the threadpool; map failures to ExtractionError."""
+    try:
+        return await run_in_threadpool(fn, *args, **kwargs)
+    except ExtractionError:
+        raise
+    except Exception as exc:  # library errors are heterogeneous
+        raise ExtractionError(what, exc) from exc
+
+
+# ---------------------------------------------------------------- search
+
+def _ytdlp_search_blocking(query: str, count: int = 20) -> list[dict[str, Any]]:
+    with _ydl({"extract_flat": True}) as ydl:
+        info = ydl.extract_info(f"ytsearch{count}:{query}", download=False)
+    return [e for e in (info or {}).get("entries", []) if e]
+
+
+async def search_youtube(query: str, count: int = 20) -> list[s.Track]:
+    entries = await _call("YouTube search failed", _ytdlp_search_blocking, query, count)
+    return [t for t in (track_from_flat(e) for e in entries) if t]
+
+
+def _ytm_search_blocking(query: str, filt: str | None) -> list[dict[str, Any]]:
+    return _ytmusic().search(query, filter=filt, limit=20)
+
+
+def _top_result(items: list[dict[str, Any]], songs: list[s.Track]) -> s.TopResult | None:
+    top = next((i for i in items if i.get("category") == "Top result"), items[0] if items else None)
+    if not top:
+        return None
+    rtype = top.get("resultType")
+    if rtype in {"song", "video"}:
+        known = next((t for t in songs if t.id == top.get("videoId")), None)
+        track = known or track_from_ytm(top, is_song=rtype == "song")
+        return s.TopResult(type="track", track=track) if track else None
+    if rtype == "album":
+        album = _album_summary(top)
+        return s.TopResult(type="album", album=album) if album else None
+    if rtype == "artist":
+        artist = _artist_summary(top)
+        return s.TopResult(type="artist", artist=artist) if artist else None
+    if rtype == "playlist":
+        pl = _playlist_summary(top)
+        return s.TopResult(type="playlist", playlist=pl) if pl else None
+    return None
+
+
+async def search(query: str) -> s.SearchResults:
+    mixed, songs_raw, yt_raw = await asyncio.gather(
+        _call("YT Music search failed", _ytm_search_blocking, query, None),
+        _call("YT Music song search failed", _ytm_search_blocking, query, "songs"),
+        _call("YouTube search failed", _ytdlp_search_blocking, query, 20),
+        return_exceptions=True,
+    )
+    if all(isinstance(r, Exception) for r in (mixed, songs_raw, yt_raw)):
+        raise mixed  # type: ignore[misc]
+    mixed_items: list[dict[str, Any]] = [] if isinstance(mixed, Exception) else mixed
+    songs = [
+        t for t in (track_from_ytm(i, is_song=True) for i in ([] if isinstance(songs_raw, Exception) else songs_raw))
+        if t
+    ]
+    song_ids = {t.id for t in songs}
+    youtube = [
+        t for t in (track_from_flat(e) for e in ([] if isinstance(yt_raw, Exception) else yt_raw))
+        if t and t.id not in song_ids
+    ]
+    albums, artists, playlists = [], [], []
+    for item in mixed_items:
+        rtype = item.get("resultType")
+        if rtype == "album" and (a := _album_summary(item)):
+            albums.append(a)
+        elif rtype == "artist" and (ar := _artist_summary(item)):
+            artists.append(ar)
+        elif rtype == "playlist" and (p := _playlist_summary(item)):
+            playlists.append(p)
+    return s.SearchResults(
+        query=query,
+        top=_top_result(mixed_items, songs),
+        songs=songs,
+        albums=albums,
+        artists=artists,
+        playlists=playlists,
+        youtube=youtube,
+    )
+
+
+async def suggest(query: str) -> list[str]:
+    return await _call("Suggestions failed", lambda: _ytmusic().get_search_suggestions(query))
+
+
+# ---------------------------------------------------------------- artist / album / playlist
+
+def _artist_songs_blocking(browse_id: str | None) -> list[dict[str, Any]]:
+    if not browse_id:
+        return []
+    playlist_id = browse_id[2:] if browse_id.startswith("VL") else browse_id
+    return _ytmusic().get_playlist(playlist_id, limit=10).get("tracks", [])
+
+
+async def artist(browse_id: str) -> s.ArtistPage:
+    raw = await _call("Artist lookup failed", lambda: _ytmusic().get_artist(browse_id))
+    name = raw.get("name") or ""
+    songs_block = raw.get("songs") or {}
+    try:
+        full = await _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId"))
+        song_items = [i for i in full if i.get("videoId")]
+    except ExtractionError:
+        song_items = []
+    if not song_items:
+        song_items = songs_block.get("results") or []
+    top_songs = [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25]
+    try:
+        yt_entries = await _call("YouTube search failed", _ytdlp_search_blocking, f"{name} mixtape", 15)
+    except ExtractionError:
+        yt_entries = []
+    known = {t.id for t in top_songs}
+    from_yt = [t for t in (track_from_flat(e) for e in yt_entries) if t and t.id not in known]
+    albums = [a for a in (_album_summary(i, name, "album") for i in (raw.get("albums") or {}).get("results", [])) if a]
+    singles = [a for a in (_album_summary(i, name, "single") for i in (raw.get("singles") or {}).get("results", [])) if a]
+    thumbs = raw.get("thumbnails")
+    header = None
+    if thumbs:
+        header = s.proxy_url(max(thumbs, key=lambda t: t.get("width") or 0)["url"])
+    return s.ArtistPage(
+        browse_id=browse_id,
+        name=name,
+        description=raw.get("description"),
+        header_url=header,
+        artwork_url=_square_from_banner(thumbs),
+        subscribers=raw.get("subscribers"),
+        top_songs=top_songs,
+        albums=albums,
+        singles=singles,
+        from_youtube=from_yt,
+    )
+
+
+async def album(browse_id: str) -> s.AlbumPage:
+    raw = await _call("Album lookup failed", lambda: _ytmusic().get_album(browse_id))
+    arts = _artists(raw)
+    artist_name = ", ".join(a["name"] for a in arts)
+    thumbs = raw.get("thumbnails")
+    tracks = [
+        t for t in (
+            track_from_ytm(i, fallback_thumbs=thumbs, album_name=raw.get("title"), album_id=browse_id, is_song=True)
+            for i in raw.get("tracks", [])
+        ) if t
+    ]
+    return s.AlbumPage(
+        browse_id=browse_id,
+        kind=_KIND.get(str(raw.get("type") or "album").lower(), "album"),  # type: ignore[arg-type]
+        title=raw.get("title") or "",
+        artist=artist_name,
+        artist_id=arts[0].get("id") if arts else None,
+        year=raw.get("year"),
+        artwork_url=best_artwork(thumbs),
+        description=raw.get("description"),
+        track_count=int(raw.get("trackCount") or len(tracks)),
+        duration=float(raw.get("duration_seconds") or sum(t.duration for t in tracks)),
+        tracks=tracks,
+    )
+
+
+async def playlist(playlist_id: str, limit: int = 200) -> s.AlbumPage:
+    pid = playlist_id[2:] if playlist_id.startswith("VL") else playlist_id
+    raw = await _call("Playlist lookup failed", lambda: _ytmusic().get_playlist(pid, limit=limit))
+    thumbs = raw.get("thumbnails")
+    tracks = [t for t in (track_from_ytm(i, fallback_thumbs=thumbs) for i in raw.get("tracks", [])) if t]
+    author = raw.get("author")
+    author_name = author.get("name") if isinstance(author, dict) else (author or "")
+    return s.AlbumPage(
+        browse_id=pid,
+        kind="playlist",
+        title=raw.get("title") or "",
+        artist=author_name or "",
+        artist_id=author.get("id") if isinstance(author, dict) else None,
+        year=str(raw["year"]) if raw.get("year") else None,
+        artwork_url=best_artwork(thumbs, square=False),
+        description=raw.get("description"),
+        track_count=len(tracks),
+        duration=sum(t.duration for t in tracks),
+        tracks=tracks,
+    )
+
+
+# ---------------------------------------------------------------- track / related / lyrics
+
+def _watch_blocking(video_id: str, limit: int, radio: bool = False) -> dict[str, Any]:
+    return _ytmusic().get_watch_playlist(video_id, limit=limit, radio=radio)
+
+
+async def track(video_id: str) -> s.Track:
+    try:
+        raw = await _call("Track lookup failed", _watch_blocking, video_id, 1)
+        first = (raw.get("tracks") or [None])[0]
+        if first and first.get("videoId") == video_id:
+            parsed = track_from_ytm(first)
+            if parsed:
+                return parsed
+    except ExtractionError:
+        pass
+    info = await video_info(video_id)
+    title, artist = clean_title(info.title, info.channel)
+    return s.Track(
+        id=video_id, video_id=video_id, source="youtube", title=title, original_title=info.title,
+        artist=artist or info.channel, duration=info.duration, artwork_url=s.proxy_url(info.thumbnail),
+        labels=detect_labels(info.title, info.channel, info.description, info.duration, False),
+    )
+
+
+async def related(video_id: str, limit: int = 25) -> list[s.Track]:
+    raw = await _call("Related lookup failed", _watch_blocking, video_id, limit, True)
+    out: list[s.Track] = []
+    for item in raw.get("tracks", []):
+        if item.get("videoId") == video_id:
+            continue
+        t = track_from_ytm(item)
+        if t:
+            out.append(t)
+    return out
+
+
+def _lyrics_blocking(video_id: str) -> s.Lyrics | None:
+    ytm = _ytmusic()
+    browse_id = ytm.get_watch_playlist(video_id, limit=1).get("lyrics")
+    if not browse_id:
+        return None
+    try:
+        data = ytm.get_lyrics(browse_id, timestamps=True)
+    except TypeError:
+        data = ytm.get_lyrics(browse_id)
+    if not data:
+        return None
+    lines = data.get("lyrics")
+    if isinstance(lines, list):
+        synced = [s.LyricLine(t=(l.start_time or 0) / 1000, text=l.text) for l in lines if getattr(l, "text", None)]
+        return s.Lyrics(synced=synced or None, plain="\n".join(l.text for l in lines), source="ytmusic")
+    return s.Lyrics(synced=None, plain=lines, source="ytmusic") if lines else None
+
+
+async def lyrics(video_id: str) -> s.Lyrics | None:
+    try:
+        return await _call("Lyrics lookup failed", _lyrics_blocking, video_id)
+    except ExtractionError:
+        return None
+
+
+# ---------------------------------------------------------------- yt-dlp video info + stream
+
+def _video_info_blocking(video_id: str) -> s.VideoInfo:
+    with _ydl() as ydl:
+        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False, process=False)
+    if not info:
+        raise ValueError("no info returned")
+    chapters = [
+        s.MixtapeEntry(title=c.get("title") or "", start=float(c.get("start_time") or 0))
+        for c in (info.get("chapters") or [])
+    ]
+    return s.VideoInfo(
+        video_id=video_id,
+        title=info.get("title") or "",
+        channel=info.get("channel") or info.get("uploader") or "",
+        duration=float(info.get("duration") or 0),
+        description=info.get("description") or "",
+        thumbnail=info.get("thumbnail"),
+        chapters=chapters,
+    )
+
+
+async def video_info(video_id: str) -> s.VideoInfo:
+    return await _call("Video lookup failed", _video_info_blocking, video_id)
+
+
+@dataclass
+class StreamInfo:
+    url: str
+    expires_at: float
+    resolved_at: float = field(default_factory=time.time)
+    content_type: str = "audio/mp4"
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+_CONTENT_TYPES = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/ogg"}
+
+
+def _expiry(url: str) -> float:
+    try:
+        return float(parse_qs(urlparse(url).query)["expire"][0])
+    except (KeyError, ValueError, IndexError):
+        return time.time() + 3600
+
+
+def _resolve_blocking(video_id: str) -> StreamInfo:
+    with _ydl({"format": YDL_FORMAT}) as ydl:
+        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    if not info or not info.get("url"):
+        raise ValueError("no playable audio format")
+    url = info["url"]
+    headers = {k: v for k, v in (info.get("http_headers") or {}).items() if k.lower() in {"user-agent", "accept-language"}}
+    return StreamInfo(
+        url=url,
+        expires_at=_expiry(url),
+        content_type=_CONTENT_TYPES.get(str(info.get("ext")), "audio/mp4"),
+        headers=headers,
+    )
+
+
+async def resolve_stream(video_id: str) -> StreamInfo:
+    return await _call("Stream resolve failed", _resolve_blocking, video_id)
+
+
+async def search_songs(query: str) -> list[s.Track]:
+    """YT Music song results only (used by the Spotify importer)."""
+    raw = await _call("YT Music song search failed", _ytm_search_blocking, query, "songs")
+    return [t for t in (track_from_ytm(i, is_song=True) for i in raw) if t]

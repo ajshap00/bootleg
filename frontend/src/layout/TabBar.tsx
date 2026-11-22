@@ -1,0 +1,48 @@
+import { motion } from 'motion/react';
+import { useLocation } from 'react-router';
+import { springs } from '../design/motion';
+import { PressableLink } from '../ui/Pressable';
+import { Icon } from '../ui/Icons';
+import { cn } from '../ui/cn';
+import { NAV_ITEMS, isNavActive } from './nav';
+
+/** Mobile bottom navigation. */
+export function TabBar() {
+  const { pathname } = useLocation();
+  return (
+    <nav
+      aria-label="Primary"
+      className="glass fixed inset-x-0 bottom-0 z-nav border-t border-line pb-safe"
+      style={{ paddingLeft: 'var(--safe-left)', paddingRight: 'var(--safe-right)' }}
+    >
+      <ul className="m-0 flex h-[var(--tabbar-h)] list-none p-0">
+        {NAV_ITEMS.map((item) => {
+          const active = isNavActive(item, pathname);
+          return (
+            <li key={item.to} className="relative flex-1">
+              <PressableLink
+                to={item.to}
+                aria-current={active ? 'page' : undefined}
+                pressScale={0.92}
+                className={cn(
+                  'flex h-full min-h-11 flex-col items-center justify-center gap-0.5 transition-colors duration-150',
+                  active ? 'text-fg' : 'text-fg-3',
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="tab-indicator"
+                    className="absolute top-0 h-0.5 w-8 rounded-full bg-accent"
+                    transition={springs.smooth}
+                  />
+                )}
+                <Icon name={item.icon} size={24} strokeWidth={active ? 2.1 : 1.75} />
+                <span className="text-micro font-semibold">{item.label}</span>
+              </PressableLink>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}

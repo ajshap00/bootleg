@@ -1,0 +1,270 @@
+@import 'tailwindcss';
+
+/* Mirrors design/tokens.ts. Tailwind theme reads these variables. */
+:root {
+  color-scheme: dark;
+
+  --bg: #09090b;
+  --bg-elevated: #121216;
+  --surface: #17171c;
+  --surface-high: #1f1f26;
+  --surface-hover: #26262e;
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.16);
+  --text: #f5f5f7;
+  --text-secondary: rgb(245 245 247 / 0.68);
+  --text-tertiary: rgb(245 245 247 / 0.46);
+  --danger: #ff5a5f;
+  --success: #34d399;
+
+  /* Dynamic accent: the player sets --accent-rgb ("r g b") at runtime. */
+  --accent-rgb: 255 84 112;
+  --accent: rgb(var(--accent-rgb));
+  --accent-soft: rgb(var(--accent-rgb) / 0.16);
+  --accent-glow: rgb(var(--accent-rgb) / 0.35);
+  --on-accent: #0a0a0c;
+
+  --glass-bg: rgb(18 18 22 / 0.72);
+  --glass-blur: saturate(1.6) blur(24px);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+
+  --z-sticky: 10;
+  --z-nav: 30;
+  --z-player: 40;
+  --z-panel: 45;
+  --z-overlay: 50;
+  --z-sheet: 60;
+  --z-menu: 70;
+  --z-toast: 80;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  --tabbar-h: 56px;
+  --mini-player-h: 64px;
+  --player-bar-h: 84px;
+  --sidebar-w: 248px;
+  --right-panel-w: 360px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --color-bg: var(--bg);
+  --color-elevated: var(--bg-elevated);
+  --color-surface: var(--surface);
+  --color-surface-high: var(--surface-high);
+  --color-surface-hover: var(--surface-hover);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-secondary);
+  --color-fg-3: var(--text-tertiary);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --text-display: 34px;
+  --text-display--line-height: 38px;
+  --text-display--letter-spacing: -0.03em;
+  --text-title: 26px;
+  --text-title--line-height: 30px;
+  --text-title--letter-spacing: -0.025em;
+  --text-heading: 20px;
+  --text-heading--line-height: 25px;
+  --text-heading--letter-spacing: -0.02em;
+  --text-sub: 17px;
+  --text-sub--line-height: 22px;
+  --text-sub--letter-spacing: -0.012em;
+  --text-body: 15px;
+  --text-body--line-height: 21px;
+  --text-body--letter-spacing: -0.006em;
+  --text-caption: 13px;
+  --text-caption--line-height: 17px;
+  --text-micro: 11px;
+  --text-micro--line-height: 14px;
+  --text-micro--letter-spacing: 0.02em;
+  --z-index-sticky: 10;
+  --z-index-nav: 30;
+  --z-index-player: 40;
+  --z-index-panel: 45;
+  --z-index-overlay: 50;
+  --z-index-sheet: 60;
+  --z-index-menu: 70;
+  --z-index-toast: 80;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    background: var(--bg);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 21px;
+    letter-spacing: -0.006em;
+    font-weight: 450;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  button,
+  [role='button'],
+  a,
+  nav,
+  label {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    user-select: none;
+  }
+
+  ::selection {
+    background: rgb(var(--accent-rgb) / 0.35);
+    color: var(--text);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent);
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: inherit;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgb(255 255 255 / 0.16);
+    border-radius: 10px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgb(255 255 255 / 0.28);
+    background-clip: content-box;
+    border: 3px solid transparent;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+  .pt-safe {
+    padding-top: var(--safe-top);
+  }
+  .pb-safe {
+    padding-bottom: var(--safe-bottom);
+  }
+  .tap {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}

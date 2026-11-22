@@ -1,0 +1,80 @@
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
+import { motion } from 'motion/react';
+import { cn } from './cn';
+
+type Shape = 'md' | 'lg' | 'sm' | 'full' | 'none';
+
+const radius: Record<Shape, string> = {
+  none: 'rounded-none',
+  sm: 'rounded-sm',
+  md: 'rounded-md',
+  lg: 'rounded-lg',
+  full: 'rounded-full',
+};
+
+export interface ArtworkProps {
+  src?: string | null;
+  alt?: string;
+  shape?: Shape;
+  /** width / height. Reserved before the image loads, so no layout shift. */
+  aspect?: number;
+  /** Shared-element id, e.g. `art-album-<browseId>`. */
+  layoutId?: string;
+  /** Fixed pixel width; omit to fill the parent. */
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+  priority?: boolean;
+}
+
+/** Image in a reserved box: gradient placeholder, fades the image in when loaded. */
+export function Artwork({
+  src,
+  alt = '',
+  shape = 'md',
+  aspect = 1,
+  layoutId,
+  size,
+  className,
+  style,
+  priority,
+}: ArtworkProps) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = !!src && failedSrc !== src;
+  const loaded = !!src && loadedSrc === src;
+
+  return (
+    <motion.div
+      layoutId={layoutId}
+      className={cn('relative shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
+      style={{ aspectRatio: aspect, width: size, ...style }}
+    >
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(145deg, var(--surface-hover) 0%, var(--surface) 55%, var(--bg-elevated) 100%)',
+        }}
+      />
+      {showImage && (
+        <img
+          // Callback ref covers images that finished loading before hydration.
+          ref={(el) => {
+            if (el?.complete && el.naturalWidth > 0 && loadedSrc !== src) setLoadedSrc(src);
+          }}
+          src={src}
+          alt={alt}
+          draggable={false}
+          decoding="async"
+          loading={priority ? 'eager' : 'lazy'}
+          onLoad={() => setLoadedSrc(src)}
+          onError={() => setFailedSrc(src)}
+          className="absolute inset-0 size-full object-cover transition-opacity duration-300 ease-out"
+          style={{ opacity: loaded ? 1 : 0 }}
+        />
+      )}
+    </motion.div>
+  );
+}

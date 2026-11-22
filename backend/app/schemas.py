@@ -1,0 +1,251 @@
+"""Wire models. JSON is camelCase and mirrors frontend/src/api/types.ts exactly."""
+from __future__ import annotations
+
+from typing import Literal
+from urllib.parse import quote
+
+from pydantic import BaseModel, ConfigDict, model_serializer
+from pydantic.alias_generators import to_camel
+
+Source = Literal["ytmusic", "youtube"]
+Label = Literal["official", "mixtape", "live", "remix", "sped_up", "slowed", "fan_made", "leak"]
+AlbumKind = Literal["album", "single", "ep", "playlist", "mixtape"]
+
+
+class Camel(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+
+
+def proxy_url(url: str | None) -> str | None:
+    """Rewrite an artwork URL to the same-origin image proxy."""
+    if not url:
+        return None
+    if url.startswith("/api/img"):
+        return url
+    return f"/api/img?u={quote(url, safe='')}"
+
+
+class Track(Camel):
+    id: str
+    video_id: str
+    source: Source
+    title: str
+    original_title: str
+    artist: str
+    artist_id: str | None = None
+    album: str | None = None
+    album_id: str | None = None
+    duration: float = 0
+    artwork_url: str | None = None
+    labels: list[Label] = []
+    segment_start: float | None = None
+    segment_end: float | None = None
+    parent_video_id: str | None = None
+
+
+class User(Camel):
+    id: int
+    username: str
+    is_admin: bool
+
+
+class AlbumSummary(Camel):
+    browse_id: str
+    title: str
+    artist: str = ""
+    year: str | None = None
+    artwork_url: str | None = None
+    kind: AlbumKind = "album"
+
+
+class ArtistSummary(Camel):
+    browse_id: str
+    name: str
+    artwork_url: str | None = None
+    subscribers: str | None = None
+
+
+class YtPlaylistSummary(Camel):
+    playlist_id: str
+    title: str
+    author: str | None = None
+    artwork_url: str | None = None
+    count: str | None = None
+
+
+class TopResult(Camel):
+    type: Literal["track", "album", "artist", "playlist"]
+    track: Track | None = None
+    album: AlbumSummary | None = None
+    artist: ArtistSummary | None = None
+    playlist: YtPlaylistSummary | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_none(self, handler):  # noqa: ANN001
+        # Discriminated union on the wire: only `type` and its payload key.
+        return {k: v for k, v in handler(self).items() if v is not None}
+
+
+class SearchResults(Camel):
+    query: str
+    top: TopResult | None = None
+    songs: list[Track] = []
+    albums: list[AlbumSummary] = []
+    artists: list[ArtistSummary] = []
+    playlists: list[YtPlaylistSummary] = []
+    youtube: list[Track] = []
+
+
+class ArtistPage(Camel):
+    browse_id: str
+    name: str
+    description: str | None = None
+    header_url: str | None = None
+    artwork_url: str | None = None
+    subscribers: str | None = None
+    top_songs: list[Track] = []
+    albums: list[AlbumSummary] = []
+    singles: list[AlbumSummary] = []
+    from_youtube: list[Track] = []
+
+
+class AlbumPage(Camel):
+    browse_id: str
+    kind: AlbumKind = "album"
+    title: str
+    artist: str = ""
+    artist_id: str | None = None
+    year: str | None = None
+    artwork_url: str | None = None
+    description: str | None = None
+    track_count: int = 0
+    duration: float = 0
+    tracks: list[Track] = []
+
+
+class LyricLine(Camel):
+    t: float
+    text: str
+
+
+class Lyrics(Camel):
+    synced: list[LyricLine] | None = None
+    plain: str | None = None
+    source: Literal["lrclib", "ytmusic"]
+
+
+class MixtapeEntry(Camel):
+    title: str
+    artist: str | None = None
+    start: float
+
+
+class Mixtape(Camel):
+    video_id: str
+    title: str
+    artist: str
+    artwork_url: str | None = None
+    duration: float = 0
+    source: Literal["manual", "chapters", "description", "none"]
+    entries: list[MixtapeEntry] = []
+    tracks: list[Track] = []
+
+
+class PlaylistSummary(Camel):
+    id: int
+    name: str
+    track_count: int
+    cover_url: str | None = None
+    mosaic: list[str] = []
+    updated_at: str
+
+
+class PlaylistEntry(Camel):
+    entry_id: int
+    position: int
+    added_at: str
+    track: Track
+
+
+class Playlist(PlaylistSummary):
+    entries: list[PlaylistEntry] = []
+    duration: float = 0
+
+
+class HistoryEntry(Camel):
+    id: int
+    played_at: str
+    position: float | None = None
+    track: Track
+
+
+class TopArtistStat(Camel):
+    artist: str
+    plays: int
+    artwork_url: str | None = None
+
+
+class TopTrackStat(Camel):
+    track: Track
+    plays: int
+
+
+class Stats(Camel):
+    days: int
+    total_plays: int
+    total_seconds: float
+    top_artists: list[TopArtistStat] = []
+    top_tracks: list[TopTrackStat] = []
+
+
+class SpotifyQuery(Camel):
+    title: str
+    artist: str
+    album: str | None = None
+    duration: float | None = None
+
+
+class SpotifyMatch(Camel):
+    row: int
+    query: SpotifyQuery
+    match: Track | None = None
+    alternatives: list[Track] = []
+    confidence: float
+    needs_review: bool
+
+
+class SpotifyImportPreview(Camel):
+    name: str
+    matches: list[SpotifyMatch] = []
+
+
+class Share(Camel):
+    id: int
+    from_: User
+    kind: Literal["track", "playlist"]
+    track: Track | None = None
+    playlist: PlaylistSummary | None = None
+    message: str | None = None
+    created_at: str
+    seen: bool
+
+    model_config = ConfigDict(
+        alias_generator=lambda n: "from" if n == "from_" else to_camel(n),
+        populate_by_name=True,
+    )
+
+
+class VideoInfo(Camel):
+    """Result of a yt-dlp video lookup used by mixtape detection."""
+
+    video_id: str
+    title: str
+    channel: str
+    duration: float = 0
+    description: str = ""
+    thumbnail: str | None = None
+    chapters: list[MixtapeEntry] = []
+
+
+class ExtractionOK(Camel):
+    ok: bool = True

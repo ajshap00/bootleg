@@ -1,0 +1,203 @@
+import httpx
+import pytest
+
+from app import stream, youtube_service
+from app.youtube_service import ExtractionError, StreamInfo
+
+SIZE = 3_000_000
+BLOB = bytes((i * 7 + i // 251) % 256 for i in range(SIZE))
+VID = "abc12345678"
+
+
+class _Body(httpx.AsyncByteStream):
+    def __init__(self, data: bytes):
+        self.data = data
+
+    async def __aiter__(self):
+        for i in range(0, len(self.data), 100_000):
+            yield self.data[i : i + 100_000]
+
+
+def reply(status: int, body: bytes = b"", headers: dict | None = None) -> httpx.Response:
+    """Streaming response like a real network body (Response(content=) is pre-read)."""
+    return httpx.Response(status, headers=headers or {}, stream=_Body(body))
+
+
+class Upstream:
+    """Mock googlevideo: honours Range, can answer 403 once."""
+
+    def __init__(self):
+        self.calls = []
+        self.fail_with: int | None = None
+        self.ignore_range = False
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        rng = request.headers.get("range")
+        self.calls.append((str(request.url), rng))
+        if self.fail_with and "fresh" not in str(request.url):
+            return reply(self.fail_with)
+        if rng and not self.ignore_range:
+            spec = rng.removeprefix("bytes=")
+            a, _, b = spec.partition("-")
+            start = int(a) if a else SIZE - int(b)
+            end = min(int(b), SIZE - 1) if a and b else SIZE - 1
+            if start >= SIZE:
+                return reply(416, headers={"Content-Range": f"bytes */{SIZE}"})
+            body = BLOB[start : end + 1]
+            return reply(206, body, {
+                "Content-Range": f"bytes {start}-{end}/{SIZE}", "Content-Length": str(len(body)), "Accept-Ranges": "bytes",
+                "Content-Type": "audio/mp4",
+            })
+        return reply(200, BLOB, {"Content-Length": str(SIZE), "Accept-Ranges": "bytes", "Content-Type": "audio/mp4"})
+
+
+@pytest.fixture()
+def upstream(login, client, monkeypatch):
+    login()
+    monkeypatch.setattr(stream, "WARMUP_DELAYS", ())  # no real waiting in unit tests
+    up = Upstream()
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(up))
+    stream.url_cache._items.clear()
+    resolves = []
+
+    async def fake_resolve(video_id):
+        resolves.append(video_id)
+        suffix = "fresh" if len(resolves) > 1 else "old"
+        return StreamInfo(url=f"https://rr1.googlevideo.com/videoplayback?{suffix}=1&expire=9999999999", expires_at=9999999999.0)
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", fake_resolve)
+    up.resolves = resolves
+    return up
+
+
+def test_probe_bytes_0_1(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206
+    assert r.headers["content-range"] == f"bytes 0-1/{SIZE}"
+    assert r.headers["content-length"] == "2" and r.headers["accept-ranges"] == "bytes"
+    assert r.headers["content-type"] == "audio/mp4"
+    assert r.content == BLOB[:2]
+
+
+def test_mid_file_range_exact_bytes(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=1000000-1000999"})
+    assert r.status_code == 206 and len(r.content) == 1000 and r.content == BLOB[1_000_000:1_001_000]
+    assert r.headers["content-range"] == f"bytes 1000000-1000999/{SIZE}"
+    assert upstream.calls[-1][1] == "bytes=1000000-1000999"  # forwarded upstream
+
+
+def test_open_ended_and_suffix_ranges(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=2999000-"})
+    assert r.status_code == 206 and r.content == BLOB[2_999_000:]
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=-10"})
+    assert r.status_code == 206 and r.content == BLOB[-10:]
+
+
+def test_no_range_is_full_200(client, upstream):
+    r = client.get(f"/api/stream/{VID}")
+    assert r.status_code == 200 and r.headers["content-length"] == str(SIZE) and r.content == BLOB
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["content-type"] == "audio/mp4"
+    assert "content-range" not in r.headers
+    assert upstream.calls[-1][1] == "bytes=0-"  # range-less clients are fetched with a range upstream
+
+
+def test_unsatisfiable_range_416(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": f"bytes={SIZE + 5}-"})
+    assert r.status_code == 416 and r.headers["content-range"] == f"bytes */{SIZE}"
+
+
+def test_head_has_headers_and_no_body(client, upstream):
+    r = client.head(f"/api/stream/{VID}")
+    assert r.status_code == 200 and r.headers["content-length"] == str(SIZE) and r.content == b""
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["content-type"] == "audio/mp4"
+    r = client.head(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.headers["content-range"] == f"bytes 0-1/{SIZE}"
+
+
+def test_url_cached_across_requests(client, upstream):
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=5-9"})
+    assert upstream.resolves == [VID]
+
+
+@pytest.mark.parametrize("status", [403, 410])
+def test_reresolves_once_on_403_410(client, upstream, status):
+    upstream.fail_with = status
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and r.content == BLOB[:10]
+    assert len(upstream.resolves) == 2 and "fresh" in upstream.calls[-1][0]
+
+
+def test_persistent_403_becomes_502_not_loop(client, upstream):
+    calls = []
+
+    def always_403(request):
+        calls.append(str(request.url))
+        return reply(403)
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(always_403))
+    r = client.get(f"/api/stream/{VID}")
+    assert r.status_code == 502 and r.json()["error"] == "extraction_failed"
+    assert len(calls) == 2  # original + exactly one retry
+
+
+def test_extraction_error_maps_to_502_with_hint(client, upstream, monkeypatch):
+    async def boom(video_id):
+        raise ExtractionError("Stream resolve failed", "Sign in to confirm")
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", boom)
+    stream.url_cache._items.clear()
+    r = client.get(f"/api/stream/{VID}")
+    assert r.status_code == 502
+    body = r.json()
+    assert body["error"] == "extraction_failed" and "pip install -U yt-dlp" in body["message"]
+
+
+def test_bad_video_id_rejected(client, upstream):
+    assert client.get("/api/stream/..%2Fetc").status_code in (404, 400)
+
+
+def test_prepare_resolves_and_caches(client, upstream):
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert upstream.resolves == [VID]
+
+
+def test_cache_expiry_uses_margin():
+    cache = stream.StreamUrlCache()
+    import time
+    cache.put("a", StreamInfo(url="u", expires_at=time.time() + 200))  # inside the 5 minute margin
+    assert cache.get("a") is None
+    cache.put("b", StreamInfo(url="u", expires_at=time.time() + 1000))
+    assert cache.get("b") is not None
+
+
+def test_expiry_parsed_from_url():
+    assert youtube_service._expiry("https://x/y?a=1&expire=1700000000&b=2") == 1700000000.0
+
+
+def test_image_proxy_allowlist_and_cache_header(client, upstream):
+    def img(request):
+        return httpx.Response(200, content=b"\xff\xd8\xff", headers={"content-type": "image/jpeg"})
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(img))
+    ok = client.get("/api/img", params={"u": "https://i.ytimg.com/vi/x/hq.jpg"})
+    assert ok.status_code == 200 and ok.headers["cache-control"].startswith("public, max-age=604800")
+    assert ok.headers["content-type"] == "image/jpeg"
+    for bad in ["https://evil.com/a.jpg", "https://ytimg.com.evil.com/a.jpg", "http://127.0.0.1/x", "file:///etc/passwd", "https://notytimg.com/a.jpg"]:
+        assert client.get("/api/img", params={"u": bad}).status_code == 400, bad
+    assert client.get("/api/img", params={"u": "https://lh3.googleusercontent.com/a=w544"}).status_code == 200
+
+
+def test_fresh_url_is_polled_until_it_warms_up(client, upstream, monkeypatch):
+    monkeypatch.setattr(stream, "WARMUP_DELAYS", (0.01, 0.01, 0.01, 0.01))
+    seen = []
+
+    def warming(request):
+        seen.append(1)
+        return reply(403) if len(seen) < 4 else reply(206, b"ab", {"Content-Range": "bytes 0-1/9", "Content-Length": "2"})
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(warming))
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.content == b"ab"
+    assert len(seen) == 4 and upstream.resolves == [VID]  # polled the same URL, no re-resolve
