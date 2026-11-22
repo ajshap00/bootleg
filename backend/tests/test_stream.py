@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 import httpx
 import pytest
@@ -100,7 +101,8 @@ def test_no_range_is_full_200(client, upstream):
     assert r.status_code == 200 and r.headers["content-length"] == str(SIZE) and r.content == BLOB
     assert r.headers["accept-ranges"] == "bytes" and r.headers["content-type"] == "audio/mp4"
     assert "content-range" not in r.headers
-    assert upstream.calls[-1][1] == "bytes=0-"  # range-less clients are fetched with a range upstream
+    # range-less clients are fetched with a bounded range upstream
+    assert upstream.calls[-1][1] == f"bytes=0-{stream.UPSTREAM_SPAN - 1}"
 
 
 def test_unsatisfiable_range_416(client, upstream):
@@ -238,7 +240,7 @@ def test_suffix_larger_than_file_serves_whole_file_as_206(client, upstream):
 def test_multi_range_served_as_plain_200(client, upstream):
     r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1,5-6"})
     assert r.status_code == 200 and r.content == BLOB and "content-range" not in r.headers
-    assert upstream.calls[-1][1] == "bytes=0-"
+    assert upstream.calls[-1][1] == f"bytes=0-{stream.UPSTREAM_SPAN - 1}"
 
 
 def test_bare_dash_range_ignored(client, upstream):
@@ -316,3 +318,82 @@ def test_resolve_prefers_fast_client_and_falls_back(monkeypatch):
     fail_fast = True
     info = youtube_service._resolve_blocking(VID)
     assert calls == [["visionos"], None] and info.available_at > time.time() + 7
+
+
+def _bounded(calls):
+    return all(rng and re.fullmatch(r"bytes=\d+-\d+", rng) for _, rng in calls)
+
+
+@pytest.mark.parametrize(("rng", "start", "end", "status"), [
+    (None, 0, SIZE - 1, 200),
+    ("bytes=0-", 0, SIZE - 1, 206),
+    ("bytes=1234567-", 1234567, SIZE - 1, 206),
+    ("bytes=100-2500000", 100, 2500000, 206),
+    ("bytes=-1500000", SIZE - 1500000, SIZE - 1, 206),
+])
+def test_long_spans_fetched_upstream_in_bounded_pieces(client, upstream, monkeypatch, rng, start, end, status):
+    monkeypatch.setattr(stream, "UPSTREAM_SPAN", 700_000)
+    r = client.get(f"/api/stream/{VID}", headers={"Range": rng} if rng else {})
+    assert r.status_code == status and r.content == BLOB[start : end + 1]
+    assert r.headers["content-length"] == str(end - start + 1)
+    if status == 206:
+        assert r.headers["content-range"] == f"bytes {start}-{end}/{SIZE}"
+    assert _bounded(upstream.calls), upstream.calls
+    pieces = [c for c in upstream.calls if c[1] != "bytes=0-0"]  # minus the suffix-range size probe
+    assert len(pieces) == -(-(end - start + 1) // 700_000)
+
+
+def test_head_of_long_span_reports_full_length(client, upstream, monkeypatch):
+    monkeypatch.setattr(stream, "UPSTREAM_SPAN", 700_000)
+    r = client.head(f"/api/stream/{VID}", headers={"Range": "bytes=10-"})
+    assert r.status_code == 206 and r.headers["content-length"] == str(SIZE - 10)
+    assert r.headers["content-range"] == f"bytes 10-{SIZE - 1}/{SIZE}" and len(upstream.calls) == 1
+
+
+def test_piece_after_stale_url_reresolves(client, upstream, monkeypatch):
+    monkeypatch.setattr(stream, "UPSTREAM_SPAN", 700_000)
+    real = upstream.__call__
+    seen = []
+
+    def stale_after_first(request):
+        seen.append(1)
+        if len(seen) == 2 and "fresh" not in str(request.url):
+            return reply(403)
+        return real(request)
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(stale_after_first))
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-"})
+    assert r.status_code == 206 and r.content == BLOB
+    assert len(upstream.resolves) == 2 and _bounded(upstream.calls)
+
+
+def test_client_disconnect_closes_current_and_prefetched_piece(upstream, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(stream, "UPSTREAM_SPAN", 700_000)
+    opened = []
+
+    class Tracked(_Body):
+        closed = False
+
+        async def aclose(self):
+            self.closed = True
+
+    def handler(request):
+        resp = upstream(request)
+        resp.stream = Tracked(BLOB[: int(resp.headers.get("content-length", 0))])
+        opened.append(resp.stream)
+        return resp
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(http=http)))
+
+    async def run():
+        first = await stream._open_span(request, VID, 0, 699_999)
+        body = stream._relay_spans(request, VID, first, 700_000, SIZE - 1)
+        await body.__anext__()  # client reads one chunk, then goes away
+        await asyncio.sleep(0.01)  # let the prefetch of the next piece land
+        await body.aclose()
+
+    asyncio.run(run())
+    assert len(opened) == 2 and all(s.closed for s in opened)
