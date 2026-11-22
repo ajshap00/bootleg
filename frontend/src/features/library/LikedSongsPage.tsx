@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { useLikes } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
@@ -12,6 +13,9 @@ import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
 import { TrackList } from '../tracks';
 import { LikedArt } from './LikedArt';
 import { pluralSongs } from './format';
+
+/** Header wash follows the heart gradient's purple, not the app accent. */
+const LIKED_TINT = { '--accent-rgb': '150 77 255' } as CSSProperties;
 
 const CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '/library/liked' };
 
@@ -32,7 +36,7 @@ export function LikedSongsPage() {
     s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), CONTEXT);
   };
 
-  const actions = (
+  const actions = empty ? null : (
     <div className="mt-4 flex items-center justify-center gap-3 lg:justify-start">
       <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={!tracks?.length}>
         Play
@@ -62,7 +66,7 @@ export function LikedSongsPage() {
 
   if (desktop) {
     return (
-      <div className="pb-8">
+      <div className="pb-8" style={LIKED_TINT}>
         <header
           className="flex items-end gap-8 px-8 pt-12 pb-8"
           style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
@@ -81,7 +85,7 @@ export function LikedSongsPage() {
   }
 
   return (
-    <div className="pb-8">
+    <div className="pb-8" style={LIKED_TINT}>
       <CollapsingHeader
         title="Liked Songs"
         subtitle={subtitle}

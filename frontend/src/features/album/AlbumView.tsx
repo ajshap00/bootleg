@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { AlbumPage, Label } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
@@ -9,6 +9,7 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
+import { SkeletonTrackRow } from '../../ui/Skeleton';
 import { formatTotalDuration, pluralSongs } from './format';
 import { MoreSheet } from './MoreSheet';
 import { useArtworkTint } from './useArtworkTint';
@@ -38,6 +39,12 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
   const desktop = useIsDesktop();
   const [more, setMore] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
+  // Commit the header first so the shared-element morph is not blocked by mounting the rows.
+  const [listReady, setListReady] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setListReady(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
   const tint = useArtworkTint(page.artworkUrl);
   const numbered = page.kind === 'album' || page.kind === 'single' || page.kind === 'ep';
   const context: PlaybackContext = {
@@ -125,23 +132,34 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
       )}
 
       {page.description && (
-        <button
-          type="button"
-          aria-expanded={descOpen}
-          onClick={() => setDescOpen((v) => !v)}
-          className={`block w-full px-4 pt-1 pb-4 text-left text-caption leading-relaxed text-fg-2 lg:px-8 ${descOpen ? '' : 'line-clamp-3'}`}
-        >
-          {page.description}
-        </button>
+        <div className="w-full max-w-[70ch] px-4 pt-1 pb-4 lg:px-8">
+          <p className={`text-caption leading-relaxed text-fg-2 ${descOpen ? '' : 'line-clamp-3'}`}>{page.description}</p>
+          <button
+            type="button"
+            aria-expanded={descOpen}
+            onClick={() => setDescOpen((v) => !v)}
+            className="mt-1 inline-flex min-h-11 items-center text-caption font-semibold text-fg"
+          >
+            {descOpen ? 'Less' : 'More'}
+          </button>
+        </div>
       )}
 
-      <TrackList
-        tracks={page.tracks}
-        context={context}
-        numbered={numbered}
-        hideLabels={numbered ? OFFICIAL_ONLY : undefined}
-        className="px-1 lg:px-5"
-      />
+      {listReady ? (
+        <TrackList
+          tracks={page.tracks}
+          context={context}
+          numbered={numbered}
+          hideLabels={numbered ? OFFICIAL_ONLY : undefined}
+          className="px-1 lg:px-5"
+        />
+      ) : (
+        <div aria-hidden="true">
+          {Array.from({ length: Math.min(page.tracks.length, 8) }, (_, i) => (
+            <SkeletonTrackRow key={i} />
+          ))}
+        </div>
+      )}
       <MoreSheet page={page} open={more} onClose={() => setMore(false)} />
     </div>
   );

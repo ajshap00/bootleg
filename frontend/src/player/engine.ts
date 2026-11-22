@@ -1,7 +1,7 @@
 import { api } from '../api/client';
 import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
-import { setProgress } from './progress';
+import { setProgress, useProgress } from './progress';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
@@ -12,6 +12,10 @@ const RESUME_MIN_DURATION = 600;
 const RESUME_INTERVAL_MS = 10_000;
 const PREPARE_TTL_MS = 20 * 60_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
+/** Position publish rate. A bar moves about 2 px/s, so 4 Hz is indistinguishable from per-frame. */
+const PUBLISH_MS = 250;
+const POSITION_KEY = 'bootleg-player-position';
+const POSITION_SAVE_MS = 5_000;
 
 /** Crossfade needs a second element with writable volume: desktop browsers only. */
 export function crossfadeAvailable(): boolean {
@@ -79,6 +83,10 @@ class Engine {
   private endTimer: number | undefined;
   private resumeTimer: number | undefined;
   private raf = 0;
+  private lastSave = 0;
+  private crossfadeSuppressed = false;
+  /** Position restored from the previous launch, applied when the track first loads. */
+  private restorePosition: { uid: string; position: number } | null = null;
   private failures = 0;
   private prepared = new Map<string, number>();
   private started = false;
@@ -129,6 +137,42 @@ class Engine {
       if (s.seekRequest && s.seekRequest !== p.seekRequest) this.applySeek(s.seekRequest.position);
     });
     this.applyVolume();
+    this.restoreLast();
+  }
+
+  /** Hold crossfade off (sleep timer end-of-track) without touching the user's setting. */
+  setCrossfadeSuppressed(on: boolean): void {
+    this.crossfadeSuppressed = on;
+  }
+
+  /** Show the persisted last track at its saved position, paused. Nothing loads until play. */
+  private restoreLast(): void {
+    const cur = usePlayerStore.getState().current;
+    if (!cur) return;
+    const dur = cur.track.segmentEnd != null ? Math.max(0, cur.track.segmentEnd - (cur.track.segmentStart ?? 0)) : cur.track.duration;
+    let position = 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem(POSITION_KEY) ?? 'null') as { uid?: string; position?: number } | null;
+      if (saved?.uid === cur.uid && typeof saved.position === 'number' && saved.position > 1 && saved.position < dur - 2) {
+        position = saved.position;
+        this.restorePosition = { uid: cur.uid, position };
+      }
+    } catch {
+      /* storage unavailable */
+    }
+    setProgress({ position, duration: dur, buffered: 0 });
+  }
+
+  private savePosition(force = false): void {
+    const item = this.session.item;
+    const now = performance.now();
+    if (!item || (!force && now - this.lastSave < POSITION_SAVE_MS)) return;
+    this.lastSave = now;
+    try {
+      localStorage.setItem(POSITION_KEY, JSON.stringify({ uid: item.uid, position: Math.floor(useProgress.getState().position) }));
+    } catch {
+      /* storage unavailable */
+    }
   }
 
   /** Current media element, for diagnostics and tests. */
@@ -224,7 +268,16 @@ class Engine {
   }
 
   private applyPlaying(playing: boolean): void {
-    if (!this.session.item) return;
+    if (!this.session.item) {
+      // Restored from a previous launch: nothing loaded yet, so load on first play.
+      const st = usePlayerStore.getState();
+      if (!playing || !st.current) return;
+      this.load(st.current, st.loadToken);
+      const r = this.restorePosition;
+      this.restorePosition = null;
+      if (r && r.uid === st.current.uid) st.seek(r.position);
+      return;
+    }
     if (playing) {
       this.play(this.el);
       if (this.fade) this.play(this.fade.from);
@@ -236,6 +289,7 @@ class Engine {
       this.clearStall();
       this.clearEndTimer();
       this.reportResume();
+      this.savePosition(true);
     }
   }
 
@@ -377,20 +431,26 @@ class Engine {
   private publishPosition(el: HTMLAudioElement): void {
     const s = this.session;
     const rel = clamp(el.currentTime - s.start, 0, s.duration || Number.MAX_VALUE);
+    if (Math.abs(rel - useProgress.getState().position) < 0.01) return;
     setProgress({ position: rel });
   }
 
   private startFrameLoop(): void {
     if (this.raf !== 0) return;
+    // Coarse timer, not rAF: per-frame store writes forced a style recalc 60x/s for a bar that moves ~2 px/s.
+    // checkSegment keeps its own precise end timer for the last 1.25 s.
     const tick = () => {
-      this.raf = 0;
       const el = this.el;
-      if (!this.session.item || el.paused) return;
+      if (!this.session.item || el.paused) {
+        window.clearInterval(this.raf);
+        this.raf = 0;
+        return;
+      }
       this.publishPosition(el);
       this.checkSegment(el);
-      if (this.raf === 0) this.raf = requestAnimationFrame(tick);
+      this.savePosition();
     };
-    this.raf = requestAnimationFrame(tick);
+    this.raf = window.setInterval(tick, PUBLISH_MS);
   }
 
   private checkSegment(el: HTMLAudioElement): void {
@@ -428,7 +488,7 @@ class Engine {
     const store = usePlayerStore.getState();
     const cf = store.crossfadeSeconds;
     const s = this.session;
-    if (cf <= 0 || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
+    if (cf <= 0 || this.crossfadeSuppressed || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
     const mediaEnd = s.end ?? (Number.isFinite(el.duration) ? el.duration : 0);
     const remaining = mediaEnd - el.currentTime;
     if (remaining <= 0.5 || remaining > cf) return;

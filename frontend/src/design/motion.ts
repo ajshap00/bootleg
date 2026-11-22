@@ -24,6 +24,12 @@ export const fadeFast = {
   ease: easings.out,
 } as const satisfies Transition;
 
+/** Ambient colour drift (track-change backdrops): slower than UI motion by design. */
+export const ambient = {
+  duration: 0.6,
+  ease: easings.out,
+} as const satisfies Transition;
+
 /** Press scale used by every pressable. */
 export const PRESS_SCALE = 0.96;
 

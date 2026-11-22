@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
 import { isApiError, setUnauthorizedHandler } from './api/client';
 import { AppShell } from './layout/AppShell';
-import { Placeholder } from './layout/placeholders';
+import { NotFound } from './layout/placeholders';
 import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
 import { ArtistPage } from './features/artist';
@@ -65,7 +65,7 @@ const router = createBrowserRouter([
       { path: '/import', element: <ImportPage /> },
       { path: '/shares', element: <SharesPage /> },
       { path: '/settings', element: <SettingsPage /> },
-      { path: '*', element: <Placeholder title="Not found" variant="empty" icon="search" description="That page does not exist." /> },
+      { path: '*', element: <NotFound /> },
         ],
       },
     ],

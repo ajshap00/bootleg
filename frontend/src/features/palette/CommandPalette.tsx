@@ -36,6 +36,8 @@ const NAV: { title: string; to: string; icon: IconName }[] = [
 ];
 
 const GROUP_ORDER = ['Go to', 'Playlists', 'Recent searches', 'Library', 'Songs', 'Albums', 'Artists'];
+/** Once live results are in, they lead and recent searches sink. */
+const LIVE_ORDER = ['Artists', 'Songs', 'Albums', 'Library', 'Go to', 'Playlists', 'Recent searches'];
 const LOCAL_LIMIT = 4;
 
 function rank<T>(query: string, list: T[], text: (x: T) => string, limit: number): T[] {
@@ -130,7 +132,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
           out.push({ id: `artist:${a.browseId}`, group: 'Artists', title: a.name, subtitle: 'Artist', art: a.artworkUrl, round: true, run: go(`/artist/${a.browseId}`) });
       }
     }
-    return out.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
+    const order = q.trim() && liveTerm && live.data ? LIVE_ORDER : GROUP_ORDER;
+    return out.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   }, [query, playlists, albums, artists, likes, recents, live.data, liveTerm, navigate]);
 
   const cur = Math.max(0, Math.min(active, items.length - 1));

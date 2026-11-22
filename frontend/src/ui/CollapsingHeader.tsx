@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { motion, useScroll, useTransform } from 'motion/react';
 import { useIsReducedMotion } from '../design/motion';
@@ -48,7 +49,8 @@ export function CollapsingHeader({
   const barTitleY = useTransform(scrollY, [d * 0.8, d], [reduce ? 0 : 8, 0]);
 
   return (
-    <div className="relative">
+    <Fragment>
+      {/* Sibling of the expanded header, not nested: a sticky child unsticks once its parent scrolls away. */}
       <div
         className="sticky top-0 z-sticky flex items-center gap-1 px-2"
         style={{ height: `calc(${BAR_H}px + var(--safe-top))`, paddingTop: 'var(--safe-top)', marginBottom: `calc(-1 * (${BAR_H}px + var(--safe-top)))` }}
@@ -86,11 +88,11 @@ export function CollapsingHeader({
           </motion.div>
         )}
         <motion.div className="mt-5 w-full" style={{ opacity: titleOpacity }}>
-          <h1 className="text-title font-extrabold text-balance text-fg">{title}</h1>
+          <h1 className={`line-clamp-2 font-extrabold text-balance text-fg ${title.length > 40 ? 'text-sub' : 'text-title'}`}>{title}</h1>
           {subtitle && <p className="mt-1 text-body text-fg-2">{subtitle}</p>}
         </motion.div>
         {children}
       </div>
-    </div>
+    </Fragment>
   );
 }

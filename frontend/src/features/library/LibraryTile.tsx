@@ -1,7 +1,15 @@
 import { memo } from 'react';
-import type { ReactNode } from 'react';
-import { PressableLink } from '../../ui/Pressable';
+import type { ComponentProps, ReactNode } from 'react';
+import { PressableLink as Link } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
+
+function PendingBox({ className, children }: ComponentProps<typeof Link>) {
+  return (
+    <div aria-busy="true" className={cn('opacity-60', className as string)}>
+      {children as ReactNode}
+    </div>
+  );
+}
 
 export type LibraryView = 'list' | 'grid';
 
@@ -13,9 +21,12 @@ export interface LibraryTileProps {
   /** Square artwork node; the tile sizes it. */
   art: ReactNode;
   round?: boolean;
+  /** Optimistic item without a server id yet: shown but not tappable. */
+  pending?: boolean;
 }
 
-function Tile({ to, title, subtitle, view, art, round }: LibraryTileProps) {
+function Tile({ to, title, subtitle, view, art, round, pending }: LibraryTileProps) {
+  const PressableLink = pending ? PendingBox : Link;
   if (view === 'list') {
     return (
       <PressableLink to={to} className="flex min-h-16 items-center gap-3 rounded-md px-1 py-1.5 text-left">

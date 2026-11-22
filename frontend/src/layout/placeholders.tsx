@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton, SkeletonArtwork, SkeletonCard, SkeletonText, SkeletonTrackRow } from '../ui/Skeleton';
@@ -16,6 +17,26 @@ const PAGE = 'px-4 pt-[calc(var(--safe-top)+20px)] pb-6 lg:px-8 lg:pt-8';
 
 function Title({ children }: { children: string }) {
   return <h1 className="mb-5 text-display font-extrabold text-fg">{children}</h1>;
+}
+
+/** 404 route. */
+export function NotFound() {
+  const navigate = useNavigate();
+  return (
+    <div className={PAGE}>
+      <EmptyState
+        icon="alert"
+        title="Page not found"
+        description="That page does not exist or has moved."
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Button variant="primary" onClick={() => void navigate('/')}>Home</Button>
+            <Button variant="secondary" onClick={() => history.back()}>Go back</Button>
+          </div>
+        }
+      />
+    </div>
+  );
 }
 
 /** Stand-in page. Later phases replace each route's element with the real feature. */

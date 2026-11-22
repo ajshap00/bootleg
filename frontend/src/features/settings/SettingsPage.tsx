@@ -4,12 +4,36 @@ import { crossfadeAvailable } from '../../player/engine';
 import { SleepTimerPicker } from '../../player/SleepTimerControls';
 import { usePlayerStore } from '../../player/store';
 import { Button } from '../../ui/Button';
+import { Icon } from '../../ui/Icons';
+import { PressableLink } from '../../ui/Pressable';
 import { useLogout, useMe } from '../auth';
+import { PageHeader } from '../library';
 import pkg from '../../../package.json';
 import { AdminSection } from './AdminSection';
-import { Row, Section } from './Section';
+import { INSET_DIVIDER, Row, Section } from './Section';
 import { Slider } from './Slider';
 import { Toggle } from './Toggle';
+
+/** Why crossfade is off: iOS Safari cannot run two audio elements, and installed apps share that limit. */
+function crossfadeNote(): string {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios) return /iPad/.test(ua) ? 'Not available on iPad' : 'Not available on iPhone';
+  return 'Not available in the installed app';
+}
+
+function LinkRow({ to, label }: { to: string; label: string }) {
+  return (
+    <PressableLink
+      to={to}
+      pressScale={0.99}
+      className={`flex min-h-14 items-center justify-between gap-4 px-4 text-body text-fg not-first:relative not-first:before:pointer-events-none not-first:before:absolute not-first:before:inset-x-4 not-first:before:top-0 not-first:before:border-t not-first:before:border-line`}
+    >
+      {label}
+      <Icon name="chevron-left" size={18} className="rotate-180 text-fg-3" />
+    </PressableLink>
+  );
+}
 
 export function SettingsPage() {
   const me = useMe();
@@ -23,18 +47,18 @@ export function SettingsPage() {
 
   return (
     <motion.div
-      className="mx-auto w-full max-w-2xl px-4 pb-10 pt-6 lg:px-8 lg:pt-10"
+      className="mx-auto w-full max-w-2xl px-4 pb-10 pt-[calc(var(--safe-top)+8px)] lg:px-8 lg:pt-10"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={fade}
     >
-      <h1 className="mb-6 px-4 text-title font-bold text-fg">Settings</h1>
+      <PageHeader title="Settings" />
 
       <Section title="Account">
         <Row label="Signed in as">
           <span className="truncate text-body text-fg-2">{user?.username ?? ' '}</span>
         </Row>
-        <div className="border-t border-border p-4">
+        <div className={`p-4 ${INSET_DIVIDER}`}>
           <Button variant="danger" className="w-full" loading={logout.isPending} onClick={() => logout.mutate()}>
             Sign out
           </Button>
@@ -45,7 +69,7 @@ export function SettingsPage() {
         <Row label="Autoplay related songs" detail="Keep playing similar music when the queue ends.">
           <Toggle label="Autoplay related songs" checked={autoplay} onChange={setAutoplay} />
         </Row>
-        <div className="border-t border-border px-4 py-2">
+        <div className={`px-4 py-2 ${INSET_DIVIDER}`}>
           <div className="flex min-h-11 items-center justify-between gap-4">
             <span className="text-body text-fg">Crossfade</span>
             <span className="tabular-nums text-body text-fg-2">
@@ -62,9 +86,9 @@ export function SettingsPage() {
             onChange={setCrossfade}
             disabled={!canCrossfade}
           />
-          {!canCrossfade && <p className="pb-2 text-caption text-fg-3">Not available on iPhone</p>}
+          {!canCrossfade && <p className="pb-2 text-caption text-fg-3">{crossfadeNote()}</p>}
         </div>
-        <div className="border-t border-border pt-3">
+        <div className={`pt-3 ${INSET_DIVIDER}`}>
           <div className="px-4 pb-2 text-body text-fg">Sleep timer</div>
           <SleepTimerPicker />
         </div>
@@ -72,11 +96,17 @@ export function SettingsPage() {
 
       {user?.isAdmin && <AdminSection />}
 
+      <Section title="More">
+        <LinkRow to="/stats" label="Listening stats" />
+        <LinkRow to="/import" label="Import music" />
+        <LinkRow to="/shares" label="Shared with you" />
+      </Section>
+
       <Section title="About">
         <Row label="Bootleg">
           <span className="tabular-nums text-body text-fg-2">v{pkg.version}</span>
         </Row>
-        <p className="border-t border-border px-4 py-3 text-caption text-fg-3">
+        <p className={`px-4 py-3 text-caption text-fg-3 ${INSET_DIVIDER}`}>
           {user?.isAdmin
             ? 'If songs stop playing, update yt-dlp above.'
             : 'If songs stop playing, ask the admin to update yt-dlp.'}

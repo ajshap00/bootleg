@@ -28,6 +28,9 @@ export interface ArtworkProps {
   priority?: boolean;
 }
 
+/** Srcs that have loaded once: remounted instances (layoutId targets, recycled rows) show them instantly. */
+const loadedSrcs = new Set<string>();
+
 /** Image in a reserved box: gradient placeholder, fades the image in when loaded. */
 export function Artwork({
   src,
@@ -40,10 +43,12 @@ export function Artwork({
   style,
   priority,
 }: ArtworkProps) {
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(() => (src && loadedSrcs.has(src) ? src : null));
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showImage = !!src && failedSrc !== src;
   const loaded = !!src && loadedSrc === src;
+  // Cached at mount: paint at full opacity from frame 1, no fade.
+  const [instant] = useState(() => !!src && loadedSrcs.has(src));
 
   return (
     <motion.div
@@ -62,16 +67,22 @@ export function Artwork({
         <img
           // Callback ref covers images that finished loading before hydration.
           ref={(el) => {
-            if (el?.complete && el.naturalWidth > 0 && loadedSrc !== src) setLoadedSrc(src);
+            if (el?.complete && el.naturalWidth > 0 && src) {
+              loadedSrcs.add(src);
+              if (loadedSrc !== src) setLoadedSrc(src);
+            }
           }}
           src={src}
           alt={alt}
           draggable={false}
           decoding="async"
           loading={priority ? 'eager' : 'lazy'}
-          onLoad={() => setLoadedSrc(src)}
+          onLoad={() => {
+            loadedSrcs.add(src);
+            setLoadedSrc(src);
+          }}
           onError={() => setFailedSrc(src)}
-          className="absolute inset-0 size-full object-cover transition-opacity duration-300 ease-out"
+          className={cn('absolute inset-0 size-full object-cover', !instant && 'transition-opacity duration-300 ease-out')}
           style={{ opacity: loaded ? 1 : 0 }}
         />
       )}

@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Label, Track } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
@@ -33,7 +34,14 @@ export function TrackList({
   className,
   rowClassName,
 }: TrackListProps) {
-  const playFrom = (index: number) => usePlayerStore.getState().play(tracks.slice(), index, context);
+  const latest = useRef({ tracks, context });
+  useEffect(() => {
+    latest.current = { tracks, context };
+  });
+  const playFrom = useCallback((index: number) => {
+    const l = latest.current;
+    usePlayerStore.getState().play(l.tracks.slice(), index, l.context);
+  }, []);
   return (
     <VirtualList
       items={tracks}
@@ -47,7 +55,8 @@ export function TrackList({
           number={numbered ? i + 1 : undefined}
           hideLabels={hideLabels}
           className={rowClassName}
-          onPlay={() => playFrom(i)}
+          index={i}
+          onPlayAt={playFrom}
           {...actionsFor?.(track, i)}
         />
       )}

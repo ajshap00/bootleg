@@ -81,12 +81,19 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
             <span className="font-semibold text-fg">{needReview}</span> need review ·{' '}
             <span className="font-semibold text-fg">{accepted.length}</span> selected
           </p>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" icon="check" disabled={highRows.length === 0} onClick={acceptHigh}>
-              Accept all high-confidence
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <Button size="sm" variant="secondary" icon="check" className="flex-1 whitespace-nowrap sm:flex-none" disabled={highRows.length === 0} onClick={acceptHigh}>
+              Accept matches
             </Button>
-            <Button size="sm" variant="accent" loading={commit.isPending} disabled={!canCreate} onClick={create}>
-              Create playlist ({accepted.length})
+            <Button
+              size="sm"
+              variant="accent"
+              className="flex-1 whitespace-nowrap disabled:bg-surface-high disabled:text-fg-3 disabled:opacity-100 sm:flex-none"
+              loading={commit.isPending}
+              disabled={!canCreate}
+              onClick={create}
+            >
+              Create ({accepted.length})
             </Button>
           </div>
         </div>

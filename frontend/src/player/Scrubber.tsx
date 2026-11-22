@@ -4,14 +4,17 @@ import { formatTime } from './format';
 import { useProgress } from './progress';
 import { usePlayerStore } from './store';
 
+/** Empty (width kept by the caller's className) until a duration is known, so idle never shows 0:00 / -0:00. */
 export function Elapsed({ className }: { className?: string }) {
   const sec = useProgress((s) => Math.floor(s.position));
-  return <span className={cn('tabular', className)}>{formatTime(sec)}</span>;
+  const known = useProgress((s) => s.duration > 0);
+  return <span className={cn('tabular', className)}>{known ? formatTime(sec) : ''}</span>;
 }
 
 export function Remaining({ className }: { className?: string }) {
   const sec = useProgress((s) => Math.floor(Math.max(0, s.duration - s.position)));
-  return <span className={cn('tabular', className)}>-{formatTime(sec)}</span>;
+  const known = useProgress((s) => s.duration > 0);
+  return <span className={cn('tabular', className)}>{known ? `-${formatTime(sec)}` : ''}</span>;
 }
 
 export interface ScrubberProps {
@@ -134,13 +137,13 @@ export function Scrubber({ className, showTimes = false }: ScrubberProps) {
             'group-hover:scale-y-150 group-data-[dragging]:scale-y-[1.75]',
           )}
         >
-          <div ref={bufferRef} className="absolute inset-0 origin-left bg-white/22" style={{ transform: 'scaleX(0)' }} />
-          <div ref={fillRef} className="absolute inset-0 origin-left bg-fg" style={{ transform: 'scaleX(0)' }} />
+          <div ref={bufferRef} className="absolute inset-0 origin-left bg-white/22 will-change-transform" style={{ transform: 'scaleX(0)' }} />
+          <div ref={fillRef} className="absolute inset-0 origin-left bg-fg will-change-transform" style={{ transform: 'scaleX(0)' }} />
         </div>
         <div
           ref={thumbRef}
           className={cn(
-            'pointer-events-none absolute top-1/2 left-0 rounded-full bg-fg shadow-[0_1px_6px_rgb(0_0_0/0.5)]',
+            'pointer-events-none absolute top-1/2 left-0 rounded-full bg-fg will-change-transform shadow-[0_1px_6px_rgb(0_0_0/0.5)]',
             'opacity-0 transition-[opacity] duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[dragging]:opacity-100',
           )}
           style={{ width: THUMB, height: THUMB, transform: `translate(${-THUMB / 2}px, -50%)` }}

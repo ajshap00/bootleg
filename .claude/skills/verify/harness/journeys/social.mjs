@@ -63,7 +63,7 @@ for (const [name, opts] of Object.entries(VIEWPORTS)) {
   // ---- Import: Spotify CSV.
   await page.goto(BASE + '/import', { waitUntil: 'networkidle' });
   await page.locator('input[type=file]').setInputFiles(csv);
-  const accept = page.getByRole('button', { name: 'Accept all high-confidence' });
+  const accept = page.getByRole('button', { name: 'Accept matches' });
   const reviewed = await accept.waitFor({ timeout: 120000 }).then(() => true).catch(() => false);
   check(results, `${name}: Spotify CSV opens review screen`, reviewed);
   await sleep(1000);
@@ -71,7 +71,7 @@ for (const [name, opts] of Object.entries(VIEWPORTS)) {
   if (reviewed) {
     if (await accept.isEnabled()) await accept.click();
     await sleep(600);
-    const create = page.getByRole('button', { name: /^Create playlist \(/ });
+    const create = page.getByRole('button', { name: /^Create \(/ });
     check(results, `${name}: review has accepted rows`, await create.isEnabled(), await create.innerText());
     await create.click();
     await page.waitForURL(/\/playlist\/\d+/, { timeout: 30000 }).catch(() => {});

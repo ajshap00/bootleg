@@ -24,8 +24,8 @@
   --accent-glow: rgb(var(--accent-rgb) / 0.35);
   --on-accent: #0a0a0c;
 
-  --glass-bg: rgb(18 18 22 / 0.72);
-  --glass-blur: saturate(1.6) blur(24px);
+  --glass-bg: rgb(9 9 11 / 0.85);
+  --glass-blur: blur(24px) saturate(180%);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -130,9 +130,14 @@
   }
 
   html {
+    scrollbar-gutter: stable;
     background: var(--bg);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+  }
+
+  html:has([data-fullbleed]) {
+    scrollbar-gutter: auto;
   }
 
   body {
@@ -149,7 +154,6 @@
     text-rendering: optimizeLegibility;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    overscroll-behavior: none;
   }
 
   button,
@@ -250,10 +254,11 @@
   }
 }
 
+/* Busy indicators (spin/pulse) keep running: reduced motion softens motion, not state feedback. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *:not(.animate-spin):not(.animate-pulse),
+  *:not(.animate-spin):not(.animate-pulse)::before,
+  *:not(.animate-spin):not(.animate-pulse)::after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

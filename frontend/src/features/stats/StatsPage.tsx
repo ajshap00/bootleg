@@ -22,7 +22,7 @@ type Range = (typeof RANGES)[number];
 function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
   const reduce = useIsReducedMotion();
   return (
-    <div role="radiogroup" aria-label="Time range" className="relative inline-flex rounded-full bg-surface-high p-1">
+    <div role="radiogroup" aria-label="Time range" className="relative inline-flex self-start rounded-full bg-surface-high p-1">
       {RANGES.map((r) => {
         const on = r === value;
         return (
@@ -55,7 +55,11 @@ function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) =
 function BigNumber({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-lg bg-surface-high px-5 py-4">
-      <span className="tabular truncate text-[40px] leading-[44px] font-extrabold tracking-tight text-fg">{value}</span>
+      <span className="tabular text-[32px] leading-10 font-extrabold tracking-tight whitespace-nowrap text-fg lg:text-[40px] lg:leading-[44px]">
+        {value.split(/(\d[\d,.]*)/).map((part, i) =>
+          i % 2 === 1 ? part : part ? <span key={i} className="text-[0.55em] font-bold text-fg-2">{part}</span> : null,
+        )}
+      </span>
       <span className="text-caption text-fg-2">{label}</span>
     </div>
   );
@@ -154,6 +158,14 @@ export function StatsPage() {
         />
       ) : (
         <div className={cn('flex flex-col gap-8 transition-opacity duration-150', refreshing && 'opacity-60')}>
+          {q.isError && (
+            <div role="alert" className="mx-4 flex items-center justify-between gap-3 rounded-md bg-danger/15 px-4 py-3 text-caption text-danger lg:mx-8">
+              <span>Couldn&apos;t load the last {days} days. Showing earlier numbers.</span>
+              <button type="button" onClick={() => void q.refetch()} className="min-h-11 shrink-0 px-2 font-semibold underline">
+                Retry
+              </button>
+            </div>
+          )}
           <div className="flex gap-3 px-4 lg:px-8">
             <BigNumber value={formatListening(data.totalSeconds)} label="Listening time" />
             <BigNumber value={data.totalPlays.toLocaleString()} label="Plays" />

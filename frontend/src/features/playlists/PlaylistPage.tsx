@@ -1,7 +1,10 @@
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { isApiError } from '../../api/client';
 import { usePlaylist } from '../../api/queries';
+import { Button } from '../../ui/Button';
+import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
+import { IconButton } from '../../ui/IconButton';
 import { PlaylistSkeleton } from './PlaylistSkeleton';
 import { PlaylistView } from './PlaylistView';
 
@@ -10,23 +13,35 @@ export interface PlaylistPageProps {
   onShare?: () => void;
 }
 
+function NotFound() {
+  const navigate = useNavigate();
+  return (
+    <div className="px-2 pt-[calc(var(--safe-top)+8px)] lg:px-8 lg:pt-8">
+      <IconButton icon="chevron-left" label="Back" variant="filled" className="bg-black/35 lg:hidden" onClick={() => void navigate(-1)} />
+      <EmptyState
+        icon="close"
+        title="Playlist not found"
+        description="It may have been deleted."
+        action={<Button variant="primary" onClick={() => void navigate('/library', { replace: true })}>Go to Library</Button>}
+      />
+    </div>
+  );
+}
+
 /** /playlist/:id */
 export function PlaylistPage({ onShare }: PlaylistPageProps = {}) {
   const { id } = useParams<{ id: string }>();
   const pid = Number(id);
-  const q = usePlaylist(Number.isInteger(pid) ? pid : undefined);
+  const valid = Number.isInteger(pid);
+  const q = usePlaylist(valid ? pid : undefined);
+
+  if (!valid) return <NotFound />;
 
   if (q.data) return <PlaylistView key={q.data.id} playlist={q.data} onShare={onShare} />;
   if (q.isError) {
     const missing = isApiError(q.error) && q.error.status === 404;
-    return (
-      <ErrorState
-        title={missing ? 'Playlist not found' : undefined}
-        message={missing ? 'It may have been deleted.' : undefined}
-        error={q.error}
-        onRetry={missing ? undefined : () => void q.refetch()}
-      />
-    );
+    if (missing) return <NotFound />;
+    return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   }
   return <PlaylistSkeleton />;
 }

@@ -9,7 +9,7 @@ import { Skeleton } from '../../ui/Skeleton';
 import { Pressable } from '../../ui/Pressable';
 import { fade } from '../../design/motion';
 import { useUsers } from '../../api/queries';
-import { Row, Section } from './Section';
+import { INSET_DIVIDER, Row, Section } from './Section';
 import { YTDLP_KEY, useAddUser, useHealth, useUpdateYtdlp } from './useAdmin';
 import type { UpdateYtdlpResult } from './useAdmin';
 
@@ -157,7 +157,7 @@ function YtdlpCard() {
           </span>
         )}
       </Row>
-      <div className="flex flex-col gap-3 border-t border-border p-4">
+      <div className={`flex flex-col gap-3 p-4 ${INSET_DIVIDER}`}>
         <Button variant="secondary" loading={pending} disabled={pending} onClick={run}>
           {pending ? 'Updating…' : 'Update yt-dlp'}
         </Button>

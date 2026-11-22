@@ -2,13 +2,14 @@ import { Artwork } from "../../ui/Artwork";
 import { Skeleton, SkeletonTrackRow } from "../../ui/Skeleton";
 import { ShelfSkeleton } from "../cards";
 
-export function ArtistSkeleton({ browseId }: { browseId?: string }) {
+export function ArtistSkeleton({ browseId, artworkUrl }: { browseId?: string; artworkUrl?: string }) {
   return (
     <div aria-busy="true" aria-label="Loading">
       <div className="relative h-[min(44vh,420px)] min-h-72 bg-surface-high">
         <div className="absolute inset-x-0 bottom-0 flex flex-col gap-3 px-4 pb-5 lg:px-8">
           {browseId ? (
             <Artwork
+              src={artworkUrl}
               layoutId={`art-artist-${browseId}`}
               alt=""
               shape="full"

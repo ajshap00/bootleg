@@ -44,7 +44,9 @@ function ShareRow({ share, fresh }: { share: Share; fresh: boolean }) {
           </span>
         </Pressable>
       ) : playlist ? (
-        <PlaylistArt playlist={playlist} className="size-14 shrink-0 rounded-sm" />
+        <div className="size-14 shrink-0 overflow-hidden rounded-sm">
+          <PlaylistArt playlist={playlist} className="rounded-sm" />
+        </div>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate text-body font-semibold text-fg">{track?.title ?? playlist?.name ?? 'Unavailable'}</p>
@@ -57,8 +59,8 @@ function ShareRow({ share, fresh }: { share: Share; fresh: boolean }) {
         )}
         {playlist && (
           <div className="mt-1">
-            <Button size="sm" variant="secondary" icon="plus" loading={accept.isPending} onClick={add}>
-              Add to my library
+            <Button size="sm" variant="secondary" icon={accept.isSuccess ? 'check' : 'plus'} loading={accept.isPending} disabled={accept.isSuccess} onClick={add}>
+              {accept.isSuccess ? 'Added' : 'Add to my library'}
             </Button>
           </div>
         )}

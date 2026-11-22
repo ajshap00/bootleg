@@ -12,7 +12,9 @@ import { ContextMenu } from '../../ui/ContextMenu';
 import type { ContextMenuItem } from '../../ui/ContextMenu';
 import { Icon } from '../../ui/Icons';
 import { LabelChip } from '../../ui/LabelChip';
+import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
+import { VirtualList } from '../../ui/VirtualList';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { toast } from '../../ui/toast';
 import { cn } from '../../ui/cn';
@@ -101,7 +103,30 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove }: PlaylistTrackRowProps
 
 export const PlaylistTrackRow = memo(PlaylistTrackRowImpl);
 
-function ReorderRow({ entry, onDragEnd }: { entry: PlaylistEntry; onDragEnd: () => void }) {
+/** Above this many entries drag reorder is replaced by move up/down buttons on a virtualized list. */
+const REORDER_LIMIT = 60;
+
+const EDIT_ROW = 'relative flex min-h-[60px] items-center gap-3 rounded-sm bg-bg px-3 py-2';
+
+interface EditActions {
+  onRemove: (entryId: number) => void;
+  onMove: (entryId: number, dir: -1 | 1) => void;
+}
+
+function RemoveButton({ entry, onRemove }: { entry: PlaylistEntry; onRemove: EditActions['onRemove'] }) {
+  if (entry.entryId < 0) return null;
+  return (
+    <IconButton
+      icon="close"
+      label={`Remove ${entry.track.title}`}
+      iconSize={18}
+      className="shrink-0 text-danger hover:text-danger"
+      onClick={() => onRemove(entry.entryId)}
+    />
+  );
+}
+
+function ReorderRow({ entry, onDragEnd, onRemove, onMove }: { entry: PlaylistEntry; onDragEnd: () => void } & EditActions) {
   const controls = useDragControls();
   return (
     <Reorder.Item
@@ -111,19 +136,38 @@ function ReorderRow({ entry, onDragEnd }: { entry: PlaylistEntry; onDragEnd: () 
       dragControls={controls}
       onDragEnd={onDragEnd}
       whileDrag={{ scale: 1.02 }}
-      className="relative flex min-h-[60px] items-center gap-3 rounded-sm bg-surface px-3 py-2"
+      className={EDIT_ROW}
     >
       <Artwork src={entry.track.artworkUrl} shape="sm" size={44} />
       <Text entry={entry} active={false} />
-      <div
-        role="button"
-        aria-label={`Reorder ${entry.track.title}`}
+      <RemoveButton entry={entry} onRemove={onRemove} />
+      <button
+        type="button"
+        aria-label={`Reorder ${entry.track.title}. Arrow up or down to move.`}
         onPointerDown={(e) => controls.start(e)}
-        className="-mr-2 flex size-11 shrink-0 cursor-grab touch-none items-center justify-center text-fg-3 active:cursor-grabbing"
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+          e.preventDefault();
+          onMove(entry.entryId, e.key === 'ArrowUp' ? -1 : 1);
+        }}
+        className="-mr-2 flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-full text-fg-3 active:cursor-grabbing"
       >
         <Icon name="drag-handle" size={22} />
-      </div>
+      </button>
     </Reorder.Item>
+  );
+}
+
+/** Large-list row: no layout tracking, move buttons instead of a drag handle. */
+function MoveRow({ entry, first, last, onRemove, onMove }: { entry: PlaylistEntry; first: boolean; last: boolean } & EditActions) {
+  return (
+    <div className={EDIT_ROW}>
+      <Artwork src={entry.track.artworkUrl} shape="sm" size={44} />
+      <Text entry={entry} active={false} />
+      <RemoveButton entry={entry} onRemove={onRemove} />
+      <IconButton icon="chevron-down" label="Move up" iconSize={18} className="rotate-180" disabled={first} onClick={() => onMove(entry.entryId, -1)} />
+      <IconButton icon="chevron-down" label="Move down" iconSize={18} className="-mr-2" disabled={last} onClick={() => onMove(entry.entryId, 1)} />
+    </div>
   );
 }
 
@@ -131,10 +175,11 @@ export interface ReorderListProps {
   entries: PlaylistEntry[];
   /** Persist a new order; call `done` when the request settles. */
   onCommit: (entryIds: number[], done: () => void) => void;
+  onRemove: (entryId: number) => void;
 }
 
-/** Drag-to-reorder list (Edit mode). The draft order shows instantly; the cache catches up optimistically. */
-export function ReorderList({ entries, onCommit }: ReorderListProps) {
+/** Edit mode. The draft order shows instantly; the cache catches up optimistically. */
+export function ReorderList({ entries, onCommit, onRemove }: ReorderListProps) {
   const [draft, setDraftState] = useState<PlaylistEntry[] | null>(null);
   const draftRef = useRef<PlaylistEntry[] | null>(null);
   const shown = draft ?? entries;
@@ -155,10 +200,34 @@ export function ReorderList({ entries, onCommit }: ReorderListProps) {
     );
   };
 
+  const onMove = (entryId: number, dir: -1 | 1) => {
+    const cur = (draftRef.current ?? entries).slice();
+    const i = cur.findIndex((e) => e.entryId === entryId);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= cur.length) return;
+    [cur[i], cur[j]] = [cur[j]!, cur[i]!];
+    setDraft(cur);
+    commit();
+  };
+
+  if (shown.length > REORDER_LIMIT) {
+    return (
+      <VirtualList
+        items={shown}
+        estimateSize={60}
+        className="px-1 lg:px-5"
+        getKey={(e) => e.entryId}
+        renderItem={(e, i) => (
+          <MoveRow entry={e} first={i === 0} last={i === shown.length - 1} onRemove={onRemove} onMove={onMove} />
+        )}
+      />
+    );
+  }
+
   return (
-    <Reorder.Group as="div" axis="y" values={shown} onReorder={setDraft} className="flex flex-col gap-1 px-1 lg:px-5">
+    <Reorder.Group as="div" axis="y" values={shown} onReorder={setDraft} className="flex flex-col px-1 lg:px-5">
       {shown.map((e) => (
-        <ReorderRow key={e.entryId} entry={e} onDragEnd={commit} />
+        <ReorderRow key={e.entryId} entry={e} onDragEnd={commit} onRemove={onRemove} onMove={onMove} />
       ))}
     </Reorder.Group>
   );

@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import type { Track } from "../../api/types";
 import type { PlaybackContext } from "../../player/store";
 import { usePlayerStore } from "../../player/store";
-import { Pressable, PressableLink } from "../../ui/Pressable";
+import { useNavigate } from "react-router";
+import { IconButton } from "../../ui/IconButton";
+import { Pressable } from "../../ui/Pressable";
 import { TrackRow } from "../tracks";
 
 const TOP_SONGS_COLLAPSED = 5;
@@ -44,7 +46,7 @@ export function TopSongs({
         <Pressable
           onClick={() => setAll((v) => !v)}
           aria-expanded={all}
-          className="mx-4 mt-1 min-h-11 self-start rounded-full px-3 text-caption font-semibold text-fg-2 hover:text-fg lg:mx-8"
+          className="mx-4 mt-1 min-h-11 self-start rounded-full text-caption font-semibold text-fg-2 hover:text-fg lg:mx-8"
         >
           {all
             ? "Show less"
@@ -64,6 +66,7 @@ export function FromYouTube({
   artistName: string;
   route: string;
 }) {
+  const navigate = useNavigate();
   const context: PlaybackContext = {
     kind: "artist",
     label: `${artistName} on YouTube`,
@@ -81,17 +84,20 @@ export function FromYouTube({
             <TrackRow
               track={t}
               className="min-w-0 flex-1"
+              artLayoutId={t.labels.includes("mixtape") ? `art-mixtape-${t.parentVideoId ?? t.videoId}` : undefined}
               onPlay={() =>
                 usePlayerStore.getState().play(tracks.slice(), i, context)
               }
             />
             {t.labels.includes("mixtape") && (
-              <PressableLink
-                to={`/mixtape/${t.parentVideoId ?? t.videoId}`}
-                className="mr-2 inline-flex min-h-11 shrink-0 items-center rounded-full bg-accent-soft px-3 text-caption font-semibold text-accent"
-              >
-                Open as mixtape
-              </PressableLink>
+              <IconButton
+                icon="library"
+                label={`Open ${t.title} as mixtape`}
+                variant="filled"
+                iconSize={18}
+                className="mr-2 shrink-0"
+                onClick={() => void navigate(`/mixtape/${t.parentVideoId ?? t.videoId}`)}
+              />
             )}
           </li>
         ))}

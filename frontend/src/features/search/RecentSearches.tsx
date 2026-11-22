@@ -12,13 +12,13 @@ export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
 
   return (
     <section aria-label="Recent searches">
-      <div className="flex min-h-11 items-end justify-between pb-1">
+      <div className="flex min-h-11 items-center justify-between pb-1">
         <h2 className="text-heading font-bold text-fg">Recent searches</h2>
-        <Pressable onClick={clear} className="tap rounded-sm px-2 text-caption font-semibold text-fg-2 hover:text-fg">
+        <Pressable onClick={clear} className="tap -mr-2 rounded-sm px-2 text-caption font-semibold text-fg-2 hover:text-fg">
           Clear all
         </Pressable>
       </div>
-      <ul className="-mx-4 lg:mx-0">
+      <ul className="-mx-4">
         {items.map((q) => (
           <li key={q}>
             <SwipeRow actionLabel="Remove" actionIcon="close" tone="danger" onCommit={() => remove(q)}>

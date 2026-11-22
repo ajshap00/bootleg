@@ -1,13 +1,17 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useLikeIds, usePlaylists, useSavedAlbums, useSavedArtists } from '../../api/queries';
+import { useHistory, useLikeIds, usePlaylists, useSavedAlbums, useSavedArtists } from '../../api/queries';
 import { useCreatePlaylist } from '../../api/mutations';
-import type { AlbumSummary, ArtistSummary, PlaylistSummary } from '../../api/types';
+import { usePlayerStore } from '../../player/store';
+import type { PlaybackContext } from '../../player/store';
+import { TrackRow } from '../tracks';
+import type { Track, AlbumSummary, ArtistSummary, PlaylistSummary } from '../../api/types';
 import { Artwork } from '../../ui/Artwork';
+import { SkeletonTrackRow } from '../../ui/Skeleton';
 import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
 import { IconButton } from '../../ui/IconButton';
-import { Pressable } from '../../ui/Pressable';
+import { Pressable, PressableLink } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { SettingsButton } from '../auth';
@@ -17,6 +21,46 @@ import { LikedArt } from './LikedArt';
 import { PlaylistArt } from './PlaylistArt';
 import { albumLinks, albumSubtitle } from './albumLinks';
 import { pluralSongs } from './format';
+
+const HISTORY_CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
+
+function distinct(tracks: Track[], max: number): Track[] {
+  const seen = new Set<string>();
+  const out: Track[] = [];
+  for (const t of tracks) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
+    out.push(t);
+    if (out.length === max) break;
+  }
+  return out;
+}
+
+/** Recently played, filtered in place. A link opens the full day-grouped history. */
+function HistoryList() {
+  const q = useHistory(100);
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data)
+    return (
+      <div aria-hidden="true">
+        {Array.from({ length: 8 }, (_, i) => (
+          <SkeletonTrackRow key={i} />
+        ))}
+      </div>
+    );
+  const tracks = distinct(q.data.map((e) => e.track), 40);
+  if (tracks.length === 0) return <p className="px-1 py-10 text-center text-body text-fg-2">Nothing played yet.</p>;
+  return (
+    <div className="-mx-1">
+      {tracks.map((t, i) => (
+        <TrackRow key={t.id} track={t} onPlay={() => usePlayerStore.getState().play(tracks.slice(), i, HISTORY_CONTEXT)} />
+      ))}
+      <PressableLink to="/library/history" className="flex min-h-12 items-center justify-center text-body font-semibold text-accent">
+        See full history
+      </PressableLink>
+    </div>
+  );
+}
 
 type Filter = 'playlists' | 'albums' | 'artists' | 'liked' | 'history';
 type Sort = 'recent' | 'az' | 'creator';
@@ -113,6 +157,7 @@ function renderItem(item: Item, view: LibraryView) {
           key={item.key}
           view={view}
           to={`/playlist/${p.id}`}
+          pending={p.id < 0}
           title={p.name}
           subtitle={`Playlist · ${pluralSongs(p.trackCount)}`}
           art={<PlaylistArt playlist={p} shape="none" />}
@@ -152,7 +197,6 @@ function renderItem(item: Item, view: LibraryView) {
 
 /** /library */
 export function LibraryPage() {
-  const navigate = useNavigate();
   const desktop = useIsDesktop();
   const [filter, setFilter] = useState<Filter | null>(null);
   const [sort, setSort] = useState<Sort>('recent');
@@ -183,10 +227,6 @@ export function LibraryPage() {
   }, [filter, sort, playlists.data, albums.data, artists.data]);
 
   const toggleFilter = (f: Filter) => {
-    if (f === 'history') {
-      void navigate('/library/history');
-      return;
-    }
     setFilter((cur) => (cur === f ? null : f));
   };
 
@@ -240,7 +280,9 @@ export function LibraryPage() {
       </div>
 
       <div className="mt-2">
-        {error ? (
+        {filter === 'history' ? (
+          <HistoryList />
+        ) : error ? (
           <ErrorState error={error} onRetry={() => { void playlists.refetch(); void albums.refetch(); void artists.refetch(); }} />
         ) : loading ? (
           view === 'list' ? (
@@ -265,7 +307,7 @@ export function LibraryPage() {
         )}
       </div>
 
-      {!loading && !error && filter && filter !== 'liked' && items.length === 0 && (
+      {!loading && !error && filter && filter !== 'liked' && filter !== 'history' && items.length === 0 && (
         <p className="px-1 py-10 text-center text-body text-fg-2">Nothing here yet.</p>
       )}
     </div>

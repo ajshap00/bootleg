@@ -3,8 +3,10 @@ import { IconButton } from '../ui/IconButton';
 import { cn } from '../ui/cn';
 import { usePlayerStore } from './store';
 
+const BAR_W = 96; // matches w-24
+
 /** Desktop volume: mute toggle plus a draggable bar. */
-export function VolumeControl({ className }: { className?: string }) {
+export function VolumeControl({ className, idle }: { className?: string; idle?: boolean }) {
   const volume = usePlayerStore((s) => s.volume);
   const barRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -50,6 +52,10 @@ export function VolumeControl({ className }: { className?: string }) {
           dragging.current = false;
           setActive(false);
         }}
+        onPointerCancel={() => {
+          dragging.current = false;
+          setActive(false);
+        }}
         onKeyDown={(e) => {
           const s = usePlayerStore.getState();
           if (e.key === 'ArrowRight' || e.key === 'ArrowUp') s.setVolume(s.volume + 0.05);
@@ -58,8 +64,15 @@ export function VolumeControl({ className }: { className?: string }) {
           e.preventDefault();
         }}
       >
-        <div className="h-1 w-full overflow-hidden rounded-full bg-white/18 transition-transform duration-150 group-hover:scale-y-150 group-data-[active]:scale-y-150">
-          <div className="h-full w-full origin-left bg-fg" style={{ transform: `scaleX(${volume})` }} />
+        <div className="relative h-full w-full">
+          <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-fg-3 transition-transform duration-150 group-hover:scale-y-150 group-data-[active]:scale-y-150">
+            <div className={cn('h-full w-full origin-left', idle ? 'bg-fg-2' : 'bg-fg')} style={{ transform: `scaleX(${volume})` }} />
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-0 size-3 rounded-full bg-fg opacity-0 shadow-[0_1px_4px_rgb(0_0_0/0.5)] transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 group-data-[active]:opacity-100"
+            style={{ transform: `translate(${volume * BAR_W - 6}px, -50%)` }}
+          />
         </div>
       </div>
     </div>

@@ -1,4 +1,5 @@
-import { useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
+import { Button } from "../../ui/Button";
 import { useArtist } from "../../api/queries";
 import { usePlayerStore } from "../../player/store";
 import type { PlaybackContext } from "../../player/store";
@@ -12,11 +13,24 @@ import { About, FromYouTube, TopSongs } from "./ArtistSections";
 export function ArtistPage() {
   const { id } = useParams<{ id: string }>();
   const q = useArtist(id);
+  const navigate = useNavigate();
+  const art = (useLocation().state as { art?: string } | null)?.art;
 
   if (q.isError)
-    return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+    return (
+      <div className="flex flex-col items-center pt-[calc(var(--safe-top)+8px)]">
+        <ErrorState
+          title="Couldn't load this artist"
+          message="Check your connection and try again."
+          onRetry={() => void q.refetch()}
+        />
+        <Button variant="secondary" onClick={() => void navigate(-1)}>
+          Go back
+        </Button>
+      </div>
+    );
   // keepPreviousData would otherwise show the previous artist under a new id.
-  if (!q.data || q.isPlaceholderData) return <ArtistSkeleton browseId={id} />;
+  if (!q.data || q.isPlaceholderData) return <ArtistSkeleton browseId={id} artworkUrl={art} />;
 
   const artist = q.data;
   const route = `/artist/${id ?? ""}`;
@@ -44,14 +58,14 @@ export function ArtistPage() {
         <TopSongs tracks={artist.topSongs} context={context} />
       )}
       {artist.albums.length > 0 && (
-        <Shelf title="Albums">
+        <Shelf title="Albums" gutter="px-4 lg:px-8">
           {artist.albums.map((a) => (
             <AlbumCard key={a.browseId} album={a} />
           ))}
         </Shelf>
       )}
       {artist.singles.length > 0 && (
-        <Shelf title="Singles & EPs">
+        <Shelf title="Singles & EPs" gutter="px-4 lg:px-8">
           {artist.singles.map((a) => (
             <AlbumCard key={a.browseId} album={a} />
           ))}

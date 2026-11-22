@@ -9,6 +9,7 @@ import { PlayerBar } from '../player/PlayerBar';
 import { usePlayerKeyboard } from '../player/keyboard';
 import { usePlayerStore } from '../player/store';
 import { useUiStore } from './uiStore';
+import { cn } from '../ui/cn';
 import { useIsDesktop } from './useMediaQuery';
 
 /**
@@ -39,7 +40,7 @@ export function PlayerSlot() {
         className={
           desktop
             ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-line'
-            : 'fixed inset-x-0 z-player'
+            : cn('fixed inset-x-0 z-player', hasTrack && 'glass')
         }
         style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))' }}
       >

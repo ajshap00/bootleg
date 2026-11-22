@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import type { PanInfo } from 'motion/react';
-import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
+import { ambient, fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { LabelChip } from '../ui/LabelChip';
@@ -23,6 +23,7 @@ import { usePlayerStore } from './store';
 
 const DISMISS_OFFSET = 130;
 const DISMISS_VELOCITY = 550;
+const FADE_MASK = 'linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%)';
 
 type View = 'art' | 'queue' | 'lyrics';
 
@@ -40,6 +41,7 @@ function layerStyle(c: ArtworkColors): React.CSSProperties {
 /** Two stacked gradient layers; a new artwork fades the other layer in, so only opacity animates. */
 function GradientBackground() {
   const colors = useArtworkColors((s) => s.colors);
+  const reduce = useIsReducedMotion();
   const [state, setState] = useState(() => ({ layers: [colors, colors] as ArtworkColors[], front: 0, key: colors.key }));
   if (state.key !== colors.key) {
     const back = 1 - state.front;
@@ -56,7 +58,7 @@ function GradientBackground() {
           style={layerStyle(c)}
           initial={false}
           animate={{ opacity: state.front === i ? 1 : 0 }}
-          transition={{ duration: 0.9, ease: 'easeOut' }}
+          transition={reduce ? fadeFast : ambient}
         />
       ))}
       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-bg/70" />
@@ -103,21 +105,26 @@ function Overlay() {
       role="dialog"
       aria-label="Now Playing"
       aria-modal="true"
-      className="fixed inset-0 z-overlay overflow-hidden bg-bg"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1, transition: reduce ? fadeFast : fade }}
-      exit={{ opacity: 0, y: reduce ? 0 : '100%', transition: reduce ? fadeFast : springs.sheet }}
+      data-fullbleed
+      className="fixed inset-0 z-overlay overflow-hidden"
+      exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
       drag="y"
       dragControls={controls}
       dragListener={false}
       dragConstraints={{ top: 0, bottom: 0 }}
-      dragElastic={{ top: 0, bottom: 0.65 }}
+      dragElastic={{ top: 0.08, bottom: 1 }}
       dragMomentum={false}
       onDragEnd={onDragEnd}
     >
-      <GradientBackground />
-
-      <div className="relative mx-auto flex h-full w-full max-w-[520px] flex-col px-6 pt-safe pb-safe">
+      {/* Only this layer fades in: the root and the shared artwork inside it never carry opacity. */}
+      <motion.div
+        className="absolute inset-0"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: reduce ? fadeFast : fade }}
+      >
+        <GradientBackground />
+      </motion.div>
+      <div className="relative mx-auto flex h-full w-full max-w-[520px] flex-col lg:max-w-[720px] px-6 pt-safe pb-safe">
         <div className="flex shrink-0 items-center justify-between pt-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
           <IconButton icon="chevron-down" label="Close Now Playing" onClick={close} onPointerDown={(e) => e.stopPropagation()} />
           <div className="min-w-0 px-2 text-center">
@@ -127,47 +134,40 @@ function Overlay() {
           <span className="size-11" />
         </div>
 
-        <AnimatePresence mode="wait" initial={false}>
-          {view === 'art' ? (
+        {view === 'art' ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center py-4" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
             <motion.div
-              key="art"
-              className="flex min-h-0 flex-1 items-center justify-center py-4"
-              onPointerDown={startDrag}
-              style={{ touchAction: 'none' }}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1, transition: fadeFast }}
-              exit={{ opacity: 0, transition: fadeFast }}
+              animate={{ scale: playing ? 1 : 0.86 }}
+              transition={reduce ? fadeFast : springs.smooth}
+              className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] lg:w-[min(100%,calc(100dvh-22rem),34rem)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
             >
-              <motion.div
-                animate={{ scale: playing ? 1 : 0.86 }}
-                transition={reduce ? fadeFast : springs.smooth}
-                style={{ width: 'min(100%, calc(100dvh - 24rem), 26rem)' }}
-                className="aspect-square shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
-              >
-                <Artwork src={track.artworkUrl} shape="lg" layoutId="art-nowplaying" className="size-full" priority />
-              </motion.div>
+              <Artwork src={track.artworkUrl} shape="lg" layoutId="art-nowplaying" className="size-full" priority />
             </motion.div>
-          ) : (
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col pt-3">
+            <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
+              <Artwork src={track.artworkUrl} shape="sm" size={52} layoutId="art-nowplaying" priority />
+              <div className="min-w-0">
+                <div className="truncate text-body font-bold text-fg">{track.title}</div>
+                <div className="truncate text-caption text-fg-2">{track.artist}</div>
+              </div>
+            </div>
             <motion.div
               key={view}
-              className="flex min-h-0 flex-1 flex-col pt-3"
+              className={
+                view === 'queue'
+                  ? 'min-h-0 flex-1 overflow-hidden rounded-lg bg-elevated/90'
+                  : '-mx-6 min-h-0 flex-1 overflow-hidden'
+              }
+              style={view === 'lyrics' ? { maskImage: FADE_MASK, WebkitMaskImage: FADE_MASK } : undefined}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: fadeFast }}
-              exit={{ opacity: 0, transition: fadeFast }}
             >
-              <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
-                <Artwork src={track.artworkUrl} shape="sm" size={52} priority />
-                <div className="min-w-0">
-                  <div className="truncate text-body font-bold text-fg">{track.title}</div>
-                  <div className="truncate text-caption text-fg-2">{track.artist}</div>
-                </div>
-              </div>
-              <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-elevated/90">
-                {view === 'queue' ? <Queue rowBg="bg-elevated" /> : <LyricsView />}
-              </div>
+              {view === 'queue' ? <Queue rowBg="bg-elevated" /> : <LyricsView />}
             </motion.div>
-          )}
-        </AnimatePresence>
+          </div>
+        )}
 
         <motion.div
           className="shrink-0 pt-3 pb-4"
@@ -197,12 +197,12 @@ function Overlay() {
             <RepeatButton />
           </div>
           <div className="mt-2 flex items-center justify-between">
-            <IconButton icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
+            <IconButton icon="lyrics" label="Lyrics" active={view === 'lyrics'} className={view === 'lyrics' ? 'bg-white/12' : undefined} onClick={() => toggleView('lyrics')} />
             <SleepIndicator />
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
               <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
-              <IconButton icon="queue" label="Queue" active={view === 'queue'} onClick={() => toggleView('queue')} />
+              <IconButton icon="queue" label="Queue" active={view === 'queue'} className={view === 'queue' ? 'bg-white/12' : undefined} onClick={() => toggleView('queue')} />
             </div>
           </div>
         </motion.div>

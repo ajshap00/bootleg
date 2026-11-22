@@ -7,11 +7,11 @@ import type { PlaybackContext } from '../../player/store';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
-import { IconButton } from '../../ui/IconButton';
 import { SkeletonTrackRow } from '../../ui/Skeleton';
 import { VirtualList } from '../../ui/VirtualList';
 import { TrackRow } from '../tracks';
-import { dayLabel, relativeTime } from './format';
+import { PageHeader } from './PageHeader';
+import { dayLabel } from './format';
 
 const CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
 const LIMIT = 500;
@@ -44,9 +44,8 @@ export function HistoryPage() {
 
   return (
     <div className="pb-8">
-      <div className="flex items-center gap-1 px-2 pt-[calc(var(--safe-top)+8px)] pb-2 lg:px-8 lg:pt-8">
-        <IconButton icon="chevron-left" label="Back" className="lg:hidden" onClick={() => void navigate(-1)} />
-        <h1 className="text-display font-extrabold text-fg">Recently played</h1>
+      <div className="px-4 pt-[calc(var(--safe-top)+8px)] lg:px-8 lg:pt-8">
+        <PageHeader title="Recently played" />
       </div>
       {q.isError ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} />
@@ -75,7 +74,6 @@ export function HistoryPage() {
               <TrackRow
                 track={r.entry.track}
                 onPlay={() => usePlayerStore.getState().play(tracks.slice(), r.index, CONTEXT)}
-                trailing={<span className="tabular shrink-0 text-caption text-fg-3">{relativeTime(r.entry.playedAt)}</span>}
               />
             )
           }

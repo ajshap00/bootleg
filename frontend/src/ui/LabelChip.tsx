@@ -24,6 +24,8 @@ const tone: Record<Label, string> = {
 };
 
 export function LabelChip({ label, className }: { label: Label; className?: string }) {
+  // Official is the norm; chips exist to call out unofficial material only.
+  if (label === 'official') return null;
   return (
     <span
       className={cn(

@@ -31,11 +31,18 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    // position:fixed lock: the only way to stop the page scrolling behind a sheet on iOS Safari.
+    const { body } = document;
+    const y = window.scrollY;
+    const prev = { overflow: body.style.overflow, position: body.style.position, top: body.style.top, width: body.style.width };
+    body.style.overflow = 'hidden';
+    body.style.position = 'fixed';
+    body.style.top = `-${y}px`;
+    body.style.width = '100%';
     return () => {
       window.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prev;
+      Object.assign(body.style, prev);
+      window.scrollTo(0, y);
     };
   }, [open, onClose]);
 

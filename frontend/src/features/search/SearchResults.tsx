@@ -6,6 +6,7 @@ import { TrackList } from '../tracks/TrackList';
 import { TrackRow } from '../tracks/TrackRow';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
+import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
 import { TopResultCard, TopResultSkeleton } from './TopResultCard';
@@ -29,7 +30,7 @@ function SongRows({ tracks, context, onInteract }: { tracks: Track[]; context: P
   return (
     <section aria-label="Songs">
       <Heading>Songs</Heading>
-      <div className="-mx-2">
+      <div className="-mx-3">
         {expanded ? (
           <TrackList tracks={tracks} context={context} />
         ) : (
@@ -40,7 +41,7 @@ function SongRows({ tracks, context, onInteract }: { tracks: Track[]; context: P
         <Pressable
           onClick={() => setExpanded((e) => !e)}
           aria-expanded={expanded}
-          className="tap mt-1 rounded-sm px-3 text-caption font-semibold text-fg-2 hover:text-fg"
+          className="mt-1 inline-flex min-h-11 items-center rounded-sm text-caption font-semibold text-fg-2 hover:text-fg"
         >
           {expanded ? 'Show less' : `Show all ${tracks.length}`}
         </Pressable>
@@ -54,12 +55,13 @@ function YouTubeRows({ tracks, context, onInteract }: { tracks: Track[]; context
   return (
     <section aria-label="From YouTube">
       <Heading>From YouTube</Heading>
-      <div className="-mx-2">
+      <div className="-mx-3">
         {tracks.map((t, i) => (
           <div key={`${t.id}:${i}`} className="flex items-center">
             <div className="min-w-0 flex-1">
               <TrackRow
                 track={t}
+                artLayoutId={isMixtapeLike(t) ? `art-mixtape-${t.parentVideoId ?? t.videoId}` : undefined}
                 onPlay={() => {
                   onInteract();
                   usePlayerStore.getState().play(tracks.slice(), i, context);
@@ -67,16 +69,17 @@ function YouTubeRows({ tracks, context, onInteract }: { tracks: Track[]; context
               />
             </div>
             {isMixtapeLike(t) && (
-              <Pressable
+              <IconButton
+                icon="library"
+                label={`Open ${t.title} as mixtape`}
+                variant="filled"
+                iconSize={18}
                 onClick={() => {
                   onInteract();
                   void navigate(`/mixtape/${t.parentVideoId ?? t.videoId}`);
                 }}
-                aria-label={`Open ${t.title} as mixtape`}
-                className="tap mr-1 shrink-0 rounded-full bg-accent-soft px-3 text-micro font-bold uppercase text-accent"
-              >
-                Open as mixtape
-              </Pressable>
+                className="mr-1 shrink-0"
+              />
             )}
           </div>
         ))}
@@ -104,17 +107,17 @@ export function SearchResultsView({ data, query, onInteract }: { data: Results; 
       {data.songs.length > 0 && <SongRows tracks={data.songs} context={context} onInteract={onInteract} />}
       {albums.length > 0 && (
         <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Albums">{albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</Shelf>
+          <Shelf title="Albums" gutter="px-4 lg:px-8">{albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</Shelf>
         </div>
       )}
       {artists.length > 0 && (
         <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Artists">{artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</Shelf>
+          <Shelf title="Artists" gutter="px-4 lg:px-8">{artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</Shelf>
         </div>
       )}
       {playlists.length > 0 && (
         <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Playlists">{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
+          <Shelf title="Playlists" gutter="px-4 lg:px-8">{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
         </div>
       )}
       {data.youtube.length > 0 && <YouTubeRows tracks={data.youtube} context={context} onInteract={onInteract} />}
@@ -128,7 +131,7 @@ export function SearchResultsSkeleton() {
       <TopResultSkeleton />
       <div>
         <div className="flex min-h-11 items-end pb-1"><Skeleton className="h-5 w-20" /></div>
-        <div className="-mx-2">
+        <div className="-mx-3">
           {Array.from({ length: 5 }, (_, i) => <SkeletonTrackRow key={i} />)}
         </div>
       </div>

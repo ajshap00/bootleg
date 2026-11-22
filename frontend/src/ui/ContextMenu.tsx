@@ -21,6 +21,8 @@ export interface ContextMenuProps {
   children: ReactNode;
   className?: string;
   disabled?: boolean;
+  /** Shown at the top of the mobile sheet (artwork, title, artist) so it is clear what the menu acts on. */
+  header?: ReactNode;
 }
 
 type Open = { x: number; y: number; touch: boolean };
@@ -58,7 +60,7 @@ const ROW_H = 44;
  * Right-click on desktop opens a popover at the cursor; long-press on touch
  * opens the same actions in a bottom sheet.
  */
-export function ContextMenu({ items, children, className, disabled }: ContextMenuProps) {
+export function ContextMenu({ items, children, className, disabled, header }: ContextMenuProps) {
   const [open, setOpen] = useState<Open | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const start = useRef({ x: 0, y: 0 });
@@ -155,6 +157,7 @@ export function ContextMenu({ items, children, className, disabled }: ContextMen
       {children}
 
       <Sheet open={!!open?.touch} onClose={close}>
+        {header && <div className="mx-4 mb-2 border-b border-line pb-3">{header}</div>}
         <MenuItems items={items} onDone={close} />
       </Sheet>
 

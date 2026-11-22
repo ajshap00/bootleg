@@ -264,9 +264,8 @@ export function useDeletePlaylist() {
       const name = detail?.name ?? summary?.name ?? 'Playlist';
       const tracks = detail?.entries.map((e) => e.track) ?? [];
       del.mutate({ id });
-      toast(`Deleted ${name}`, {
-        action: { label: 'Undo', onClick: () => create.mutate({ name, tracks }) },
-      });
+      // Without the detail an undo would recreate an empty playlist, so only offer it when we have the tracks.
+      toast(`Deleted ${name}`, detail ? { action: { label: 'Undo', onClick: () => create.mutate({ name, tracks }) } } : undefined);
     },
   };
 }

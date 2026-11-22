@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { SpotifyImportPreview } from '../../api/types';
-import { reduce } from './reviewState';
+import { preselect, reduce } from './reviewState';
 import type { Action, Decisions } from './reviewState';
 
 interface ImportState {
@@ -20,7 +20,7 @@ export const useImportStore = create<ImportState>((set) => ({
   preview: null,
   decisions: {},
   name: '',
-  setPreview: (preview) => set({ preview, decisions: {}, name: preview.name }),
+  setPreview: (preview) => set({ preview, decisions: preselect(preview), name: preview.name }),
   setName: (name) => set({ name }),
   dispatch: (a) => set((s) => ({ decisions: reduce(s.decisions, a) })),
   clear: () => set({ preview: null, decisions: {}, name: '' }),

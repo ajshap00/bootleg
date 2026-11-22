@@ -29,6 +29,14 @@ export function ShortcutsSheet({ open, onClose }: { open: boolean; onClose: () =
                     {it.keys.map((k) => (
                       <Key key={k}>{k}</Key>
                     ))}
+                    {it.or && (
+                      <>
+                        <span className="self-center px-0.5 text-micro text-fg-3">or</span>
+                        {it.or.map((k) => (
+                          <Key key={k}>{k}</Key>
+                        ))}
+                      </>
+                    )}
                   </span>
                 </li>
               ))}

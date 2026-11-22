@@ -24,15 +24,9 @@ interface SleepTimerState {
 
 let tick = 0;
 let unsubs: Array<() => void> = [];
-/** Crossfade seconds saved while an end-of-track timer holds crossfade off; null when not held. */
-let savedCrossfade: number | null = null;
 
 function teardown(): void {
-  if (savedCrossfade !== null) {
-    // Restore only if the user did not change the setting meanwhile.
-    if (usePlayerStore.getState().crossfadeSeconds === 0) usePlayerStore.getState().setCrossfade(savedCrossfade);
-    savedCrossfade = null;
-  }
+  getEngine().setCrossfadeSuppressed(false);
   window.clearInterval(tick);
   unsubs.forEach((u) => u());
   unsubs = [];
@@ -75,16 +69,15 @@ export const useSleepTimer = create<SleepTimerState>((set, get) => {
       const armed = usePlayerStore.getState().current;
       if (!armed) return;
       // Crossfade would advance to the next track early and cut the armed one off; hold it off until the timer ends.
-      const cf = usePlayerStore.getState().crossfadeSeconds;
-      if (cf > 0) {
-        savedCrossfade = cf;
-        usePlayerStore.getState().setCrossfade(0);
-      }
+      getEngine().setCrossfadeSuppressed(true);
       set({ mode: { kind: 'track', uid: armed.uid }, remaining: null });
       // Pause just before the track rolls over; if it already rolled, pause right away.
       unsubs.push(
-        useProgress.subscribe((p) => {
-          if (p.duration > 0 && p.duration - p.position <= 0.4 && usePlayerStore.getState().current?.uid === armed.uid) {
+        useProgress.subscribe((p, prev) => {
+          if (usePlayerStore.getState().current?.uid !== armed.uid || p.duration <= 0) return;
+          // Repeat-one restarts the same uid, so the position wraps instead of reaching the end.
+          const wrapped = prev.position >= prev.duration - 1.5 && p.position < 1;
+          if (p.duration - p.position <= 0.4 || wrapped) {
             usePlayerStore.getState().pause();
             finish();
           }

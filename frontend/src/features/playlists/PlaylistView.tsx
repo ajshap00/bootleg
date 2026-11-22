@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import {
   useDeletePlaylist,
@@ -27,6 +27,7 @@ import { Mosaic } from './Mosaic';
 import { mosaicFrom } from './mosaicFrom';
 import { NameForm } from './NameForm';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
+import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
@@ -54,6 +55,8 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   const [renameSheet, setRenameSheet] = useState(false);
   const [inlineName, setInlineName] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [uploaded, setUploaded] = useState(false);
+  const coverBefore = useRef<string | null>(null);
 
   useEffect(
     () => () => {
@@ -61,6 +64,29 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     },
     [preview],
   );
+
+  // Keep the local preview until the server's new cover has loaded, so it never flashes back to the gradient.
+  useEffect(() => {
+    if (!preview || !uploaded) return;
+    const next = playlist.coverUrl;
+    let live = true;
+    const done = () => {
+      if (!live) return;
+      setPreview(null);
+      setUploaded(false);
+    };
+    const fallback = window.setTimeout(done, 4000);
+    if (next && next !== coverBefore.current) {
+      const img = new Image();
+      img.onload = done;
+      img.onerror = done;
+      img.src = next;
+    }
+    return () => {
+      live = false;
+      window.clearTimeout(fallback);
+    };
+  }, [preview, uploaded, playlist.coverUrl]);
 
   const { id, name, entries } = playlist;
   const tracks = entries.map((e) => e.track);
@@ -73,6 +99,8 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   const cover = preview ?? playlist.coverUrl;
   const urls = cover ? [cover] : mosaicFrom(tracks.map((t) => t.artworkUrl));
   const layoutId = `art-playlist-${id}`;
+  const tint = useArtworkTint(urls[0]);
+  const tintStyle = tint ? ({ '--accent-rgb': tint } as CSSProperties) : undefined;
 
   const playAll = () => usePlayerStore.getState().play(tracks, 0, context);
   const shuffleAll = () => {
@@ -88,7 +116,11 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     if (!COVER_TYPES.includes(file.type)) return void toast('Use a JPG, PNG or WebP image');
     if (file.size > MAX_COVER_BYTES) return void toast('Cover must be under 5 MB');
     setPreview(URL.createObjectURL(file));
-    upload.mutate({ playlistId: id, file }, { onSettled: () => setPreview(null) });
+    coverBefore.current = playlist.coverUrl ?? null;
+    upload.mutate(
+      { playlistId: id, file },
+      { onSuccess: () => setUploaded(true), onError: () => setPreview(null) },
+    );
   };
 
   const pickCover = () => {
@@ -114,6 +146,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
       <Button
         variant="secondary"
         size="lg"
+        className="min-w-24"
         onClick={() => setEditing((v) => !v)}
         disabled={entries.length < 2 || syncing}
         aria-pressed={editing}
@@ -125,7 +158,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   );
 
   return (
-    <div>
+    <div style={tintStyle}>
       <input ref={fileRef} type="file" accept={COVER_TYPES.join(',')} className="hidden" onChange={onFile} />
 
       {desktop ? (
@@ -187,6 +220,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
       ) : editing ? (
         <ReorderList
           entries={entries}
+          onRemove={(entryId) => removeEntry.mutate(id, entryId)}
           onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
         />
       ) : (

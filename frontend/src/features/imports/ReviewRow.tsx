@@ -79,7 +79,7 @@ export function ReviewRow({ match, decision, expanded, onToggleExpand, onStatus,
     <div className="px-4 py-1 lg:px-8">
       <div
         className={cn(
-          'flex flex-col gap-3 rounded-md border p-3 transition-colors',
+          'flex flex-col gap-2 rounded-md border p-3 transition-colors',
           flagged ? 'border-accent/50 bg-accent-soft' : 'border-line bg-surface',
           status === 'skipped' && 'opacity-50',
         )}
@@ -87,41 +87,41 @@ export function ReviewRow({ match, decision, expanded, onToggleExpand, onStatus,
         <p className="truncate text-caption text-fg-3">
           Spotify: <span className="text-fg-2">{match.query.title}</span> · {match.query.artist}
         </p>
-        {track ? <TrackLine track={track} /> : <p className="text-body text-fg-2">No match found</p>}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {track ? <TrackLine track={track} /> : <p className="min-w-0 flex-1 text-body text-fg-2">No match found</p>}
+          <IconButton
+            icon="close"
+            label={status === 'skipped' ? 'Undo skip' : 'Skip'}
+            active={status === 'skipped'}
+            variant={status === 'skipped' ? 'filled' : 'ghost'}
+            onClick={() => onStatus(status === 'skipped' ? 'pending' : 'skipped')}
+          />
+          <IconButton
+            icon="check"
+            label={status === 'accepted' ? 'Accepted' : 'Accept'}
+            active={status === 'accepted'}
+            variant={status === 'accepted' ? 'accent' : 'filled'}
+            disabled={!track}
+            onClick={() => onStatus(status === 'accepted' ? 'pending' : 'accepted')}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2">
           {decision.pick ? (
             <span className="text-micro font-semibold text-fg-2">Your pick</span>
           ) : (
             <ConfidenceMeter value={match.confidence} />
           )}
-          <div className="flex items-center gap-1">
-            {options.length > 0 && (
-              <Pressable
-                pressScale={0.95}
-                aria-expanded={expanded}
-                onClick={onToggleExpand}
-                className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-caption font-semibold text-fg-2 hover:bg-white/5 hover:text-fg"
-              >
-                Alternatives
-                <Icon name="chevron-down" size={16} className={cn('transition-transform', expanded && 'rotate-180')} />
-              </Pressable>
-            )}
-            <IconButton
-              icon="close"
-              label={status === 'skipped' ? 'Undo skip' : 'Skip'}
-              active={status === 'skipped'}
-              variant={status === 'skipped' ? 'filled' : 'ghost'}
-              onClick={() => onStatus(status === 'skipped' ? 'pending' : 'skipped')}
-            />
-            <IconButton
-              icon="check"
-              label={status === 'accepted' ? 'Accepted' : 'Accept'}
-              active={status === 'accepted'}
-              variant={status === 'accepted' ? 'accent' : 'filled'}
-              disabled={!track}
-              onClick={() => onStatus(status === 'accepted' ? 'pending' : 'accepted')}
-            />
-          </div>
+          {options.length > 0 && (
+            <Pressable
+              pressScale={0.95}
+              aria-expanded={expanded}
+              onClick={onToggleExpand}
+              className="-my-1 inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-caption font-semibold text-fg-2 hover:bg-white/5 hover:text-fg"
+            >
+              Alternatives
+              <Icon name="chevron-down" size={16} className={cn('transition-transform', expanded && 'rotate-180')} />
+            </Pressable>
+          )}
         </div>
         {expanded && (
           <ul className="flex flex-col border-t border-line pt-2" aria-label="Alternatives">

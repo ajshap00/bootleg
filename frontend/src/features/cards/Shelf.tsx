@@ -21,10 +21,12 @@ export interface ShelfProps {
   seeAll?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Horizontal gutter classes; pages with a wider desktop gutter pass `px-4 lg:px-8`. */
+  gutter?: string;
 }
 
 /** Titled horizontal scroller: snap, momentum, hover arrows on desktop. */
-export function Shelf({ title, seeAll, children, className }: ShelfProps) {
+export function Shelf({ title, seeAll, children, className, gutter = 'px-4' }: ShelfProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const reduce = useIsReducedMotion();
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -57,7 +59,7 @@ export function Shelf({ title, seeAll, children, className }: ShelfProps) {
       tabIndex={visible ? 0 : -1}
       onClick={() => scrollBy(dir === 'left' ? -1 : 1)}
       className={cn(
-        'absolute top-[calc(var(--shelf-art,5.5rem)-1.375rem)] z-10 hidden size-11 items-center justify-center rounded-full bg-bg-elevated/90 text-fg shadow-lg ring-1 ring-white/10 transition-opacity duration-200 lg:flex',
+        'absolute top-[calc(var(--shelf-art,5.5rem)-1.375rem)] z-10 hidden size-11 items-center justify-center rounded-full bg-elevated/90 text-fg shadow-lg ring-1 ring-white/10 transition-opacity duration-200 lg:flex',
         dir === 'left' ? 'left-2' : 'right-2',
         visible ? 'opacity-0 group-hover/shelf:opacity-100 focus-visible:opacity-100' : 'pointer-events-none opacity-0',
       )}
@@ -68,7 +70,7 @@ export function Shelf({ title, seeAll, children, className }: ShelfProps) {
 
   return (
     <section className={cn('group/shelf flex flex-col gap-3', className)}>
-      <div className="flex min-h-11 items-end justify-between gap-3 px-4">
+      <div className={cn('flex min-h-11 items-center justify-between gap-3', gutter)}>
         <h2 className="truncate text-heading font-bold text-fg">{title}</h2>
         {seeAll && <div className="shrink-0 text-caption font-semibold text-fg-2">{seeAll}</div>}
       </div>
@@ -78,7 +80,7 @@ export function Shelf({ title, seeAll, children, className }: ShelfProps) {
         <div
           ref={scroller}
           onScroll={measure}
-          className="no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain px-4 pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4"
+          className={cn('no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4', gutter, gutter.includes('lg:px-8') && 'lg:scroll-px-8')}
         >
           {Children.map(children, (child) => (
             <div className={cn('shrink-0 snap-start', ITEM_WIDTH)}>{child}</div>

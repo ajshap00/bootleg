@@ -26,6 +26,9 @@ export function PlaylistPickerHost() {
   );
 }
 
+/** Only the first playlists get the "already added" check; each one costs a request. */
+const CHECK_LIMIT = 12;
+
 const ROW = 'flex min-h-[60px] w-full items-center gap-3 rounded-md px-3 text-left transition-colors hover:bg-white/5';
 
 function PickerBody({ tracks, close }: { tracks: Track[]; close: () => void }) {
@@ -36,10 +39,10 @@ function PickerBody({ tracks, close }: { tracks: Track[]; close: () => void }) {
 
   const single = tracks.length === 1 ? tracks[0] : undefined;
   const details = useQueries({
-    queries: (playlists ?? []).map((p) => ({
+    queries: (playlists ?? []).map((p, i) => ({
       queryKey: qk.playlist(p.id),
       queryFn: () => api.get<Playlist>(`/api/playlists/${p.id}`),
-      enabled: !!single && p.id > 0,
+      enabled: !!single && p.id > 0 && i < CHECK_LIMIT,
       staleTime: 30_000,
     })),
   });

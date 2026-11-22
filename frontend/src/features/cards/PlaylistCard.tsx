@@ -14,6 +14,7 @@ function PlaylistCardImpl({ playlist, className }: { playlist: YtPlaylistSummary
       ref={ref}
       to={`/ytplaylist/${playlist.playlistId}`}
       onPointerEnter={onPointerEnter}
+      state={{ art: playlist.artworkUrl }}
       className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md text-left', className)}
     >
       <Artwork src={playlist.artworkUrl} alt="" layoutId={`art-ytplaylist-${playlist.playlistId}`} shape="md" />

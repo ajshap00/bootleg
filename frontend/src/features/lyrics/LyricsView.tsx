@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion } from 'motion/react';
 import type { AnimationPlaybackControls } from 'motion/react';
 import type { LyricLine, Track } from '../../api/types';
@@ -89,6 +89,52 @@ function LyricsSkeleton({ compact, className }: { compact: boolean; className?: 
   );
 }
 
+type LineState = 'past' | 'active' | 'future';
+
+const LINE_LOOK: Record<LineState, { opacity: number; scale: number }> = {
+  past: { opacity: 0.28, scale: 0.92 },
+  active: { opacity: 1, scale: 1 },
+  future: { opacity: 0.5, scale: 0.92 },
+};
+
+/** Re-renders only when its own state flips, so a line change touches two rows. */
+const LyricLineRow = memo(function LyricLineRow({
+  index,
+  t,
+  text,
+  state,
+  sizes,
+  reduce,
+  register,
+  onSeek,
+}: {
+  index: number;
+  t: number;
+  text: string;
+  state: LineState;
+  sizes: string;
+  reduce: boolean;
+  register: (i: number, el: HTMLButtonElement | null) => void;
+  onSeek: (t: number) => void;
+}) {
+  return (
+    <div role="listitem">
+      <Pressable
+        ref={(el: HTMLButtonElement | null) => register(index, el)}
+        pressScale={0.98}
+        aria-current={state === 'active' ? 'true' : undefined}
+        onClick={() => onSeek(t)}
+        className={cn('block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg', sizes)}
+        initial={false}
+        animate={LINE_LOOK[state]}
+        transition={reduce ? fadeFast : springs.smooth}
+      >
+        {text.trim() ? text : '♪'}
+      </Pressable>
+    </div>
+  );
+});
+
 function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compact: boolean; className?: string }) {
   const reduce = useIsReducedMotion();
   const active = useProgress((s) => activeIndex(lines, s.position));
@@ -164,11 +210,17 @@ function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compa
     scrollToActive(active, false);
   };
 
-  const seekTo = (t: number) => {
-    usePlayerStore.getState().seek(t);
-    window.clearTimeout(resumeTimer.current);
-    setFollowing(true);
-  };
+  const seekTo = useCallback(
+    (t: number) => {
+      usePlayerStore.getState().seek(t);
+      window.clearTimeout(resumeTimer.current);
+      setFollowing(true);
+    },
+    [setFollowing],
+  );
+  const register = useCallback((i: number, el: HTMLButtonElement | null) => {
+    lineRefs.current[i] = el;
+  }, []);
 
   const sizes = useMemo(() => (compact ? 'text-sub' : 'text-title'), [compact]);
 
@@ -180,37 +232,27 @@ function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compa
         onTouchMove={onUserScroll}
         onKeyDown={(e) => {
           if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) onUserScroll();
+          // Arrows scroll the lyrics here; keep them from reaching the global volume keys.
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.stopPropagation();
         }}
         className="h-full overflow-y-auto overscroll-contain px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         role="list"
         aria-label="Lyrics"
       >
         <div style={{ height: pad }} aria-hidden="true" />
-        {lines.map((line, i) => {
-          const isActive = i === active;
-          const past = i < active;
-          return (
-            <div role="listitem" key={i}>
-              <Pressable
-                ref={(el: HTMLButtonElement | null) => {
-                  lineRefs.current[i] = el;
-                }}
-                pressScale={0.98}
-                aria-current={isActive ? 'true' : undefined}
-                onClick={() => seekTo(line.t)}
-                className={cn(
-                  'block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg',
-                  sizes,
-                )}
-                initial={false}
-                animate={{ opacity: isActive ? 1 : past ? 0.28 : 0.5, scale: isActive ? 1 : 0.92 }}
-                transition={reduce ? fadeFast : springs.smooth}
-              >
-                {line.text.trim() ? line.text : '♪'}
-              </Pressable>
-            </div>
-          );
-        })}
+        {lines.map((line, i) => (
+          <LyricLineRow
+            key={i}
+            index={i}
+            t={line.t}
+            text={line.text}
+            state={i === active ? 'active' : i < active ? 'past' : 'future'}
+            sizes={sizes}
+            reduce={reduce}
+            register={register}
+            onSeek={seekTo}
+          />
+        ))}
         <div style={{ height: pad }} aria-hidden="true" />
       </div>
       <AnimatePresence>

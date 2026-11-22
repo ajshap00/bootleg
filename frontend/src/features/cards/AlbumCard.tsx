@@ -31,6 +31,7 @@ function AlbumCardImpl({ album, className }: { album: AlbumSummary; className?: 
       ref={ref}
       to={to}
       onPointerEnter={onPointerEnter}
+      state={{ art: album.artworkUrl }}
       className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md text-left', className)}
     >
       <Artwork src={album.artworkUrl} alt="" layoutId={layoutId} shape="md" />

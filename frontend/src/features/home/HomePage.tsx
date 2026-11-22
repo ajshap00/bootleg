@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { useHistory, useLikeIds, useLikes, usePlaylists } from '../../api/queries';
+import { prefetchAlbum, useHistory, useLikeIds, useLikes, usePlaylists } from '../../api/queries';
 import type { Track } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
@@ -12,6 +12,7 @@ import { Pressable, PressableLink } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { IconButton } from '../../ui/IconButton';
 import { Shelf, ShelfSkeleton } from '../cards';
+import { usePrefetchHandlers } from '../cards/usePrefetchHandlers';
 import { SettingsButton } from '../auth';
 import { LikedArt, PlaylistArt } from '../library';
 import { SharedShelf } from '../shares/SharedShelf';
@@ -69,6 +70,10 @@ function distinctTracks(tracks: Track[], max: number): Track[] {
 const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm bg-surface-high pr-3 text-left transition-colors duration-150 hover:bg-surface-hover';
 
 function QuickTile({ pick, tracks }: { pick: QuickPick; tracks: Track[] }) {
+  const albumId = pick.track.albumId;
+  const { ref, onPointerEnter } = usePrefetchHandlers((qc) => {
+    if (albumId) void prefetchAlbum(qc, albumId);
+  });
   const inner = (
     <>
       <Artwork src={pick.artworkUrl} layoutId={pick.layoutId} shape="none" size={56} className="size-14" />
@@ -77,7 +82,7 @@ function QuickTile({ pick, tracks }: { pick: QuickPick; tracks: Track[] }) {
   );
   if (pick.to) {
     return (
-      <PressableLink to={pick.to} pressScale={0.97} className={TILE}>
+      <PressableLink ref={ref} to={pick.to} onPointerEnter={onPointerEnter} pressScale={0.97} className={TILE}>
         {inner}
       </PressableLink>
     );
@@ -120,7 +125,7 @@ function LikedShortcut() {
   return (
     <div className="mx-4 flex min-h-16 items-center gap-1 overflow-hidden rounded-md bg-surface-high pr-2 transition-colors duration-150 hover:bg-surface-hover lg:max-w-xl">
       <PressableLink to="/library/liked" pressScale={0.98} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-        <LikedArt className="size-16 rounded-none" iconSize={26} />
+        <div className="size-16 shrink-0"><LikedArt className="size-full rounded-none" iconSize={26} /></div>
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-body font-semibold text-fg">Liked Songs</span>
           <span className="truncate text-caption text-fg-2">
@@ -159,11 +164,13 @@ export function HomePage() {
   const mine = (playlists.data ?? []).filter((p) => p.id > 0).slice(0, SHELF_COUNT);
 
   const loading = !history.data && !history.isError;
-  const firstRun = !!history.data && history.data.length === 0;
+  const noHistory = !!history.data && history.data.length === 0;
   const hasLikes = (likeIds.data?.size ?? 0) > 0;
+  // The big welcome only makes sense for a truly empty account, not one with likes or playlists.
+  const firstRun = noHistory && !hasLikes && mine.length === 0;
 
   return (
-    <div className="flex flex-col gap-8 pb-8">
+    <div className="flex flex-col gap-8 pb-24">
       <div className="flex items-center justify-between px-4 pt-[calc(var(--safe-top)+12px)] lg:pt-8">
         <h1 className="text-display font-extrabold text-fg">{greeting()}</h1>
         <SettingsButton className="lg:hidden" />
@@ -183,7 +190,7 @@ export function HomePage() {
               className="py-10"
               action={<Button variant="primary" size="lg" icon="search" onClick={() => void navigate('/search')}>Start searching</Button>}
             />
-          ) : (
+          ) : noHistory ? null : (
             <>
               <div className="grid grid-cols-2 gap-2 px-4 lg:grid-cols-3">
                 {picks.map((p) => (

@@ -78,9 +78,11 @@ export function SpotifyImportCard() {
           <span className="text-caption text-fg-3">.csv, up to 5 MB, 1000 songs</span>
         </Pressable>
       )}
-      <p role="alert" className="min-h-[17px] text-caption text-danger">
-        {error ?? ''}
-      </p>
+      {error && (
+        <p role="alert" className="text-caption text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

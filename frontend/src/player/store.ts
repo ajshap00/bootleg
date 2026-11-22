@@ -87,7 +87,10 @@ interface PlayerActions {
 export type PlayerState = PlayerData & PlayerActions;
 
 let uidCounter = 0;
-const makeItems = (tracks: Track[]): QueueItem[] => tracks.map((track) => ({ uid: `q${++uidCounter}`, track }));
+// Session prefix keeps uids unique against queue entries restored from a previous launch.
+const uidPrefix = Math.random().toString(36).slice(2, 7);
+const makeItems = (tracks: Track[]): QueueItem[] =>
+  tracks.map((track) => ({ uid: `q${uidPrefix}${++uidCounter}`, track }));
 let seekCounter = 0;
 let autoplayInFlight = false;
 let playWhenFilled = false;
@@ -353,6 +356,14 @@ export const usePlayerStore = create<PlayerState>()(
         repeat: s.repeat,
         autoplay: s.autoplay,
         crossfadeSeconds: s.crossfadeSeconds,
+        // Restored paused on launch: the engine loads the track on first play.
+        current: s.current,
+        queue: s.queue,
+        index: s.index,
+        nextUp: s.nextUp,
+        fromNextUp: s.fromNextUp,
+        unshuffled: s.unshuffled,
+        context: s.context,
       }),
     },
   ),

@@ -91,7 +91,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
   );
 
   const actions = (
-    <div className="mt-2 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+    <div className="mt-2 flex flex-wrap items-center justify-center gap-2 lg:justify-start lg:gap-3">
       <Button variant="primary" size="lg" icon="play" onClick={playAll}>
         {none ? 'Play mixtape' : 'Play'}
       </Button>
@@ -99,9 +99,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
       {!none && (
         <IconButton icon="plus" label="Save as playlist" variant="filled" className="size-12" onClick={saveAsPlaylist} disabled={createPlaylist.isPending} />
       )}
-      <Button variant="secondary" onClick={() => setEditing(true)}>
-        Edit tracklist
-      </Button>
+      <IconButton icon="edit" label="Edit tracklist" variant="filled" className="size-12" onClick={() => setEditing(true)} />
     </div>
   );
 
@@ -109,7 +107,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
   const art = <Artwork src={mixtape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority />;
 
   return (
-    <div>
+    <div className="pb-8">
       {desktop ? (
         <header
           className="flex items-end gap-8 px-8 pt-12 pb-8"
@@ -133,8 +131,10 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
           <CollapsingHeader title={mixtape.title} onBack={() => void navigate(-1)} artwork={art}>
             <div className="flex flex-col items-center">
               {artist}
-              <p className="mb-2 text-caption text-fg-2">{subtitle}</p>
-              {badge}
+              <p className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-caption text-fg-2">
+                <span>{subtitle}</span>
+                {badge}
+              </p>
               {actions}
             </div>
           </CollapsingHeader>

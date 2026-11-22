@@ -61,7 +61,7 @@ export function YoutubeImportCard() {
       </div>
       {imp.isPending && <ProgressBar label="Importing playlist… this can take a moment for long playlists." />}
       <div className="flex justify-end">
-        <Button type="submit" variant="accent" icon="plus" loading={imp.isPending} disabled={!ready}>
+        <Button type="submit" variant="accent" icon="plus" className="disabled:bg-surface disabled:text-fg-3 disabled:opacity-100" loading={imp.isPending} disabled={!ready}>
           Import
         </Button>
       </div>

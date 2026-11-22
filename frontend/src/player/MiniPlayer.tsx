@@ -21,7 +21,7 @@ function ProgressLine() {
   }, []);
   return (
     <div className="absolute inset-x-3 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/12">
-      <div ref={ref} className="h-full w-full origin-left bg-fg" style={{ transform: 'scaleX(0)' }} />
+      <div ref={ref} className="h-full w-full origin-left bg-fg will-change-transform" style={{ transform: 'scaleX(0)' }} />
     </div>
   );
 }
@@ -33,7 +33,7 @@ export function MiniPlayer() {
   if (!track) return null;
   return (
     <motion.div
-      className="glass relative mx-2 mb-2 h-14 overflow-hidden rounded-md border border-line bg-surface-high/80"
+      className="glass relative mx-2 mb-2 h-14 overflow-hidden rounded-md border border-line bg-surface-high"
       initial={{ opacity: 0, y: reduce ? 0 : 24 }}
       animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.sheet }}
       exit={{ opacity: 0, y: reduce ? 0 : 24, transition: fadeFast }}

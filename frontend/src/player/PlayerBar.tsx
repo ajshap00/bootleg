@@ -1,5 +1,7 @@
+import { cn } from '../ui/cn';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
+import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { useUiStore } from '../layout/uiStore';
@@ -36,12 +38,17 @@ export function PlayerBar() {
             <LikeButton track={track} size={20} />
           </>
         ) : (
-          <span className="text-body text-fg-3">Nothing playing</span>
+          <>
+            <div aria-hidden="true" className="flex size-14 shrink-0 items-center justify-center rounded-sm bg-surface-high text-fg-3">
+              <Icon name="disc" size={24} />
+            </div>
+            <span className="truncate text-body text-fg-3">Nothing playing</span>
+          </>
         )}
       </div>
 
       <div className="flex flex-col items-center">
-        <div className="flex items-center gap-2">
+        <div className={cn('flex items-center gap-2 transition-opacity duration-150', !track && 'opacity-40')}>
           <ShuffleButton iconSize={20} />
           <PrevButton iconSize={22} />
           <PlayPauseButton size="md" />
@@ -71,7 +78,7 @@ export function PlayerBar() {
           iconSize={20}
           onClick={() => toggle('queue')}
         />
-        <VolumeControl />
+        <VolumeControl idle={!track} className={!track ? 'opacity-60' : undefined} />
       </div>
     </div>
   );

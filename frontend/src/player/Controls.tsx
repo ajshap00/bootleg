@@ -15,19 +15,25 @@ export function PlayPauseButton({ size = 'md', className }: { size?: 'sm' | 'md'
     <motion.button
       type="button"
       aria-label={playing ? 'Pause' : 'Play'}
+      aria-busy={busy || undefined}
       disabled={disabled}
       whileTap={{ scale: 0.9 }}
       transition={springs.snappy}
       onClick={() => usePlayerStore.getState().toggle()}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-40',
+        'relative inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-40',
         size === 'sm' ? 'text-fg' : 'bg-fg text-bg',
         dim,
-        busy && 'animate-pulse',
         className,
       )}
     >
       <Icon name={playing ? 'pause' : 'play'} size={icon} />
+      {busy && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0.5 animate-spin rounded-full border-2 border-current/25 border-t-current motion-reduce:animate-pulse"
+        />
+      )}
     </motion.button>
   );
 }

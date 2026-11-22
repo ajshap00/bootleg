@@ -143,7 +143,7 @@ export function SearchPage() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={fadeFast}
-                className="absolute inset-x-0 top-full z-20 mt-2 overflow-hidden rounded-lg bg-bg-elevated py-1 shadow-xl ring-1 ring-white/10"
+                className="absolute inset-x-0 top-full z-20 mt-2 overflow-hidden rounded-lg bg-elevated py-1 shadow-xl ring-1 ring-white/10"
               >
                 {suggestions.map((s) => (
                   <li key={s} role="option" aria-selected={false}>
@@ -185,11 +185,11 @@ export function SearchPage() {
           ) : noResults ? (
             <EmptyState icon="search" title={`No results for "${q}"`} description="Check the spelling or try a different search." />
           ) : search.data ? (
-            <div
-              className="transition-opacity duration-200"
-              style={{ opacity: dipped ? 0.6 : 1 }}
-              aria-busy={dipped}
-            >
+            <div aria-busy={dipped}>
+              <div
+                aria-hidden="true"
+                className={`mb-2 h-0.5 rounded-full bg-accent/70 transition-opacity duration-200 ${dipped ? 'animate-pulse opacity-100' : 'opacity-0'}`}
+              />
               <SearchResultsView data={search.data} query={search.data.query || q} onInteract={() => {
                   setCommitted(q);
                   addRecent(q);

@@ -1,4 +1,4 @@
-import { useParams } from 'react-router';
+import { useLocation, useParams } from 'react-router';
 import { useToggleSaveAlbum } from '../../api/mutations';
 import { useAlbum, useIsAlbumSaved, useYtPlaylist } from '../../api/queries';
 import { ErrorState } from '../../ui/ErrorState';
@@ -10,9 +10,10 @@ type Query = ReturnType<typeof useAlbum>;
 function Body({ q, route, layoutId }: { q: Query; route: string; layoutId: string }) {
   const { toggle } = useToggleSaveAlbum();
   const saved = useIsAlbumSaved(q.data?.browseId);
+  const art = (useLocation().state as { art?: string } | null)?.art;
   // keepPreviousData would otherwise show the previous album under a new id.
-  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  if (!q.data || q.isPlaceholderData) return <AlbumSkeleton layoutId={layoutId} />;
+  if (q.isError) return <ErrorState title="Couldn't load this page" message="Check your connection and try again." error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data || q.isPlaceholderData) return <AlbumSkeleton layoutId={layoutId} artworkUrl={art} />;
   const p = q.data;
   const onSave = () =>
     toggle({ browseId: p.browseId, title: p.title, artist: p.artist, year: p.year, artworkUrl: p.artworkUrl, kind: p.kind });

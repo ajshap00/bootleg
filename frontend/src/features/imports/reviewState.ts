@@ -49,3 +49,12 @@ export function sortForReview(matches: readonly SpotifyMatch[]): SpotifyMatch[] 
 export function isHighConfidence(m: SpotifyMatch): boolean {
   return !!m.match && !m.needsReview;
 }
+
+/** Matches at or above this confidence start accepted. */
+export const PRESELECT_AT = 0.7;
+
+export function preselect(p: { matches: readonly SpotifyMatch[] }): Decisions {
+  const out: Record<number, Decision> = {};
+  for (const m of p.matches) if (m.match && m.confidence >= PRESELECT_AT) out[m.row] = { status: 'accepted', pick: null };
+  return out;
+}

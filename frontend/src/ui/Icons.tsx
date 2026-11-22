@@ -25,7 +25,11 @@ export type IconName =
   | 'check'
   | 'share'
   | 'settings'
-  | 'clock';
+  | 'clock'
+  | 'edit'
+  | 'artist'
+  | 'disc'
+  | 'alert';
 
 const bar = 'M17 5.5h1.8a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7H17a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7Z';
 const tri = 'M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2Z';
@@ -183,6 +187,30 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
       </>
     ),
   },
+  artist: {
+    node: (
+      <>
+        <circle cx="12" cy="8" r="4" />
+        <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+      </>
+    ),
+  },
+  disc: {
+    node: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="2.5" />
+      </>
+    ),
+  },
+  alert: {
+    node: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v5.5M12 16.5v.01" />
+      </>
+    ),
+  },
   clock: {
     node: (
       <>
@@ -190,6 +218,9 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
         <path d="M12 7v5l3 2" />
       </>
     ),
+  },
+  edit: {
+    node: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
   },
 };
 

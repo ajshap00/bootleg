@@ -29,7 +29,12 @@ export interface TrackRowActions {
 export interface TrackRowProps extends TrackRowActions {
   track: Track;
   /** Called when the row is tapped. */
-  onPlay: () => void;
+  onPlay?: () => void;
+  /** Stable alternative to `onPlay`, keeps memo() effective in long lists. */
+  onPlayAt?: (index: number) => void;
+  index?: number;
+  /** Shared-element id for the artwork (list row to detail header). */
+  artLayoutId?: string;
   /** 1-based position shown instead of artwork (album tracklists). */
   number?: number;
   hideArtwork?: boolean;
@@ -47,6 +52,9 @@ const DEFAULT_HIDDEN_LABELS: readonly Label[] = ['official'];
 function TrackRowImpl({
   track,
   onPlay,
+  onPlayAt,
+  index = 0,
+  artLayoutId,
   number,
   hideArtwork,
   hideLabels = DEFAULT_HIDDEN_LABELS,
@@ -104,7 +112,7 @@ function TrackRowImpl({
       <ContextMenu items={items}>
         <Pressable
           pressScale={0.985}
-          onClick={onPlay}
+          onClick={onPlayAt ? () => onPlayAt(index) : onPlay}
           aria-label={`Play ${track.title} by ${track.artist}`}
           className="flex min-h-[60px] w-full items-center gap-3 rounded-sm px-3 py-2 text-left transition-colors hover:bg-white/5"
         >
@@ -115,7 +123,7 @@ function TrackRowImpl({
           )}
           {!hideArtwork && number === undefined && (
             <span className="relative shrink-0">
-              <Artwork src={track.artworkUrl} shape="sm" size={44} />
+              <Artwork src={track.artworkUrl} shape="sm" size={44} layoutId={artLayoutId} />
               {active && (
                 <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
                   <PlayingIndicator playing={playing} />
