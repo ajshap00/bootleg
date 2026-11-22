@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { springs, useIsReducedMotion } from '../design/motion';
@@ -38,6 +38,7 @@ export function SwipeRow({
   const x = useMotionValue(0);
   const [armed, setArmed] = useState(false);
   const armedRef = useRef(false);
+  const draggedRef = useRef(false);
 
   const reveal = useTransform(x, [-threshold, -threshold * 0.3, 0], [1, 0.5, 0]);
   const iconScale = useTransform(x, [-threshold * 1.4, -threshold, -threshold * 0.4, 0], [1.1, 1, 0.7, 0.5]);
@@ -57,7 +58,17 @@ export function SwipeRow({
       onCommit();
       if (!reduce) navigator.vibrate?.(14);
     }
-    animate(x, 0, springs.bouncy);
+    animate(x, 0, reduce ? { duration: 0.15 } : springs.bouncy);
+    // Mouse/trackpad drags fire a click on release; swallow it, then re-arm next tick.
+    setTimeout(() => {
+      draggedRef.current = false;
+    }, 0);
+  };
+
+  const onClickCapture = (e: MouseEvent) => {
+    if (!draggedRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
   };
 
   if (disabled) return <div className={className}>{children}</div>;
@@ -90,7 +101,11 @@ export function SwipeRow({
         dragConstraints={{ left: 0, right: 0 }}
         dragElastic={{ left: 0.7, right: 0 }}
         dragMomentum={false}
+        onDragStart={() => {
+          draggedRef.current = true;
+        }}
         onDragEnd={onDragEnd}
+        onClickCapture={onClickCapture}
       >
         {children}
       </motion.div>

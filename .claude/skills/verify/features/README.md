@@ -20,7 +20,7 @@ Maintained source for verifying user-facing behavior. Read this, then the featur
 
 ## Features
 - [App shell](./shell.md) - navigation, layout at both viewports. Built, journey `shell`.
-- [Login](./login.md) - API login into browser (built, journey `login-api`); login page UI is pending.
+- [Login](./login.md) - API login into browser (built, journey `login-api`); login page UI built, journey `login-ui`.
 - [Streaming API](./streaming-api.md) - search and Range-correct audio relay. Built, `api-journey.sh`.
-- [Player](./player.md) - mini player, Now Playing, dev hook. Pending.
+- [Player](./player.md) - mini player, bar, Now Playing, queue. Built, journey `player` (needs vite dev for the hook).
 - [Search](./search.md) - search page, album and artist pages. Pending.

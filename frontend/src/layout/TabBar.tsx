@@ -46,3 +46,20 @@ export function TabBar() {
     </nav>
   );
 }
+
+/** Gear link to /settings (44pt). Place it in a page header; the tab bar stays at three tabs. */
+export function SettingsButton({ className }: { className?: string }) {
+  return (
+    <PressableLink
+      to="/settings"
+      aria-label="Settings"
+      pressScale={0.88}
+      className={cn(
+        'inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-fg-2 transition-colors duration-150 hover:text-fg',
+        className,
+      )}
+    >
+      <Icon name="settings" size={22} />
+    </PressableLink>
+  );
+}

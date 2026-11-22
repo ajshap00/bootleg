@@ -1,0 +1,87 @@
+import { Artwork } from '../ui/Artwork';
+import { IconButton } from '../ui/IconButton';
+import { Pressable } from '../ui/Pressable';
+import { useUiStore } from '../layout/uiStore';
+import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
+import { useNowPlayingUi } from './nowPlayingStore';
+import { Elapsed, Remaining, Scrubber } from './Scrubber';
+import { VolumeControl } from './VolumeControl';
+import { usePlayerStore } from './store';
+
+export interface PlayerBarProps {
+  liked?: boolean;
+  /** Wired by the library phase; the heart is inert until then. */
+  onToggleLike?: () => void;
+}
+
+/** Desktop bottom bar: track info, transport, scrubber, volume, panel toggles. */
+export function PlayerBar({ liked = false, onToggleLike }: PlayerBarProps) {
+  const track = usePlayerStore((s) => s.current?.track);
+  const panel = useUiStore((s) => s.rightPanel);
+  const toggle = useUiStore((s) => s.toggleRightPanel);
+
+  return (
+    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(360px,640px)_minmax(0,1fr)] items-center gap-4 px-4">
+      <div className="flex min-w-0 items-center gap-3">
+        {track ? (
+          <>
+            <Pressable
+              aria-label="Open Now Playing"
+              pressScale={0.97}
+              onClick={() => useNowPlayingUi.getState().setOpen(true)}
+              className="shrink-0"
+            >
+              <Artwork src={track.artworkUrl} shape="sm" size={56} layoutId="art-nowplaying" priority />
+            </Pressable>
+            <div className="min-w-0">
+              <div className="truncate text-body font-semibold text-fg">{track.title}</div>
+              <div className="truncate text-caption text-fg-2">{track.artist}</div>
+            </div>
+            <IconButton
+              icon={liked ? 'heart-filled' : 'heart'}
+              label={liked ? 'Unlike' : 'Like'}
+              active={liked}
+              iconSize={20}
+              onClick={onToggleLike}
+            />
+          </>
+        ) : (
+          <span className="text-body text-fg-3">Nothing playing</span>
+        )}
+      </div>
+
+      <div className="flex flex-col items-center">
+        <div className="flex items-center gap-2">
+          <ShuffleButton iconSize={20} />
+          <PrevButton iconSize={22} />
+          <PlayPauseButton size="md" />
+          <NextButton iconSize={22} />
+          <RepeatButton iconSize={20} />
+        </div>
+        <div className="-mt-1 flex w-full items-center gap-2 text-caption text-fg-2">
+          <Elapsed className="w-10 text-right" />
+          <Scrubber />
+          <Remaining className="w-10" />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-1">
+        <IconButton
+          icon="lyrics"
+          label="Lyrics"
+          active={panel === 'lyrics'}
+          iconSize={20}
+          onClick={() => toggle('lyrics')}
+        />
+        <IconButton
+          icon="queue"
+          label="Queue"
+          active={panel === 'queue'}
+          iconSize={20}
+          onClick={() => toggle('queue')}
+        />
+        <VolumeControl />
+      </div>
+    </div>
+  );
+}

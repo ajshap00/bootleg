@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 import pytest
 
@@ -58,6 +60,7 @@ def upstream(login, client, monkeypatch):
     up = Upstream()
     client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(up))
     stream.url_cache._items.clear()
+    stream._totals.clear()
     resolves = []
 
     async def fake_resolve(video_id):
@@ -201,3 +204,77 @@ def test_fresh_url_is_polled_until_it_warms_up(client, upstream, monkeypatch):
     r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
     assert r.status_code == 206 and r.content == b"ab"
     assert len(seen) == 4 and upstream.resolves == [VID]  # polled the same URL, no re-resolve
+
+
+def test_suffix_range_probes_total_and_forwards_absolute_range(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=-10"})
+    assert r.status_code == 206 and len(r.content) == 10 and r.content == BLOB[-10:]
+    assert r.headers["content-range"] == f"bytes {SIZE - 10}-{SIZE - 1}/{SIZE}"
+    assert [c[1] for c in upstream.calls] == ["bytes=0-0", f"bytes={SIZE - 10}-{SIZE - 1}"]
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=-5"})
+    assert len(upstream.calls) == 3  # total now cached: no second probe
+
+
+def test_suffix_larger_than_file_serves_whole_file_as_206(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": f"bytes=-{SIZE * 2}"})
+    assert r.status_code == 206 and r.content == BLOB
+    assert r.headers["content-range"] == f"bytes 0-{SIZE - 1}/{SIZE}"
+
+
+def test_multi_range_served_as_plain_200(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1,5-6"})
+    assert r.status_code == 200 and r.content == BLOB and "content-range" not in r.headers
+    assert upstream.calls[-1][1] == "bytes=0-"
+
+
+def test_bare_dash_range_ignored(client, upstream):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=-"})
+    assert r.status_code == 200 and r.content == BLOB and "content-range" not in r.headers
+
+
+@pytest.mark.parametrize("rng", ["bytes=-0", "bytes=9-3"])
+def test_invalid_ranges_416(client, upstream, rng):
+    r = client.get(f"/api/stream/{VID}", headers={"Range": rng})
+    assert r.status_code == 416
+    assert r.headers["content-range"] == f"bytes */{SIZE}"
+
+
+def test_concurrent_resolves_coalesce(upstream, monkeypatch):
+    gate = asyncio.Event()
+    count = 0
+
+    async def slow(video_id):
+        nonlocal count
+        count += 1
+        await gate.wait()
+        return StreamInfo(url="https://rr1.googlevideo.com/x?expire=9999999999", expires_at=9999999999.0)
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", slow)
+    stream.url_cache._items.clear()
+
+    async def run():
+        tasks = [asyncio.ensure_future(stream.get_stream_info(VID)) for _ in range(2)]
+        tasks.append(asyncio.ensure_future(stream.get_stream_info(VID, force=True)))
+        await asyncio.sleep(0.01)
+        gate.set()
+        return await asyncio.gather(*tasks)
+
+    infos = asyncio.run(run())
+    assert count == 1 and infos[0] is infos[1] is infos[2] and not stream._inflight
+
+
+def test_failed_shared_resolve_raises_for_all_and_clears(upstream, monkeypatch):
+    async def boom(video_id):
+        await asyncio.sleep(0.01)
+        raise ExtractionError("nope")
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", boom)
+    stream.url_cache._items.clear()
+
+    async def run():
+        return await asyncio.gather(
+            stream.get_stream_info(VID), stream.get_stream_info(VID), return_exceptions=True
+        )
+
+    results = asyncio.run(run())
+    assert all(isinstance(r, ExtractionError) for r in results) and not stream._inflight

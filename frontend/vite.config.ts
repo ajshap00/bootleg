@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     host: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false },
+      '/api': { target: process.env.BOOTLEG_API ?? 'http://127.0.0.1:8000', changeOrigin: false },
     },
   },
   build: { target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 800 },

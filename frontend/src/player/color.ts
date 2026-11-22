@@ -1,0 +1,158 @@
+import { create } from 'zustand';
+import { usePlayerStore } from './store';
+
+export type Rgb = readonly [number, number, number];
+
+export interface ArtworkColors {
+  dominant: Rgb;
+  secondary: Rgb;
+  /** Identity of the artwork these colors came from; changes trigger gradient crossfades. */
+  key: string;
+}
+
+const FALLBACK: ArtworkColors = { dominant: [255, 84, 112], secondary: [60, 40, 90], key: 'default' };
+const cache = new Map<string, Promise<ArtworkColors>>();
+
+export const useArtworkColors = create<{ colors: ArtworkColors }>(() => ({ colors: FALLBACK }));
+
+function rgbToHsl([r, g, b]: Rgb): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return [0, 0, l];
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): Rgb {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return [v, v, v];
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const f = (t: number) => {
+    const x = t < 0 ? t + 1 : t > 1 ? t - 1 : t;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
+  };
+  return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
+}
+
+/** Bright enough to read as an accent on the dark UI. */
+function toAccent(c: Rgb): Rgb {
+  const [h, s, l] = rgbToHsl(c);
+  return hslToRgb(h, Math.max(s, 0.55), Math.min(Math.max(l, 0.55), 0.68));
+}
+
+/** Deep, muted version for backgrounds. */
+function toBackdrop(c: Rgb): Rgb {
+  const [h, s, l] = rgbToHsl(c);
+  return hslToRgb(h, Math.min(Math.max(s, 0.3), 0.7), Math.min(l, 0.32));
+}
+
+function sample(img: HTMLImageElement, key: string): ArtworkColors {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { ...FALLBACK, key };
+  ctx.drawImage(img, 0, 0, size, size);
+  const { data } = ctx.getImageData(0, 0, size, size);
+
+  // Bucket to 4 bits per channel; score by popularity weighted toward saturation.
+  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+  for (let i = 0; i < data.length; i += 4) {
+    if ((data[i + 3] ?? 0) < 128) continue;
+    const r = data[i] ?? 0;
+    const g = data[i + 1] ?? 0;
+    const b = data[i + 2] ?? 0;
+    const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const e = buckets.get(k) ?? { n: 0, r: 0, g: 0, b: 0 };
+    e.n += 1;
+    e.r += r;
+    e.g += g;
+    e.b += b;
+    buckets.set(k, e);
+  }
+  const scored = [...buckets.values()]
+    .map((e) => {
+      const rgb: Rgb = [Math.round(e.r / e.n), Math.round(e.g / e.n), Math.round(e.b / e.n)];
+      const [, s, l] = rgbToHsl(rgb);
+      const lumaPenalty = l < 0.12 || l > 0.92 ? 0.15 : 1;
+      return { rgb, score: e.n * (0.35 + s) * lumaPenalty };
+    })
+    .sort((a, b) => b.score - a.score);
+  const first = scored[0];
+  if (!first) return { ...FALLBACK, key };
+  const hueDist = (a: Rgb, b: Rgb) => {
+    const d = Math.abs(rgbToHsl(a)[0] - rgbToHsl(b)[0]);
+    return Math.min(d, 1 - d);
+  };
+  const second = scored.find((c) => hueDist(c.rgb, first.rgb) > 0.08) ?? scored[1] ?? first;
+  return { dominant: first.rgb, secondary: second.rgb, key };
+}
+
+export function extractColors(url: string): Promise<ArtworkColors> {
+  const hit = cache.get(url);
+  if (hit) return hit;
+  const p = new Promise<ArtworkColors>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        resolve(sample(img, url));
+      } catch {
+        resolve({ ...FALLBACK, key: url });
+      }
+    };
+    img.onerror = () => resolve({ ...FALLBACK, key: url });
+    img.src = url;
+  });
+  cache.set(url, p);
+  return p;
+}
+
+const join = (c: Rgb) => `${c[0]} ${c[1]} ${c[2]}`;
+
+function applyColors(colors: ArtworkColors): void {
+  const root = document.documentElement.style;
+  const accent = toAccent(colors.dominant);
+  root.setProperty('--accent-rgb', join(accent));
+  root.setProperty('--np-grad-1', join(toBackdrop(colors.dominant)));
+  root.setProperty('--np-grad-2', join(toBackdrop(colors.secondary)));
+  useArtworkColors.setState({ colors });
+}
+
+let started = false;
+
+/** Follow the current track's artwork and publish its colors as CSS variables on :root. */
+export function startColorWatcher(): void {
+  if (started) return;
+  started = true;
+  let lastUrl: string | null | undefined;
+  const sync = () => {
+    const url = usePlayerStore.getState().current?.track.artworkUrl ?? null;
+    if (url === lastUrl) return;
+    lastUrl = url;
+    if (!url) return applyColors(FALLBACK);
+    void extractColors(url).then((c) => {
+      if (lastUrl === url) applyColors(c);
+    });
+  };
+  usePlayerStore.subscribe(sync);
+  sync();
+}
+
+export { toBackdrop };

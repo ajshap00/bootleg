@@ -24,7 +24,8 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 CHUNK = 64 * 1024
 EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
 IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com")
-_RANGE_RE = re.compile(r"^bytes=\d*-\d*(?:,\s*\d*-\d*)*$")
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_CONTENT_RANGE_TOTAL = re.compile(r"/(\d+)$|^bytes \*/(\d+)$")
 _COVER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _HI_RES_THUMB = re.compile(r"(?:maxresdefault|hq720|sddefault)\.jpg")
 _PASS_HEADERS = ("content-range", "content-length", "accept-ranges")
@@ -59,14 +60,43 @@ class StreamUrlCache:
 url_cache = StreamUrlCache()
 
 
+_inflight: dict[str, asyncio.Future[StreamInfo]] = {}
+# Total audio size per video, learned from upstream Content-Range (StreamInfo is not ours to extend).
+_totals: dict[str, int] = {}
+
+
+def _reap(fut: asyncio.Future[StreamInfo]) -> None:
+    if not fut.cancelled():
+        fut.exception()  # mark retrieved: no "exception was never retrieved" warning
+
+
+async def _resolve_and_cache(video_id: str) -> StreamInfo:
+    info = await youtube_service.resolve_stream(video_id)
+    url_cache.put(video_id, info)
+    return info
+
+
 async def get_stream_info(video_id: str, force: bool = False) -> StreamInfo:
+    """Resolve (or fetch cached) stream info; concurrent resolves of one id share one future."""
     if not force:
         cached = url_cache.get(video_id)
         if cached:
             return cached
-    info = await youtube_service.resolve_stream(video_id)
-    url_cache.put(video_id, info)
-    return info
+    fut = _inflight.get(video_id)
+    if fut is None:
+        fut = asyncio.ensure_future(_resolve_and_cache(video_id))
+        _inflight[video_id] = fut
+        fut.add_done_callback(_reap)
+        fut.add_done_callback(lambda f, v=video_id: _inflight.pop(v, None) if _inflight.get(v) is f else None)
+    return await asyncio.shield(fut)  # a cancelled waiter must not cancel the shared resolve
+
+
+def _learn_total(video_id: str, upstream: httpx.Response) -> int | None:
+    value = upstream.headers.get("content-range")
+    m = _CONTENT_RANGE_TOTAL.search(value) if value else None
+    if m:
+        _totals[video_id] = int(m.group(1) or m.group(2))
+    return _totals.get(video_id)
 
 
 def _client(request: Request) -> httpx.AsyncClient:
@@ -119,8 +149,12 @@ async def _upstream_with_retry(
     if upstream is None or upstream.status_code in (403, 410):
         if upstream is not None:
             await upstream.aclose()
-        url_cache.drop(video_id)
-        info = await get_stream_info(video_id, force=True)
+        newer = url_cache.get(video_id)
+        if newer is None or newer is info:  # else a concurrent request already re-resolved
+            url_cache.drop(video_id)
+            _totals.pop(video_id, None)
+            newer = await get_stream_info(video_id, force=True)
+        info = newer
         upstream = await _open_with_warmup(client, info, range_header)
         if upstream is None:
             raise ExtractionError("Upstream audio fetch failed")
@@ -135,19 +169,64 @@ async def _relay_body(upstream: httpx.Response) -> AsyncIterator[bytes]:
         await upstream.aclose()  # also runs when the client disconnects
 
 
+def _range_not_satisfiable(total: int | None) -> Response:
+    headers = {"Content-Range": f"bytes */{total}"} if total is not None else {}
+    return Response(status_code=416, headers=headers)
+
+
+async def _probe_total(request: Request, video_id: str) -> int | None:
+    """Learn the total size with a bytes=0-0 upstream request."""
+    if video_id in _totals:
+        return _totals[video_id]
+    upstream, _ = await _upstream_with_retry(request, video_id, "bytes=0-0")
+    try:
+        total = _learn_total(video_id, upstream)
+        if total is None and upstream.status_code == 200:
+            length = upstream.headers.get("content-length")
+            total = int(length) if length and length.isdigit() else None
+            if total is not None:
+                _totals[video_id] = total
+        return total
+    finally:
+        await upstream.aclose()
+
+
+async def _resolve_range(request: Request, video_id: str, header: str | None) -> str | Response | None:
+    """Turn the client's Range into the upstream Range, None (no range) or a 416 response."""
+    m = _RANGE_RE.match(header.strip()) if header else None
+    if m is None:
+        return None  # absent, multi-range or malformed: serve the whole file (RFC 9110)
+    first, last = m.groups()
+    if not first and not last:
+        return None  # "bytes=-" is malformed (RFC 9110): ignore Range
+    if first:
+        if last and int(first) > int(last):
+            return _range_not_satisfiable(await _probe_total(request, video_id))
+        return f"bytes={first}-{last}"
+    suffix = int(last)
+    total = await _probe_total(request, video_id)
+    if total is None:
+        return None  # size unknowable: fall back to the whole file
+    if suffix == 0 or total == 0:
+        return _range_not_satisfiable(total)
+    return f"bytes={max(total - suffix, 0)}-{total - 1}"
+
+
 @router.api_route("/stream/{video_id}", methods=["GET", "HEAD"])
 async def stream_audio(video_id: str, request: Request) -> Response:
     if not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", video_id):
         raise HTTPException(404, "bad video id")
-    range_header = request.headers.get("range")
-    if range_header and not _RANGE_RE.match(range_header.strip()):
-        range_header = None  # malformed Range is ignored (RFC 9110)
+    resolved = await _resolve_range(request, video_id, request.headers.get("range"))
+    if isinstance(resolved, Response):
+        return resolved
+    range_header = resolved
     # googlevideo throttles range-less fetches to a trickle; always ask for a range and
     # present the answer to a range-less client as a plain 200.
     whole_file = range_header is None
     upstream, info = await _upstream_with_retry(request, video_id, range_header or "bytes=0-")
 
     status = upstream.status_code
+    _learn_total(video_id, upstream)
     if whole_file and status == 206:
         status = 200
     if status >= 400 and status != 416:
@@ -164,6 +243,8 @@ async def stream_audio(video_id: str, request: Request) -> Response:
         value = upstream.headers.get(name)
         if value is not None and not (whole_file and name == "content-range"):
             headers[name.title()] = value
+    if status == 416 and "Content-Range" not in headers and video_id in _totals:
+        headers["Content-Range"] = f"bytes */{_totals[video_id]}"
 
     if request.method == "HEAD":
         await upstream.aclose()

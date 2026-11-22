@@ -1,0 +1,359 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+import { api } from '../api/client';
+import type { Track } from '../api/types';
+import { useProgress } from './progress';
+
+export interface QueueItem {
+  /** Unique per queue entry, so the same track can appear twice. */
+  uid: string;
+  track: Track;
+}
+
+export interface PlaybackContext {
+  kind: 'album' | 'playlist' | 'search' | 'artist' | 'mixtape' | 'liked' | 'history' | 'other';
+  /** Shown as "From <label>". */
+  label: string;
+  route?: string;
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+export type PlayerStatus = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused';
+
+export interface SeekRequest {
+  /** Segment-relative seconds. */
+  position: number;
+  id: number;
+}
+
+interface PlayerData {
+  /** Source list in play order (shuffled order when shuffle is on). */
+  queue: QueueItem[];
+  /** Index in `queue` of the current track, or of the last one played when `fromNextUp`. */
+  index: number;
+  /** User "Next Up" list; plays before the rest of `queue`. */
+  nextUp: QueueItem[];
+  current: QueueItem | null;
+  fromNextUp: boolean;
+  /** Original order, kept only while shuffle is on. */
+  unshuffled: QueueItem[] | null;
+  context: PlaybackContext | null;
+  /** Desired state; the engine makes it real. */
+  playing: boolean;
+  /** Real state, written by the engine. */
+  status: PlayerStatus;
+  /** Bumped whenever the engine must (re)load `current`. */
+  loadToken: number;
+  seekRequest: SeekRequest | null;
+  volume: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  autoplay: boolean;
+  crossfadeSeconds: number;
+}
+
+interface PlayerActions {
+  play: (tracks: Track[], startIndex?: number, context?: PlaybackContext | null) => void;
+  /** Jump to an entry already in the queue. */
+  playItem: (uid: string) => void;
+  toggle: () => void;
+  pause: () => void;
+  resume: () => void;
+  /** `auto` is true when the previous track ended by itself (repeat-one applies). */
+  next: (auto?: boolean) => void;
+  prev: () => void;
+  seek: (seconds: number) => void;
+  playNext: (tracks: Track[]) => void;
+  addToQueue: (tracks: Track[]) => void;
+  removeFromQueue: (uid: string) => void;
+  reorderNextUp: (items: QueueItem[]) => void;
+  /** Reorder the upcoming part of the source queue (everything after the current index). */
+  reorderQueue: (upcoming: QueueItem[]) => void;
+  clearNextUp: () => void;
+  setShuffle: (on: boolean) => void;
+  cycleRepeat: () => void;
+  setVolume: (v: number) => void;
+  setAutoplay: (on: boolean) => void;
+  setCrossfade: (seconds: number) => void;
+  setStatus: (status: PlayerStatus) => void;
+  /** Tracks that will play after the current one, in order (Next Up first). */
+  getUpcoming: (limit?: number) => QueueItem[];
+  /** Entry that `next(true)` would play, or null. */
+  peekNext: () => QueueItem | null;
+  /** Fetch related tracks and append them when nothing is left to play. */
+  fillAutoplay: (playAfter?: boolean) => void;
+}
+
+export type PlayerState = PlayerData & PlayerActions;
+
+let uidCounter = 0;
+const makeItems = (tracks: Track[]): QueueItem[] => tracks.map((track) => ({ uid: `q${++uidCounter}`, track }));
+let seekCounter = 0;
+let autoplayInFlight = false;
+let playWhenFilled = false;
+
+function shuffled<T>(list: readonly T[]): T[] {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j] as T, a[i] as T];
+  }
+  return a;
+}
+
+/** Resolve what plays after the current entry. Pure, so `peekNext` and `next` agree. */
+function resolveNext(s: PlayerData, auto: boolean): Pick<PlayerData, 'current' | 'index' | 'fromNextUp' | 'nextUp'> | null {
+  if (!s.current) return null;
+  if (auto && s.repeat === 'one') return { current: s.current, index: s.index, fromNextUp: s.fromNextUp, nextUp: s.nextUp };
+  const [head, ...rest] = s.nextUp;
+  if (head) return { current: head, index: s.index, fromNextUp: true, nextUp: rest };
+  const queued = s.queue[s.index + 1];
+  if (queued) return { current: queued, index: s.index + 1, fromNextUp: false, nextUp: s.nextUp };
+  if (s.repeat === 'all' && s.queue[0]) return { current: s.queue[0], index: 0, fromNextUp: false, nextUp: s.nextUp };
+  return null;
+}
+
+function upcomingCount(s: PlayerData): number {
+  return s.nextUp.length + Math.max(0, s.queue.length - 1 - s.index);
+}
+
+const initial: PlayerData = {
+  queue: [],
+  index: 0,
+  nextUp: [],
+  current: null,
+  fromNextUp: false,
+  unshuffled: null,
+  context: null,
+  playing: false,
+  status: 'idle',
+  loadToken: 0,
+  seekRequest: null,
+  volume: 1,
+  shuffle: false,
+  repeat: 'off',
+  autoplay: true,
+  crossfadeSeconds: 0,
+};
+
+export const usePlayerStore = create<PlayerState>()(
+  persist(
+    (set, get) => ({
+      ...initial,
+
+      play: (tracks, startIndex = 0, context = null) => {
+        if (tracks.length === 0) return;
+        const items = makeItems(tracks);
+        const start = Math.min(Math.max(startIndex, 0), items.length - 1);
+        const first = items[start] as QueueItem;
+        const { shuffle, loadToken } = get();
+        const queue = shuffle ? [first, ...shuffled(items.filter((i) => i !== first))] : items;
+        set({
+          queue,
+          index: shuffle ? 0 : start,
+          unshuffled: shuffle ? items : null,
+          current: first,
+          fromNextUp: false,
+          context,
+          playing: true,
+          status: 'loading',
+          loadToken: loadToken + 1,
+        });
+        get().fillAutoplay();
+      },
+
+      playItem: (uid) => {
+        const s = get();
+        const nextUpIdx = s.nextUp.findIndex((i) => i.uid === uid);
+        if (nextUpIdx >= 0) {
+          set({
+            current: s.nextUp[nextUpIdx] as QueueItem,
+            nextUp: s.nextUp.slice(nextUpIdx + 1),
+            fromNextUp: true,
+            playing: true,
+            status: 'loading',
+            loadToken: s.loadToken + 1,
+          });
+          return;
+        }
+        const idx = s.queue.findIndex((i) => i.uid === uid);
+        if (idx < 0) return;
+        set({
+          current: s.queue[idx] as QueueItem,
+          index: idx,
+          fromNextUp: false,
+          playing: true,
+          status: 'loading',
+          loadToken: s.loadToken + 1,
+        });
+        get().fillAutoplay();
+      },
+
+      toggle: () => {
+        const s = get();
+        if (!s.current) return;
+        set({ playing: !s.playing });
+      },
+      pause: () => set({ playing: false }),
+      resume: () => {
+        if (get().current) set({ playing: true });
+      },
+
+      next: (auto = false) => {
+        const s = get();
+        const r = resolveNext(s, auto);
+        if (r) {
+          set({ ...r, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
+          get().fillAutoplay();
+          return;
+        }
+        // Nothing left: rewind and stop, then try autoplay.
+        set({ playing: false, seekRequest: { position: 0, id: ++seekCounter } });
+        if (s.autoplay && s.current) get().fillAutoplay(true);
+      },
+
+      prev: () => {
+        const s = get();
+        if (!s.current) return;
+        const restart = () =>
+          set({ seekRequest: { position: 0, id: ++seekCounter }, playing: true });
+        if (useProgress.getState().position > 3) return restart();
+        const target = s.fromNextUp ? s.index : s.index - 1;
+        const item = s.queue[target];
+        if (item) {
+          set({ current: item, index: target, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
+          return;
+        }
+        const last = s.queue[s.queue.length - 1];
+        if (s.repeat === 'all' && last && s.queue.length > 1) {
+          set({ current: last, index: s.queue.length - 1, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
+          return;
+        }
+        restart();
+      },
+
+      seek: (seconds) => {
+        if (!get().current) return;
+        set({ seekRequest: { position: Math.max(0, seconds), id: ++seekCounter } });
+      },
+
+      playNext: (tracks) => {
+        if (tracks.length === 0) return;
+        const s = get();
+        if (!s.current) return get().play(tracks, 0, null);
+        set({ nextUp: [...makeItems(tracks), ...s.nextUp] });
+      },
+
+      addToQueue: (tracks) => {
+        if (tracks.length === 0) return;
+        const s = get();
+        if (!s.current) return get().play(tracks, 0, null);
+        set({ nextUp: [...s.nextUp, ...makeItems(tracks)] });
+      },
+
+      removeFromQueue: (uid) => {
+        const s = get();
+        if (s.nextUp.some((i) => i.uid === uid)) {
+          set({ nextUp: s.nextUp.filter((i) => i.uid !== uid) });
+          return;
+        }
+        const idx = s.queue.findIndex((i) => i.uid === uid);
+        if (idx < 0 || (idx === s.index && !s.fromNextUp)) return;
+        set({
+          queue: s.queue.filter((i) => i.uid !== uid),
+          index: idx < s.index ? s.index - 1 : s.index,
+          unshuffled: s.unshuffled ? s.unshuffled.filter((i) => i.uid !== uid) : null,
+        });
+      },
+
+      reorderNextUp: (items) => set({ nextUp: items }),
+      reorderQueue: (upcoming) => {
+        const s = get();
+        set({ queue: [...s.queue.slice(0, s.index + 1), ...upcoming] });
+      },
+      clearNextUp: () => set({ nextUp: [] }),
+
+      setShuffle: (on) => {
+        const s = get();
+        if (on === s.shuffle) return;
+        if (on) {
+          const anchor = s.queue[s.index];
+          if (!anchor) return set({ shuffle: true });
+          set({
+            shuffle: true,
+            unshuffled: s.queue,
+            queue: [anchor, ...shuffled(s.queue.filter((i) => i !== anchor))],
+            index: 0,
+          });
+        } else {
+          const original = s.unshuffled ?? s.queue;
+          const anchorUid = s.queue[s.index]?.uid;
+          const at = original.findIndex((i) => i.uid === anchorUid);
+          set({ shuffle: false, queue: original, unshuffled: null, index: at >= 0 ? at : 0 });
+        }
+      },
+
+      cycleRepeat: () => {
+        const order: RepeatMode[] = ['off', 'all', 'one'];
+        const cur = get().repeat;
+        set({ repeat: order[(order.indexOf(cur) + 1) % order.length] as RepeatMode });
+      },
+
+      setVolume: (v) => set({ volume: Math.min(1, Math.max(0, v)) }),
+      setAutoplay: (on) => {
+        set({ autoplay: on });
+        if (on) get().fillAutoplay();
+      },
+      setCrossfade: (seconds) => set({ crossfadeSeconds: Math.min(12, Math.max(0, Math.round(seconds))) }),
+      setStatus: (status) => {
+        if (get().status !== status) set({ status });
+      },
+
+      getUpcoming: (limit = 2) => {
+        const s = get();
+        return [...s.nextUp, ...s.queue.slice(s.index + 1)].slice(0, limit);
+      },
+      peekNext: () => resolveNext(get(), true)?.current ?? null,
+
+      fillAutoplay: (playAfter = false) => {
+        const s = get();
+        if (!s.autoplay || !s.current || s.repeat === 'all') return;
+        if (upcomingCount(s) > 0) return;
+        if (playAfter) playWhenFilled = true;
+        if (autoplayInFlight) return;
+        const seed = s.nextUp[s.nextUp.length - 1] ?? s.queue[s.queue.length - 1] ?? s.current;
+        autoplayInFlight = true;
+        api
+          .get<Track[]>(`/api/related/${encodeURIComponent(seed.track.videoId)}`)
+          .then((related) => {
+            const cur = get();
+            const known = new Set([...cur.queue, ...cur.nextUp].map((i) => i.track.id));
+            const fresh = related.filter((t) => !known.has(t.id));
+            if (fresh.length === 0 || !cur.current) return;
+            const items = makeItems(fresh);
+            set({
+              queue: [...cur.queue, ...items],
+              unshuffled: cur.unshuffled ? [...cur.unshuffled, ...items] : null,
+            });
+            if (playWhenFilled && !get().playing && cur.current === get().current) get().next(false);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            autoplayInFlight = false;
+            playWhenFilled = false;
+          });
+      },
+    }),
+    {
+      name: 'bootleg-player',
+      version: 1,
+      partialize: (s) => ({
+        volume: s.volume,
+        shuffle: s.shuffle,
+        repeat: s.repeat,
+        autoplay: s.autoplay,
+        crossfadeSeconds: s.crossfadeSeconds,
+      }),
+    },
+  ),
+);

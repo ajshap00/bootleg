@@ -1,0 +1,52 @@
+import type { RefObject } from 'react';
+import type { Track } from '../../api/types';
+import { usePlayerStore } from '../../player/store';
+import type { PlaybackContext } from '../../player/store';
+import { VirtualList } from '../../ui/VirtualList';
+import { TrackRow } from './TrackRow';
+import type { TrackRowActions } from './TrackRow';
+
+export interface TrackListProps {
+  tracks: readonly Track[];
+  /** Becomes "From <label>" in the queue; also where tapping a track plays from. */
+  context: PlaybackContext | null;
+  /** Per-track handlers for like / playlist / share. */
+  actionsFor?: (track: Track, index: number) => TrackRowActions;
+  /** Show 1-based numbers instead of artwork. */
+  numbered?: boolean;
+  scrollParent?: 'window' | RefObject<HTMLElement | null>;
+  className?: string;
+  /** Opaque row background; default matches the page. */
+  rowClassName?: string;
+}
+
+/** Virtualized list of TrackRow. Tapping row i plays the whole list from i. */
+export function TrackList({
+  tracks,
+  context,
+  actionsFor,
+  numbered,
+  scrollParent,
+  className,
+  rowClassName,
+}: TrackListProps) {
+  const playFrom = (index: number) => usePlayerStore.getState().play(tracks.slice(), index, context);
+  return (
+    <VirtualList
+      items={tracks}
+      estimateSize={64}
+      scrollParent={scrollParent}
+      className={className}
+      getKey={(t, i) => `${t.id}:${i}`}
+      renderItem={(track, i) => (
+        <TrackRow
+          track={track}
+          number={numbered ? i + 1 : undefined}
+          className={rowClassName}
+          onPlay={() => playFrom(i)}
+          {...actionsFor?.(track, i)}
+        />
+      )}
+    />
+  );
+}

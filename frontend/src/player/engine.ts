@@ -1,0 +1,623 @@
+import { api } from '../api/client';
+import type { Track } from '../api/types';
+import { toast } from '../ui/toast';
+import { setProgress } from './progress';
+import { usePlayerStore } from './store';
+import type { QueueItem } from './store';
+
+const STALL_MS = 15_000;
+const HISTORY_SECONDS = 30;
+const RESUME_MIN_DURATION = 600;
+const RESUME_INTERVAL_MS = 10_000;
+const PREPARE_TTL_MS = 20 * 60_000;
+const MAX_CONSECUTIVE_FAILURES = 5;
+
+/** Crossfade needs a second element with writable volume: desktop browsers only. */
+export function crossfadeAvailable(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone =
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    window.matchMedia('(display-mode: standalone)').matches;
+  return !ios && !standalone;
+}
+
+const streamUrl = (videoId: string) => `/api/stream/${encodeURIComponent(videoId)}`;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+interface Session {
+  token: number;
+  item: QueueItem | null;
+  start: number;
+  /** Segment end in media time, or null for whole-video tracks. */
+  end: number | null;
+  duration: number;
+  playedSec: number;
+  lastTime: number;
+  historyPosted: boolean;
+  advanced: boolean;
+  userSeeked: boolean;
+  maxTime: number;
+}
+
+const emptySession = (): Session => ({
+  token: 0,
+  item: null,
+  start: 0,
+  end: null,
+  duration: 0,
+  playedSec: 0,
+  lastTime: 0,
+  historyPosted: false,
+  advanced: false,
+  userSeeked: false,
+  maxTime: 0,
+});
+
+interface Fade {
+  from: HTMLAudioElement;
+  to: HTMLAudioElement;
+  startedAt: number;
+  durationMs: number;
+  timer: number;
+}
+
+class Engine {
+  private primary: HTMLAudioElement;
+  private secondary: HTMLAudioElement | null = null;
+  private el: HTMLAudioElement;
+  private loadedVideo = new WeakMap<HTMLAudioElement, string>();
+  private pendingSeek = new WeakMap<HTMLAudioElement, number>();
+  private session: Session = emptySession();
+  private expectPause = false;
+  private handoff: { videoId: string; end: number } | null = null;
+  private crossfadeUid: string | null = null;
+  private fade: Fade | null = null;
+  private stallTimer: number | undefined;
+  private endTimer: number | undefined;
+  private resumeTimer: number | undefined;
+  private raf = 0;
+  private failures = 0;
+  private prepared = new Map<string, number>();
+  private started = false;
+
+  constructor() {
+    this.primary = this.createElement();
+    this.el = this.primary;
+  }
+
+  private createElement(): HTMLAudioElement {
+    const a = document.createElement('audio');
+    a.preload = 'auto';
+    a.setAttribute('playsinline', '');
+    a.setAttribute('webkit-playsinline', '');
+    a.dataset.bootlegAudio = '';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    const on = <K extends keyof HTMLMediaElementEventMap>(type: K, fn: (a: HTMLAudioElement) => void) =>
+      a.addEventListener(type, () => fn(a));
+    on('loadedmetadata', (el) => this.onMetadata(el));
+    on('durationchange', (el) => el === this.el && this.syncDuration());
+    on('progress', (el) => el === this.el && this.syncBuffered());
+    on('playing', (el) => this.onPlaying(el));
+    on('pause', (el) => this.onPause(el));
+    on('waiting', (el) => el === this.el && this.onWaiting());
+    on('canplay', (el) => el === this.el && this.onCanPlay());
+    on('timeupdate', (el) => el === this.el && this.onTimeUpdate(el));
+    on('seeking', (el) => el === this.el && this.clearEndTimer());
+    on('ended', (el) => el === this.el && this.onEnded());
+    on('error', (el) => this.onError(el));
+    return a;
+  }
+
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    usePlayerStore.subscribe((s, p) => {
+      if (s.loadToken !== p.loadToken) {
+        if (s.current) this.load(s.current, s.loadToken);
+        else this.stopAll();
+      } else if (s.playing !== p.playing) {
+        this.applyPlaying(s.playing);
+      }
+      if (s.current && (s.nextUp !== p.nextUp || s.queue !== p.queue || s.index !== p.index)) {
+        this.prepareUpcoming(s.current.track);
+      }
+      if (s.volume !== p.volume) this.applyVolume();
+      if (s.seekRequest && s.seekRequest !== p.seekRequest) this.applySeek(s.seekRequest.position);
+    });
+    this.applyVolume();
+  }
+
+  /** Current media element, for diagnostics and tests. */
+  get element(): HTMLAudioElement {
+    return this.el;
+  }
+
+  // ----- loading -----
+
+  private load(item: QueueItem, token: number): void {
+    const adopt = this.crossfadeUid === item.uid;
+    this.crossfadeUid = null;
+    if (!adopt) this.finishFade();
+    this.clearTimers();
+
+    const track = item.track;
+    const start = track.segmentStart ?? 0;
+    const end = track.segmentEnd ?? null;
+    const prevHandoff = this.handoff;
+    this.handoff = null;
+
+    this.session = {
+      ...emptySession(),
+      token,
+      item,
+      start,
+      end,
+      duration: end !== null ? Math.max(0, end - start) : track.duration,
+      lastTime: start,
+      maxTime: start,
+    };
+    setProgress({ position: 0, duration: this.session.duration, buffered: 0 });
+
+    const el = this.el;
+    const playing = usePlayerStore.getState().playing;
+    const continuing = prevHandoff?.videoId === track.videoId && Math.abs(start - prevHandoff.end) < 2;
+
+    if (adopt) {
+      // Crossfade already started this element on the right source.
+    } else if (continuing && this.loadedVideo.get(el) === track.videoId && Math.abs(el.currentTime - start) < 2) {
+      // Adjacent segment of the same video: keep playing, only the track changes.
+      this.syncDuration();
+      usePlayerStore.getState().setStatus(playing ? 'playing' : 'paused');
+    } else if (this.loadedVideo.get(el) === track.videoId && el.readyState > 0) {
+      el.currentTime = start;
+      if (playing) {
+        this.play(el);
+        if (!el.paused) usePlayerStore.getState().setStatus('playing');
+      }
+    } else {
+      this.loadedVideo.set(el, track.videoId);
+      this.pendingSeek.delete(el);
+      if (start > 0) this.pendingSeek.set(el, start);
+      el.src = streamUrl(track.videoId);
+      usePlayerStore.getState().setStatus('loading');
+      if (playing) this.play(el);
+    }
+
+    if (playing) this.armStall();
+    this.startResume(track);
+    this.prepareUpcoming(track);
+    if (this.raf === 0 && playing) this.startFrameLoop();
+  }
+
+  private stopAll(): void {
+    this.finishFade();
+    this.clearTimers();
+    this.pauseEl(this.el);
+    this.session = emptySession();
+    setProgress({ position: 0, duration: 0, buffered: 0 });
+    usePlayerStore.getState().setStatus('idle');
+  }
+
+  private play(el: HTMLAudioElement): void {
+    const token = this.session.token;
+    const p = el.play();
+    p?.catch((err: unknown) => {
+      if (!(err instanceof DOMException)) return;
+      if (err.name === 'AbortError') return;
+      if (err.name === 'NotAllowedError') {
+        // Autoplay policy: wait for a user gesture instead of skipping.
+        usePlayerStore.setState({ playing: false, status: 'paused' });
+        return;
+      }
+      if (token === this.session.token) this.fail();
+    });
+  }
+
+  private pauseEl(el: HTMLAudioElement): void {
+    this.expectPause = true;
+    el.pause();
+    this.expectPause = false;
+  }
+
+  private applyPlaying(playing: boolean): void {
+    if (!this.session.item) return;
+    if (playing) {
+      this.play(this.el);
+      if (this.fade) this.play(this.fade.from);
+      this.armStall();
+      this.startFrameLoop();
+    } else {
+      this.pauseEl(this.el);
+      if (this.fade) this.pauseEl(this.fade.from);
+      this.clearStall();
+      this.clearEndTimer();
+      this.reportResume();
+    }
+  }
+
+  private applyVolume(): void {
+    const v = usePlayerStore.getState().volume;
+    if (this.fade) return; // the ramp owns volume until it ends
+    for (const el of [this.primary, this.secondary]) {
+      if (!el) continue;
+      try {
+        el.volume = v;
+      } catch {
+        /* iOS: read-only */
+      }
+    }
+  }
+
+  private applySeek(position: number): void {
+    const s = this.session;
+    if (!s.item) return;
+    const target = s.start + clamp(position, 0, Math.max(0, s.duration));
+    const el = this.el;
+    this.handoff = null;
+    s.userSeeked = true;
+    s.advanced = false;
+    this.clearEndTimer();
+    if (el.readyState > 0) {
+      try {
+        el.currentTime = target;
+      } catch {
+        this.pendingSeek.set(el, target);
+      }
+    } else {
+      this.pendingSeek.set(el, target);
+    }
+    s.lastTime = target;
+    setProgress({ position: clamp(target - s.start, 0, s.duration) });
+    if (usePlayerStore.getState().playing && el.paused) this.play(el);
+  }
+
+  // ----- element events -----
+
+  private onMetadata(el: HTMLAudioElement): void {
+    const pending = this.pendingSeek.get(el);
+    if (pending !== undefined) {
+      this.pendingSeek.delete(el);
+      try {
+        el.currentTime = pending;
+      } catch {
+        /* ignore */
+      }
+    }
+    if (el === this.el) this.syncDuration();
+  }
+
+  private syncDuration(): void {
+    const s = this.session;
+    if (!s.item) return;
+    if (s.end === null && Number.isFinite(this.el.duration) && this.el.duration > 0) {
+      s.duration = this.el.duration;
+      setProgress({ duration: s.duration });
+    }
+  }
+
+  private syncBuffered(): void {
+    const el = this.el;
+    const s = this.session;
+    const b = el.buffered;
+    let end = 0;
+    for (let i = 0; i < b.length; i++) {
+      if (b.start(i) <= el.currentTime + 0.5 && b.end(i) >= end) end = b.end(i);
+    }
+    setProgress({ buffered: clamp(end - s.start, 0, s.duration || end) });
+  }
+
+  private onPlaying(el: HTMLAudioElement): void {
+    if (el !== this.el) return;
+    this.clearStall();
+    usePlayerStore.getState().setStatus('playing');
+    this.startFrameLoop();
+  }
+
+  private onPause(el: HTMLAudioElement): void {
+    if (el !== this.el || this.expectPause || el.ended) return;
+    // Paused from outside (headset, OS, lock screen): reflect it in the store.
+    const s = usePlayerStore.getState();
+    if (s.playing) usePlayerStore.setState({ playing: false });
+    usePlayerStore.getState().setStatus('paused');
+    this.reportResume();
+  }
+
+  private onWaiting(): void {
+    if (!usePlayerStore.getState().playing) return;
+    usePlayerStore.getState().setStatus('buffering');
+    this.armStall();
+  }
+
+  private onCanPlay(): void {
+    const s = usePlayerStore.getState();
+    if (!s.playing && this.session.item) s.setStatus('paused');
+  }
+
+  private onTimeUpdate(el: HTMLAudioElement): void {
+    const s = this.session;
+    if (!s.item) return;
+    const t = el.currentTime;
+    const delta = t - s.lastTime;
+    if (delta > 0 && delta < 1.5) s.playedSec += delta;
+    if (t > s.maxTime) s.maxTime = t;
+    s.lastTime = t;
+    if (delta > 0) {
+      this.clearStall();
+      if (!el.paused) usePlayerStore.getState().setStatus('playing');
+    }
+    if (s.playedSec >= 2 && this.failures > 0) this.failures = 0;
+    if (s.playedSec >= HISTORY_SECONDS) this.postHistory();
+    this.publishPosition(el);
+    this.syncBuffered();
+    this.checkSegment(el);
+    this.maybeCrossfade(el);
+  }
+
+  private onEnded(): void {
+    const s = this.session;
+    if (!s.item || s.advanced) return;
+    s.advanced = true;
+    this.postHistory(true);
+    this.clearResume(s.item.track);
+    usePlayerStore.getState().next(true);
+  }
+
+  private onError(el: HTMLAudioElement): void {
+    if (el !== this.el || !el.error || !this.session.item) return;
+    if (el.error.code === MediaError.MEDIA_ERR_ABORTED) return;
+    this.fail();
+  }
+
+  // ----- position, segments -----
+
+  private publishPosition(el: HTMLAudioElement): void {
+    const s = this.session;
+    const rel = clamp(el.currentTime - s.start, 0, s.duration || Number.MAX_VALUE);
+    setProgress({ position: rel });
+  }
+
+  private startFrameLoop(): void {
+    if (this.raf !== 0) return;
+    const tick = () => {
+      this.raf = 0;
+      const el = this.el;
+      if (!this.session.item || el.paused) return;
+      this.publishPosition(el);
+      this.checkSegment(el);
+      if (this.raf === 0) this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  private checkSegment(el: HTMLAudioElement): void {
+    const s = this.session;
+    if (!s.item || s.end === null || s.advanced) return;
+    const remaining = s.end - el.currentTime;
+    if (remaining <= 0.04) {
+      this.advanceSegment();
+    } else if (remaining < 1.25 && this.endTimer === undefined && !el.paused) {
+      const token = s.token;
+      this.endTimer = window.setTimeout(
+        () => {
+          this.endTimer = undefined;
+          if (token === this.session.token && !this.el.paused) this.advanceSegment();
+        },
+        Math.max(0, (remaining - 0.03) * 1000),
+      );
+    }
+  }
+
+  private advanceSegment(): void {
+    const s = this.session;
+    if (!s.item || s.advanced || s.end === null) return;
+    s.advanced = true;
+    this.clearEndTimer();
+    this.postHistory(true);
+    this.clearResume(s.item.track);
+    this.handoff = { videoId: s.item.track.videoId, end: s.end };
+    usePlayerStore.getState().next(true);
+  }
+
+  // ----- crossfade -----
+
+  private maybeCrossfade(el: HTMLAudioElement): void {
+    const store = usePlayerStore.getState();
+    const cf = store.crossfadeSeconds;
+    const s = this.session;
+    if (cf <= 0 || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
+    const mediaEnd = s.end ?? (Number.isFinite(el.duration) ? el.duration : 0);
+    const remaining = mediaEnd - el.currentTime;
+    if (remaining <= 0.5 || remaining > cf) return;
+    const next = store.peekNext();
+    if (!next || next.track.videoId === s.item.track.videoId || store.repeat === 'one') return;
+
+    const other = this.el === this.primary ? (this.secondary ??= this.createElement()) : this.primary;
+    const track = next.track;
+    this.loadedVideo.set(other, track.videoId);
+    this.pendingSeek.delete(other);
+    if ((track.segmentStart ?? 0) > 0) this.pendingSeek.set(other, track.segmentStart ?? 0);
+    try {
+      other.volume = 0;
+    } catch {
+      return;
+    }
+    other.src = streamUrl(track.videoId);
+    this.play(other);
+
+    s.advanced = true;
+    this.postHistory(true);
+    this.clearResume(s.item.track);
+    const from = this.el;
+    this.el = other;
+    this.crossfadeUid = next.uid;
+    const durationMs = Math.max(300, remaining * 1000);
+    const fade: Fade = {
+      from,
+      to: other,
+      startedAt: performance.now(),
+      durationMs,
+      timer: window.setInterval(() => this.stepFade(), 50),
+    };
+    this.fade = fade;
+    usePlayerStore.getState().next(true);
+  }
+
+  private stepFade(): void {
+    const f = this.fade;
+    if (!f) return;
+    const t = clamp((performance.now() - f.startedAt) / f.durationMs, 0, 1);
+    const vol = usePlayerStore.getState().volume;
+    try {
+      f.from.volume = vol * Math.cos((t * Math.PI) / 2);
+      f.to.volume = vol * Math.sin((t * Math.PI) / 2);
+    } catch {
+      /* ignore */
+    }
+    if (t >= 1) this.finishFade();
+  }
+
+  private finishFade(): void {
+    const f = this.fade;
+    if (!f) return;
+    window.clearInterval(f.timer);
+    this.fade = null;
+    this.pauseEl(f.from);
+    this.applyVolume();
+  }
+
+  /** Ramp volume to silence over `ms`, then pause. For the sleep timer. */
+  fadeOut(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const el = this.el;
+      const from = el.volume;
+      const t0 = performance.now();
+      const step = window.setInterval(() => {
+        const t = clamp((performance.now() - t0) / Math.max(1, ms), 0, 1);
+        try {
+          el.volume = from * (1 - t);
+        } catch {
+          /* ignore */
+        }
+        if (t >= 1) {
+          window.clearInterval(step);
+          usePlayerStore.getState().pause();
+          this.applyVolume();
+          resolve();
+        }
+      }, 50);
+    });
+  }
+
+  // ----- failures -----
+
+  private armStall(): void {
+    this.clearStall();
+    const token = this.session.token;
+    const at = this.el.currentTime;
+    this.stallTimer = window.setTimeout(() => {
+      if (token !== this.session.token || !usePlayerStore.getState().playing) return;
+      if (this.el.currentTime === at || this.el.readyState < 3) this.fail();
+    }, STALL_MS);
+  }
+
+  private clearStall(): void {
+    window.clearTimeout(this.stallTimer);
+    this.stallTimer = undefined;
+  }
+
+  private fail(): void {
+    const item = this.session.item;
+    if (!item) return;
+    this.clearTimers();
+    this.session.advanced = true;
+    toast(`Couldn't play ${item.track.title} — skipped`);
+    this.failures += 1;
+    if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
+      this.failures = 0;
+      this.pauseEl(this.el);
+      usePlayerStore.setState({ playing: false, status: 'paused' });
+      return;
+    }
+    usePlayerStore.getState().next(false);
+  }
+
+  // ----- reporting -----
+
+  private postHistory(ended = false): void {
+    const s = this.session;
+    if (!s.item || s.historyPosted) return;
+    if (!ended && s.playedSec < HISTORY_SECONDS) return;
+    if (ended && s.playedSec < 1) return;
+    s.historyPosted = true;
+    const position = clamp(s.lastTime - s.start, 0, s.duration || Number.MAX_VALUE);
+    api.post('/api/history', { track: s.item.track, position }).catch(() => undefined);
+  }
+
+  private startResume(track: Track): void {
+    if (track.duration <= RESUME_MIN_DURATION) return;
+    const token = this.session.token;
+    api
+      .get<{ position: number | null }>(`/api/resume/${encodeURIComponent(track.id)}`)
+      .then((r) => {
+        const s = this.session;
+        if (token !== s.token || s.userSeeked || r.position === null) return;
+        if (r.position > 5 && r.position < s.duration - 10 && this.el.currentTime - s.start < 5) {
+          usePlayerStore.getState().seek(r.position);
+          this.session.userSeeked = false;
+        }
+      })
+      .catch(() => undefined);
+    this.resumeTimer = window.setInterval(() => {
+      if (usePlayerStore.getState().playing) this.reportResume();
+    }, RESUME_INTERVAL_MS);
+  }
+
+  private reportResume(): void {
+    const s = this.session;
+    if (!s.item || s.item.track.duration <= RESUME_MIN_DURATION || s.advanced) return;
+    const position = Math.round(clamp(this.el.currentTime - s.start, 0, s.duration));
+    api.put(`/api/resume/${encodeURIComponent(s.item.track.id)}`, { position }).catch(() => undefined);
+  }
+
+  private clearResume(track: Track): void {
+    if (track.duration <= RESUME_MIN_DURATION) return;
+    api.put(`/api/resume/${encodeURIComponent(track.id)}`, { position: 0 }).catch(() => undefined);
+  }
+
+  private prepareUpcoming(current: Track): void {
+    const now = Date.now();
+    for (const item of usePlayerStore.getState().getUpcoming(2)) {
+      const id = item.track.videoId;
+      if (id === current.videoId) continue;
+      const at = this.prepared.get(id);
+      if (at !== undefined && now - at < PREPARE_TTL_MS) continue;
+      this.prepared.set(id, now);
+      api.post(`/api/stream/${encodeURIComponent(id)}/prepare`).catch(() => this.prepared.delete(id));
+    }
+  }
+
+  private clearEndTimer(): void {
+    window.clearTimeout(this.endTimer);
+    this.endTimer = undefined;
+  }
+
+  private clearTimers(): void {
+    this.clearStall();
+    this.clearEndTimer();
+    window.clearInterval(this.resumeTimer);
+    this.resumeTimer = undefined;
+  }
+}
+
+let instance: Engine | null = null;
+
+/** The singleton engine; creates the <audio> element on first use. */
+export function getEngine(): Engine {
+  instance ??= new Engine();
+  return instance;
+}
+
+export type { Engine };

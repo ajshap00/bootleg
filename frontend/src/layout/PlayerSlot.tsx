@@ -1,32 +1,56 @@
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence } from 'motion/react';
+import { initPlayer } from '../player';
+import { MiniPlayer } from '../player/MiniPlayer';
+import { NowPlaying } from '../player/NowPlaying';
+import { PlayerBar } from '../player/PlayerBar';
+import { usePlayerKeyboard } from '../player/keyboard';
+import { usePlayerStore } from '../player/store';
 import { useUiStore } from './uiStore';
 import { useIsDesktop } from './useMediaQuery';
 
 /**
- * The shell's player mount point. Mobile: floats above the tab bar (mini player).
- * Desktop: full-width bar pinned to the bottom. Renders nothing visible until
- * the player phase portals into it with <PlayerPortal/>.
+ * The shell's player mount point. Mobile: mini player floating above the tab bar.
+ * Desktop: full-width bar pinned to the bottom. Also boots the audio engine and
+ * mounts the Now Playing overlay (portaled to <body>).
  */
 export function PlayerSlot() {
   const setSlot = useUiStore((s) => s.setPlayerSlot);
+  const setPlayerVisible = useUiStore((s) => s.setPlayerVisible);
   const desktop = useIsDesktop();
+  const hasTrack = usePlayerStore((s) => s.current !== null);
+
+  useEffect(() => initPlayer(), []);
+  usePlayerKeyboard();
+
+  useEffect(() => {
+    setPlayerVisible(hasTrack && !desktop);
+    return () => setPlayerVisible(false);
+  }, [hasTrack, desktop, setPlayerVisible]);
+
   return (
-    <div
-      ref={setSlot}
-      id="player-slot"
-      data-slot={desktop ? 'bar' : 'mini'}
-      className={
-        desktop
-          ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-line'
-          : 'fixed inset-x-0 z-player'
-      }
-      style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))' }}
-    />
+    <>
+      <div
+        ref={setSlot}
+        id="player-slot"
+        data-slot={desktop ? 'bar' : 'mini'}
+        className={
+          desktop
+            ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-line'
+            : 'fixed inset-x-0 z-player'
+        }
+        style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))' }}
+      >
+        {desktop ? <PlayerBar /> : <AnimatePresence>{hasTrack && <MiniPlayer key="mini" />}</AnimatePresence>}
+      </div>
+      <NowPlaying />
+    </>
   );
 }
 
-/** Render the player UI into the shell slot. Use once from the player phase. */
+/** Render extra UI into the shell slot. */
 export function PlayerPortal({ children }: { children: ReactNode }) {
   const slot = useUiStore((s) => s.playerSlot);
   return slot ? createPortal(children, slot) : null;

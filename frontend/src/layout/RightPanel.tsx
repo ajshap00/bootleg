@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { EmptyState } from '../ui/EmptyState';
 import { IconButton } from '../ui/IconButton';
+import { Queue } from '../player/Queue';
 import { useUiStore } from './uiStore';
 import type { RightPanelKind } from './uiStore';
 
@@ -34,14 +35,14 @@ export function RightPanel({ content }: RightPanelProps) {
             <h2 className="text-sub font-bold text-fg">{TITLES[kind]}</h2>
             <IconButton icon="close" label="Close panel" onClick={close} />
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {content?.[kind] ?? (
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {content?.[kind] ?? (kind === 'queue' ? <Queue /> : (
               <EmptyState
-                icon={kind === 'queue' ? 'queue' : 'lyrics'}
-                title={kind === 'queue' ? 'Nothing queued' : 'No lyrics yet'}
-                description={kind === 'queue' ? 'Play something and it shows up here.' : 'Lyrics appear while a track plays.'}
+                icon="lyrics"
+                title="No lyrics yet"
+                description="Lyrics appear while a track plays."
               />
-            )}
+            ))}
           </div>
         </motion.aside>
       )}

@@ -1,0 +1,128 @@
+import { memo } from 'react';
+import { useNavigate } from 'react-router';
+import type { Track } from '../../api/types';
+import { formatTime } from '../../player/format';
+import { PlayingIndicator } from '../../player/PlayingIndicator';
+import { usePlayerStore } from '../../player/store';
+import { Artwork } from '../../ui/Artwork';
+import { ContextMenu } from '../../ui/ContextMenu';
+import type { ContextMenuItem } from '../../ui/ContextMenu';
+import { LabelChip } from '../../ui/LabelChip';
+import { Pressable } from '../../ui/Pressable';
+import { SwipeRow } from '../../ui/SwipeRow';
+import { toast } from '../../ui/toast';
+import { cn } from '../../ui/cn';
+
+/** Handlers later phases plug in; an action shows in the menu only when its handler is set. */
+export interface TrackRowActions {
+  onLike?: (track: Track) => void;
+  liked?: boolean;
+  onAddToPlaylist?: (track: Track) => void;
+  onShare?: (track: Track) => void;
+}
+
+export interface TrackRowProps extends TrackRowActions {
+  track: Track;
+  /** Called when the row is tapped. */
+  onPlay: () => void;
+  /** 1-based position shown instead of artwork (album tracklists). */
+  number?: number;
+  hideArtwork?: boolean;
+  /** Extra trailing node, e.g. a drag handle. */
+  trailing?: React.ReactNode;
+  /** Opaque row background for the swipe layer. */
+  className?: string;
+}
+
+function TrackRowImpl({
+  track,
+  onPlay,
+  number,
+  hideArtwork,
+  trailing,
+  className,
+  onLike,
+  liked,
+  onAddToPlaylist,
+  onShare,
+}: TrackRowProps) {
+  const navigate = useNavigate();
+  const active = usePlayerStore((s) => s.current?.track.id === track.id);
+  const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
+
+  const items: ContextMenuItem[] = [
+    {
+      label: 'Play Next',
+      icon: 'next',
+      onSelect: () => {
+        usePlayerStore.getState().playNext([track]);
+        toast('Playing next');
+      },
+    },
+    {
+      label: 'Add to Queue',
+      icon: 'queue',
+      onSelect: () => {
+        usePlayerStore.getState().addToQueue([track]);
+        toast('Added to queue');
+      },
+    },
+  ];
+  if (onLike) items.push({ label: liked ? 'Remove from Liked' : 'Like', icon: liked ? 'heart-filled' : 'heart', onSelect: () => onLike(track) });
+  if (onAddToPlaylist) items.push({ label: 'Add to Playlist', icon: 'plus', onSelect: () => onAddToPlaylist(track) });
+  if (track.artistId) items.push({ label: 'Go to Artist', icon: 'library', onSelect: () => void navigate(`/artist/${track.artistId}`) });
+  if (track.albumId) items.push({ label: 'Go to Album', icon: 'library', onSelect: () => void navigate(`/album/${track.albumId}`) });
+  if (onShare) items.push({ label: 'Share', icon: 'share', onSelect: () => onShare(track) });
+
+  return (
+    <SwipeRow
+      actionLabel="Queue"
+      actionIcon="plus"
+      className={className}
+      onCommit={() => {
+        usePlayerStore.getState().addToQueue([track]);
+        toast('Added to queue');
+      }}
+    >
+      <ContextMenu items={items}>
+        <Pressable
+          pressScale={0.985}
+          onClick={onPlay}
+          aria-label={`Play ${track.title} by ${track.artist}`}
+          className="flex min-h-[60px] w-full items-center gap-3 rounded-sm px-3 py-2 text-left transition-colors hover:bg-white/5"
+        >
+          {number !== undefined && (
+            <span className="flex w-6 shrink-0 justify-center text-caption font-medium text-fg-3">
+              {active ? <PlayingIndicator playing={playing} /> : <span className="tabular">{number}</span>}
+            </span>
+          )}
+          {!hideArtwork && number === undefined && (
+            <span className="relative shrink-0">
+              <Artwork src={track.artworkUrl} shape="sm" size={44} />
+              {active && (
+                <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
+                  <PlayingIndicator playing={playing} />
+                </span>
+              )}
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>
+              {track.title}
+            </span>
+            <span className="flex items-center gap-1.5">
+              {track.labels.slice(0, 2).map((l) => (
+                <LabelChip key={l} label={l} />
+              ))}
+              <span className="truncate text-caption text-fg-2">{track.artist}</span>
+            </span>
+          </span>
+          <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+          {trailing}
+        </Pressable>
+      </ContextMenu>
+    </SwipeRow>
+  );
+}
+
+export const TrackRow = memo(TrackRowImpl);

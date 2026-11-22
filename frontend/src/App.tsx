@@ -4,6 +4,7 @@ import { RouterProvider, createBrowserRouter } from 'react-router';
 import { isApiError, setUnauthorizedHandler } from './api/client';
 import { AppShell } from './layout/AppShell';
 import { Placeholder } from './layout/placeholders';
+import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,10 +19,13 @@ const queryClient = new QueryClient({
 
 /** Placeholder pages; each feature phase swaps its route element for the real page. */
 const router = createBrowserRouter([
-  { path: '/login', element: <Placeholder title="Sign in" variant="empty" icon="heart" description="Authentication arrives with the library phase." /> },
+  { path: '/login', element: <LoginPage /> },
   {
-    element: <AppShell />,
+    element: <RequireAuth />,
     children: [
+      {
+        element: <AppShell />,
+        children: [
       { path: '/', element: <Placeholder title="Home" variant="home" /> },
       { path: '/search', element: <Placeholder title="Search" variant="list" /> },
       { path: '/artist/:id', element: <Placeholder title="Artist" variant="detail" /> },
@@ -38,12 +42,18 @@ const router = createBrowserRouter([
       { path: '/import', element: <Placeholder title="Import" variant="empty" icon="plus" /> },
       { path: '/settings', element: <Placeholder title="Settings" variant="empty" icon="settings" /> },
       { path: '*', element: <Placeholder title="Not found" variant="empty" icon="search" description="That page does not exist." /> },
+        ],
+      },
     ],
   },
 ]);
 
 setUnauthorizedHandler(() => {
-  if (window.location.pathname !== '/login') void router.navigate('/login', { replace: true });
+  if (window.location.pathname === '/login') return;
+  const from = router.state.location;
+  queryClient.clear();
+  queryClient.setQueryData(ME_KEY, null);
+  void router.navigate('/login', { replace: true, state: { from } });
 });
 
 export function App() {

@@ -1,0 +1,66 @@
+import { useEffect, useRef } from 'react';
+import { motion } from 'motion/react';
+import { fadeFast, springs, useIsReducedMotion } from '../design/motion';
+import { Artwork } from '../ui/Artwork';
+import { Icon } from '../ui/Icons';
+import { Pressable } from '../ui/Pressable';
+import { PlayPauseButton } from './Controls';
+import { useNowPlayingUi } from './nowPlayingStore';
+import { useProgress } from './progress';
+import { usePlayerStore } from './store';
+
+function ProgressLine() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const paint = () => {
+      const { position, duration } = useProgress.getState();
+      if (ref.current) ref.current.style.transform = `scaleX(${duration > 0 ? Math.min(1, position / duration) : 0})`;
+    };
+    paint();
+    return useProgress.subscribe(paint);
+  }, []);
+  return (
+    <div className="absolute inset-x-3 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/12">
+      <div ref={ref} className="h-full w-full origin-left bg-fg" style={{ transform: 'scaleX(0)' }} />
+    </div>
+  );
+}
+
+/** Mobile mini player: sits above the tab bar; tap opens Now Playing. */
+export function MiniPlayer() {
+  const track = usePlayerStore((s) => s.current?.track);
+  const reduce = useIsReducedMotion();
+  if (!track) return null;
+  return (
+    <motion.div
+      className="glass relative mx-2 mb-2 h-14 overflow-hidden rounded-md border border-line bg-surface-high/80"
+      initial={{ opacity: 0, y: reduce ? 0 : 24 }}
+      animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.sheet }}
+      exit={{ opacity: 0, y: reduce ? 0 : 24, transition: fadeFast }}
+    >
+      <div className="flex h-full items-center gap-1 pr-1 pl-2">
+        <Pressable
+          aria-label={`Open Now Playing: ${track.title}`}
+          pressScale={0.99}
+          onClick={() => useNowPlayingUi.getState().setOpen(true)}
+          className="flex h-full min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <Artwork src={track.artworkUrl} shape="sm" size={40} layoutId="art-nowplaying" priority />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body font-semibold text-fg">{track.title}</span>
+            <span className="block truncate text-caption text-fg-2">{track.artist}</span>
+          </span>
+        </Pressable>
+        <PlayPauseButton size="sm" />
+        <Pressable
+          aria-label="Next"
+          onClick={() => usePlayerStore.getState().next(false)}
+          className="inline-flex size-11 items-center justify-center text-fg"
+        >
+          <Icon name="next" size={22} />
+        </Pressable>
+      </div>
+      <ProgressLine />
+    </motion.div>
+  );
+}
