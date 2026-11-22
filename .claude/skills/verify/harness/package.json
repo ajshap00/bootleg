@@ -1,0 +1,7 @@
+{
+  "name": "bootleg-verify-harness",
+  "private": true,
+  "type": "module",
+  "scripts": { "install-browsers": "playwright install chromium webkit" },
+  "dependencies": { "playwright": "1.65.1" }
+}
