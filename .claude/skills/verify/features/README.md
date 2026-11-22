@@ -23,4 +23,5 @@ Maintained source for verifying user-facing behavior. Read this, then the featur
 - [Login](./login.md) - API login into browser (built, journey `login-api`); login page UI built, journey `login-ui`.
 - [Streaming API](./streaming-api.md) - search and Range-correct audio relay. Built, `api-journey.sh`.
 - [Player](./player.md) - mini player, bar, Now Playing, queue. Built, journey `player` (needs vite dev for the hook).
-- [Search](./search.md) - search page, album and artist pages. Pending.
+- [Search](./search.md) - search page. Built, journey `catalog`.
+- [Catalog](./catalog.md) - album, artist, ytplaylist pages. Built, journey `catalog` (needs vite dev).

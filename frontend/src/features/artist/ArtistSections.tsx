@@ -1,0 +1,124 @@
+import { useState } from "react";
+import type { ReactNode } from "react";
+import type { Track } from "../../api/types";
+import type { PlaybackContext } from "../../player/store";
+import { usePlayerStore } from "../../player/store";
+import { Pressable, PressableLink } from "../../ui/Pressable";
+import { TrackRow } from "../tracks";
+
+const TOP_SONGS_COLLAPSED = 5;
+
+export function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <h2 className="flex min-h-11 items-end px-4 text-heading font-bold text-fg lg:px-8">
+      {children}
+    </h2>
+  );
+}
+
+export function TopSongs({
+  tracks,
+  context,
+}: {
+  tracks: readonly Track[];
+  context: PlaybackContext;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? tracks : tracks.slice(0, TOP_SONGS_COLLAPSED);
+  return (
+    <section className="flex flex-col gap-1">
+      <SectionTitle>Top songs</SectionTitle>
+      <ul className="px-1 lg:px-5">
+        {shown.map((t, i) => (
+          <li key={`${t.id}:${i}`}>
+            <TrackRow
+              track={t}
+              onPlay={() =>
+                usePlayerStore.getState().play(tracks.slice(), i, context)
+              }
+            />
+          </li>
+        ))}
+      </ul>
+      {tracks.length > TOP_SONGS_COLLAPSED && (
+        <Pressable
+          onClick={() => setAll((v) => !v)}
+          aria-expanded={all}
+          className="mx-4 mt-1 min-h-11 self-start rounded-full px-3 text-caption font-semibold text-fg-2 hover:text-fg lg:mx-8"
+        >
+          {all
+            ? "Show less"
+            : `Show ${tracks.length - TOP_SONGS_COLLAPSED} more`}
+        </Pressable>
+      )}
+    </section>
+  );
+}
+
+export function FromYouTube({
+  tracks,
+  artistName,
+  route,
+}: {
+  tracks: readonly Track[];
+  artistName: string;
+  route: string;
+}) {
+  const context: PlaybackContext = {
+    kind: "artist",
+    label: `${artistName} on YouTube`,
+    route,
+  };
+  return (
+    <section className="flex flex-col gap-1">
+      <SectionTitle>From YouTube</SectionTitle>
+      <p className="px-4 pb-1 text-caption text-fg-3 lg:px-8">
+        Unofficial uploads, mixtapes and live sets.
+      </p>
+      <ul className="px-1 lg:px-5">
+        {tracks.map((t, i) => (
+          <li key={`${t.id}:${i}`} className="flex items-center">
+            <TrackRow
+              track={t}
+              className="min-w-0 flex-1"
+              onPlay={() =>
+                usePlayerStore.getState().play(tracks.slice(), i, context)
+              }
+            />
+            {t.labels.includes("mixtape") && (
+              <PressableLink
+                to={`/mixtape/${t.parentVideoId ?? t.videoId}`}
+                className="mr-2 inline-flex min-h-11 shrink-0 items-center rounded-full bg-accent-soft px-3 text-caption font-semibold text-accent"
+              >
+                Open as mixtape
+              </PressableLink>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function About({ text, name }: { text: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="flex flex-col gap-1 px-4 lg:px-8">
+      <h2 className="flex min-h-11 items-end text-heading font-bold text-fg">
+        About {name}
+      </h2>
+      <p
+        className={`max-w-prose whitespace-pre-line text-body text-fg-2 ${open ? "" : "line-clamp-4"}`}
+      >
+        {text}
+      </p>
+      <Pressable
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="min-h-11 self-start rounded-full pr-3 text-caption font-semibold text-fg hover:underline"
+      >
+        {open ? "Show less" : "Read more"}
+      </Pressable>
+    </section>
+  );
+}

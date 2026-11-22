@@ -5,6 +5,9 @@ import { isApiError, setUnauthorizedHandler } from './api/client';
 import { AppShell } from './layout/AppShell';
 import { Placeholder } from './layout/placeholders';
 import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
+import { SearchPage } from './features/search';
+import { ArtistPage } from './features/artist';
+import { AlbumPage, YtPlaylistPage } from './features/album';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,10 +30,10 @@ const router = createBrowserRouter([
         element: <AppShell />,
         children: [
       { path: '/', element: <Placeholder title="Home" variant="home" /> },
-      { path: '/search', element: <Placeholder title="Search" variant="list" /> },
-      { path: '/artist/:id', element: <Placeholder title="Artist" variant="detail" /> },
-      { path: '/album/:id', element: <Placeholder title="Album" variant="detail" /> },
-      { path: '/ytplaylist/:id', element: <Placeholder title="Playlist" variant="detail" /> },
+      { path: '/search', element: <SearchPage /> },
+      { path: '/artist/:id', element: <ArtistPage /> },
+      { path: '/album/:id', element: <AlbumPage /> },
+      { path: '/ytplaylist/:id', element: <YtPlaylistPage /> },
       { path: '/playlist/:id', element: <Placeholder title="Playlist" variant="detail" /> },
       { path: '/mixtape/:videoId', element: <Placeholder title="Mixtape" variant="detail" /> },
       { path: '/library', element: <Placeholder title="Library" variant="grid" /> },

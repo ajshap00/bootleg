@@ -1,0 +1,48 @@
+import { Icon } from '../../ui/Icons';
+import { Pressable } from '../../ui/Pressable';
+import { SwipeRow } from '../../ui/SwipeRow';
+import { useRecentSearches } from './recentStore';
+
+/** Recent queries: tap to re-run, swipe or tap x to remove, clear all. */
+export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
+  const items = useRecentSearches((s) => s.items);
+  const remove = useRecentSearches((s) => s.remove);
+  const clear = useRecentSearches((s) => s.clear);
+  if (items.length === 0) return null;
+
+  return (
+    <section aria-label="Recent searches">
+      <div className="flex min-h-11 items-end justify-between pb-1">
+        <h2 className="text-heading font-bold text-fg">Recent searches</h2>
+        <Pressable onClick={clear} className="tap rounded-sm px-2 text-caption font-semibold text-fg-2 hover:text-fg">
+          Clear all
+        </Pressable>
+      </div>
+      <ul className="-mx-4 lg:mx-0">
+        {items.map((q) => (
+          <li key={q}>
+            <SwipeRow actionLabel="Remove" actionIcon="close" tone="danger" onCommit={() => remove(q)}>
+              <div className="flex items-center">
+                <Pressable
+                  pressScale={0.985}
+                  onClick={() => onPick(q)}
+                  className="flex min-h-12 min-w-0 flex-1 items-center gap-3 px-4 text-left transition-colors hover:bg-white/5 lg:rounded-sm"
+                >
+                  <Icon name="clock" size={18} className="shrink-0 text-fg-3" />
+                  <span className="truncate text-body text-fg">{q}</span>
+                </Pressable>
+                <Pressable
+                  aria-label={`Remove ${q}`}
+                  onClick={() => remove(q)}
+                  className="tap flex shrink-0 items-center justify-center text-fg-3 hover:text-fg"
+                >
+                  <Icon name="close" size={18} />
+                </Pressable>
+              </div>
+            </SwipeRow>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

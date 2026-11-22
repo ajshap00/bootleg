@@ -55,7 +55,7 @@ export function CollapsingHeader({
       >
         <motion.div
           aria-hidden="true"
-          className="glass absolute inset-0 border-b border-line"
+          className="absolute inset-0 border-b border-line bg-surface"
           style={{ opacity: barBg }}
         />
         <div className="relative z-10 flex size-11 items-center justify-center">

@@ -1,0 +1,203 @@
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
+import { AnimatePresence, motion } from 'motion/react';
+import { useSearch, useSuggest } from '../../api/queries';
+import { fadeFast } from '../../design/motion';
+import { EmptyState } from '../../ui/EmptyState';
+import { ErrorState } from '../../ui/ErrorState';
+import { Icon } from '../../ui/Icons';
+import { Pressable } from '../../ui/Pressable';
+import { RecentSearches } from './RecentSearches';
+import { SearchResultsSkeleton, SearchResultsView } from './SearchResults';
+import { useRecentSearches } from './recentStore';
+import { useDebounced } from './useDebounced';
+
+const URL_DEBOUNCE_MS = 250;
+const SUGGEST_DEBOUNCE_MS = 120;
+const DESKTOP_QUERY = '(min-width: 1024px)';
+
+export function SearchPage() {
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') ?? '';
+  const [value, setValue] = useState(q);
+  const [focused, setFocused] = useState(false);
+  // Last term the user explicitly committed (Enter, suggestion, result tap); suggestions hide for it.
+  const [committed, setCommitted] = useState(q);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const addRecent = useRecentSearches((s) => s.add);
+
+  // Keep the field in step when the URL changes from outside (back/forward).
+  const lastPushed = useRef(q);
+  useEffect(() => {
+    if (q !== lastPushed.current) {
+      lastPushed.current = q;
+      setValue(q);
+    }
+  }, [q]);
+
+  // Debounced field value -> URL (replace, so Back leaves the page rather than stepping through keystrokes).
+  const debounced = useDebounced(value.trim(), URL_DEBOUNCE_MS);
+  useEffect(() => {
+    if (debounced === lastPushed.current) return;
+    lastPushed.current = debounced;
+    setParams(debounced ? { q: debounced } : {}, { replace: true });
+  }, [debounced, setParams]);
+
+  useEffect(() => {
+    if (!q && window.matchMedia(DESKTOP_QUERY).matches) inputRef.current?.focus();
+    // Autofocus once on mount only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const search = useSearch(q);
+  const suggestTerm = useDebounced(value.trim(), SUGGEST_DEBOUNCE_MS);
+  const suggest = useSuggest(suggestTerm);
+  const trimmed = value.trim();
+  const suggestions = focused && trimmed && trimmed !== committed ? (suggest.data ?? []).slice(0, 6) : [];
+
+  // Dismiss the list on page scroll.
+  useEffect(() => {
+    if (!focused) return;
+    const hide = () => setFocused(false);
+    window.addEventListener('scroll', hide, { passive: true });
+    return () => window.removeEventListener('scroll', hide);
+  }, [focused]);
+
+  const run = (term: string) => {
+    const t = term.trim();
+    setValue(t);
+    lastPushed.current = t;
+    setCommitted(t);
+    setParams(t ? { q: t } : {}, { replace: true });
+    if (t) addRecent(t);
+    inputRef.current?.blur();
+  };
+
+  const hasQuery = q.length > 0;
+  const showRecents = !value.trim() && !hasQuery;
+  const dipped = search.isPlaceholderData || (hasQuery && search.isFetching && !!search.data && search.data.query !== q);
+  const noResults =
+    !!search.data &&
+    !search.isPlaceholderData &&
+    !search.data.top &&
+    [search.data.songs, search.data.albums, search.data.artists, search.data.playlists, search.data.youtube].every((l) => l.length === 0);
+
+  return (
+    <div className="px-4 pb-8 lg:px-8">
+      <h1 className="pt-[calc(var(--safe-top)+20px)] pb-3 text-display font-extrabold text-fg lg:pt-8 lg:pb-4">
+        Search
+      </h1>
+
+      <div className="sticky top-[var(--safe-top)] z-10 -mx-4 bg-bg px-4 pt-2 pb-3 lg:top-0 lg:-mx-8 lg:px-8">
+        <form
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            run(value);
+          }}
+          className="relative"
+        >
+          <div className="flex h-14 items-center gap-3 rounded-full bg-surface-high px-5 ring-1 ring-transparent transition-shadow focus-within:ring-accent lg:h-12">
+            <Icon name="search" size={22} className="shrink-0 text-fg-2" />
+            <input
+              ref={inputRef}
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setFocused(true);
+              }}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setTimeout(() => setFocused(false), 120)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setFocused(false);
+              }}
+              type="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="Songs, artists, mixtapes"
+              aria-label="Search"
+              className="min-w-0 flex-1 bg-transparent text-[17px] text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {value && (
+              <Pressable
+                aria-label="Clear search"
+                onClick={() => {
+                  setValue('');
+                  inputRef.current?.focus();
+                }}
+                className="tap -mr-3 flex shrink-0 items-center justify-center text-fg-2 hover:text-fg"
+              >
+                <Icon name="close" size={20} />
+              </Pressable>
+            )}
+          </div>
+
+          <AnimatePresence>
+            {suggestions.length > 0 && (
+              <motion.ul
+                role="listbox"
+                aria-label="Suggestions"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={fadeFast}
+                className="absolute inset-x-0 top-full z-20 mt-2 overflow-hidden rounded-lg bg-bg-elevated py-1 shadow-xl ring-1 ring-white/10"
+              >
+                {suggestions.map((s) => (
+                  <li key={s} role="option" aria-selected={false}>
+                    <Pressable
+                      pressScale={0.99}
+                      onPointerDown={(e) => e.preventDefault()}
+                      onClick={() => run(s)}
+                      className="flex min-h-11 w-full items-center gap-3 px-5 text-left transition-colors hover:bg-white/5"
+                    >
+                      <Icon name="search" size={16} className="shrink-0 text-fg-3" />
+                      <span className="truncate text-body text-fg">{s}</span>
+                    </Pressable>
+                  </li>
+                ))}
+              </motion.ul>
+            )}
+          </AnimatePresence>
+        </form>
+      </div>
+
+      {showRecents && (
+        <div className="pt-2">
+          <RecentSearches onPick={run} />
+          <EmptyState
+            icon="search"
+            title="Find anything"
+            description="Songs, albums, artists, playlists, plus mixtapes, live sets and fan uploads from YouTube."
+            className="py-12"
+          />
+        </div>
+      )}
+
+      {!showRecents && (
+        <div className="pt-1">
+          {search.isError && !search.data ? (
+            <ErrorState title="Search failed" error={search.error} onRetry={() => void search.refetch()} />
+          ) : search.isPending && hasQuery ? (
+            <SearchResultsSkeleton />
+          ) : noResults ? (
+            <EmptyState icon="search" title={`No results for "${q}"`} description="Check the spelling or try a different search." />
+          ) : search.data ? (
+            <div
+              className="transition-opacity duration-200"
+              style={{ opacity: dipped ? 0.6 : 1 }}
+              aria-busy={dipped}
+            >
+              <SearchResultsView data={search.data} query={search.data.query || q} onInteract={() => {
+                  setCommitted(q);
+                  addRecent(q);
+                }} />
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}

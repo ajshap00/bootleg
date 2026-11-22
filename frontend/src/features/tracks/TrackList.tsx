@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import type { Track } from '../../api/types';
+import type { Label, Track } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { VirtualList } from '../../ui/VirtualList';
@@ -14,6 +14,8 @@ export interface TrackListProps {
   actionsFor?: (track: Track, index: number) => TrackRowActions;
   /** Show 1-based numbers instead of artwork. */
   numbered?: boolean;
+  /** Labels to leave off the row chips. */
+  hideLabels?: readonly Label[];
   scrollParent?: 'window' | RefObject<HTMLElement | null>;
   className?: string;
   /** Opaque row background; default matches the page. */
@@ -26,6 +28,7 @@ export function TrackList({
   context,
   actionsFor,
   numbered,
+  hideLabels,
   scrollParent,
   className,
   rowClassName,
@@ -42,6 +45,7 @@ export function TrackList({
         <TrackRow
           track={track}
           number={numbered ? i + 1 : undefined}
+          hideLabels={hideLabels}
           className={rowClassName}
           onPlay={() => playFrom(i)}
           {...actionsFor?.(track, i)}

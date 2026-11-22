@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { useNavigate } from 'react-router';
-import type { Track } from '../../api/types';
+import type { Label, Track } from '../../api/types';
 import { formatTime } from '../../player/format';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { usePlayerStore } from '../../player/store';
@@ -28,6 +28,8 @@ export interface TrackRowProps extends TrackRowActions {
   /** 1-based position shown instead of artwork (album tracklists). */
   number?: number;
   hideArtwork?: boolean;
+  /** Labels not worth a chip here (e.g. 'official' on official album pages). */
+  hideLabels?: readonly Label[];
   /** Extra trailing node, e.g. a drag handle. */
   trailing?: React.ReactNode;
   /** Opaque row background for the swipe layer. */
@@ -39,6 +41,7 @@ function TrackRowImpl({
   onPlay,
   number,
   hideArtwork,
+  hideLabels,
   trailing,
   className,
   onLike,
@@ -111,7 +114,7 @@ function TrackRowImpl({
               {track.title}
             </span>
             <span className="flex items-center gap-1.5">
-              {track.labels.slice(0, 2).map((l) => (
+              {track.labels.filter((l) => !hideLabels?.includes(l)).slice(0, 2).map((l) => (
                 <LabelChip key={l} label={l} />
               ))}
               <span className="truncate text-caption text-fg-2">{track.artist}</span>

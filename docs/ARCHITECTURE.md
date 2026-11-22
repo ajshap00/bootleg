@@ -111,7 +111,7 @@ features/
 ### Shared-element transitions
 
 `layoutId` naming: `art-album-<browseId>`, `art-playlist-<id>`, `art-artist-<browseId>`,
-`art-mixtape-<videoId>`, and `art-nowplaying` between MiniPlayer and NowPlaying. Wrap the
+`art-mixtape-<videoId>`, `art-ytplaylist-<browseId|playlistId>` (YouTube playlists, search + `/ytplaylist/:id`), and `art-nowplaying` between MiniPlayer and NowPlaying. Wrap the
 shell in one `LayoutGroup`.
 
 ## Phase ownership (parallel builders must stay inside their files)
@@ -132,4 +132,5 @@ The phase lead applies cross-cutting edits (router table in `App.tsx`, nav links
 
 ## Accepted deviations
 
-(none yet — record here with who accepted)
+- `art-ytplaylist-<id>` used for YouTube playlists/albums-as-playlists instead of `art-playlist-<id>` (that name is reserved for local playlists). Accepted by lead (workflow).
+- Artist avatar (`art-artist-<browseId>`) lives in the artist hero and is also applied to the search Top result card. Accepted by lead (workflow).

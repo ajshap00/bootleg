@@ -12,9 +12,11 @@ Typing in Search lists songs, albums and artists; results open album and artist 
 - Choose `Search` in the Primary nav (`/search`) and type in the search box.
 
 ## Driving it with Playwright harness
-Preconditions: launched instance, `apiLogin`, internet.
-- **Intended steps (pending).** goto `/search`; `getByRole('searchbox')` (confirm the name) fill `frank ocean nights`; expect a result row whose text contains `Nights`; click it and expect the MiniPlayer (see player.md); go back, open an album result and expect `/album/<browseId>` with a track list; open an artist result and expect `/artist/<browseId>`. Cross-check the visible titles against `GET /api/search?q=` JSON. Screenshots at both viewports.
+Journey `catalog` covers search (see catalog.md). Needs vite dev + internet.
+- Search field: `getByRole('searchbox', {name: 'Search'})`; type `lil wayne`, press Enter.
+- Result groups are headings `Songs`, `Albums`, `Artists`, `From YouTube` (Songs/From YouTube also `region`s).
+- Click a song `Play <title> by <artist>`; expect `audio.currentTime` to advance.
 
 ## Gotchas
-- pending: feature not built yet (today `/search` is a placeholder). Report "not built".
-- Needs internet; results change over time, so assert on structure and on parity with the API response, not fixed strings beyond the seed query.
+- Suggestions listbox (`Suggestions`) hides on Enter, blur, Escape and scroll.
+- Needs internet; assert structure, not fixed strings.
