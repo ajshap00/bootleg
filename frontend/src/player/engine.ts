@@ -5,7 +5,7 @@ import { setProgress, useProgress } from './progress';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
-// A cold resolve (yt-dlp + googlevideo warm-up) can take ~15 s; leave headroom before skipping.
+// A cold resolve is ~1 s, but the server's fallback path waits out a pre-roll ad (up to ~20 s).
 const STALL_MS = 30_000;
 const HISTORY_SECONDS = 30;
 const RESUME_MIN_DURATION = 600;
@@ -88,7 +88,6 @@ class Engine {
   /** Position restored from the previous launch, applied when the track first loads. */
   private restorePosition: { uid: string; position: number } | null = null;
   private failures = 0;
-  private prepared = new Map<string, number>();
   private started = false;
 
   constructor() {
@@ -649,14 +648,8 @@ class Engine {
   }
 
   private prepareUpcoming(current: Track): void {
-    const now = Date.now();
     for (const item of usePlayerStore.getState().getUpcoming(2)) {
-      const id = item.track.videoId;
-      if (id === current.videoId) continue;
-      const at = this.prepared.get(id);
-      if (at !== undefined && now - at < PREPARE_TTL_MS) continue;
-      this.prepared.set(id, now);
-      api.post(`/api/stream/${encodeURIComponent(id)}/prepare`).catch(() => this.prepared.delete(id));
+      if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
     }
   }
 
@@ -671,6 +664,17 @@ class Engine {
     window.clearInterval(this.resumeTimer);
     this.resumeTimer = undefined;
   }
+}
+
+const prepared = new Map<string, number>();
+
+/** Ask the server to resolve a stream URL ahead of playback; deduped per video for PREPARE_TTL_MS. */
+export function prepareStream(videoId: string): void {
+  const now = Date.now();
+  const at = prepared.get(videoId);
+  if (at !== undefined && now - at < PREPARE_TTL_MS) return;
+  prepared.set(videoId, now);
+  api.post(`/api/stream/${encodeURIComponent(videoId)}/prepare`).catch(() => prepared.delete(videoId));
 }
 
 let instance: Engine | null = null;

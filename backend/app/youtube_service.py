@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.metadata
+import logging
 import re
 import subprocess
 import sys
@@ -24,7 +25,14 @@ from .errors import ApiError
 from .titles import clean_title, detect_labels
 
 EXTRACTION_HINT = "try: pip install -U yt-dlp (or POST /api/admin/update-ytdlp)"
-YDL_FORMAT = "bestaudio[ext=m4a]/bestaudio"
+# Progressive https only: an HLS/DASH manifest URL cannot be relayed as one audio file.
+YDL_FORMAT = "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]"
+# visionOS player responses carry no pre-roll ad wait and need no JS player (no node run),
+# so the URL plays at once. yt-dlp's default clients (tv first) return URLs that answer
+# 403 until the ad would have finished (`available_at`, often 5-15 s away).
+_FAST_RESOLVE_ARGS = {"youtube": {"player_client": ["visionos"], "skip": ["hls", "dash", "translated_subs"]}}
+_FALLBACK_RESOLVE_ARGS = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
+log = logging.getLogger("bootleg.youtube")
 _OFFICIAL_TYPES = {"MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}
 
 
@@ -596,6 +604,8 @@ class StreamInfo:
     url: str
     expires_at: float
     resolved_at: float = field(default_factory=time.time)
+    # Unix time before which googlevideo answers 403 (pre-playback ad wait); 0 = no wait.
+    available_at: float = 0.0
     content_type: str = "audio/mp4"
     headers: dict[str, str] = field(default_factory=dict)
 
@@ -610,18 +620,29 @@ def _expiry(url: str) -> float:
         return time.time() + 3600
 
 
+def _extract_stream(video_id: str, extractor_args: dict[str, Any]) -> dict[str, Any]:
+    with _ydl({"format": YDL_FORMAT, "extractor_args": extractor_args}) as ydl:
+        return ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+
+
 def _resolve_blocking(video_id: str) -> StreamInfo:
-    with _ydl({"format": YDL_FORMAT}) as ydl:
-        info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+    try:
+        info = _extract_stream(video_id, _FAST_RESOLVE_ARGS)
+    except Exception as exc:  # e.g. visionos offered no progressive audio for this video
+        log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200])
+        info = _extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)
     if not info or not info.get("url"):
         raise ValueError("no playable audio format")
     url = info["url"]
+    available_at = float(info.get("available_at") or 0)
     headers = {k: v for k, v in (info.get("http_headers") or {}).items() if k.lower() in {"user-agent", "accept-language"}}
     return StreamInfo(
         url=url,
         expires_at=_expiry(url),
         content_type=_CONTENT_TYPES.get(str(info.get("ext")), "audio/mp4"),
         headers=headers,
+        # yt-dlp sets available_at to "now" when there is no ad; only a future time means a wait.
+        available_at=available_at if available_at > time.time() else 0.0,
     )
 
 

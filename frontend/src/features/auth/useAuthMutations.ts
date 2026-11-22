@@ -2,6 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '../../api/client';
 import type { User } from '../../api/types';
+import { usePlayerStore } from '../../player/store';
+import { useRecentSearches } from '../search/recentStore';
 import { ME_KEY } from './useMe';
 
 export interface LoginInput {
@@ -36,6 +38,10 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => api.post<{ ok: boolean }>('/api/auth/logout'),
     onSettled: () => {
+      // Queue, resume position and recent searches belong to the user who is leaving.
+      usePlayerStore.getState().resetSession();
+      useRecentSearches.getState().clear();
+      localStorage.removeItem('bootleg-player-position');
       qc.clear();
       qc.setQueryData<User | null>(ME_KEY, null);
       void navigate('/login', { replace: true });

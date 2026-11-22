@@ -115,30 +115,29 @@ async def _open_upstream(
     return await client.send(req, stream=True, follow_redirects=True)
 
 
-# googlevideo answers 403 for a freshly resolved URL until it has propagated (observed
-# ~2-4 s after yt-dlp returns it). Poll the same URL instead of re-resolving, which would
-# restart the clock.
-WARMUP_DELAYS: tuple[float, ...] = (0.5, 1.0, 1.0, 1.5, 2.0, 2.0)
-WARMUP_WINDOW = 15.0  # only a URL younger than this can still be warming up
+# A URL from yt-dlp's fallback clients answers 403 until its pre-playback ad wait is over
+# (`StreamInfo.available_at`; the first 206 often comes a little earlier). Poll the same URL
+# until then instead of re-resolving, which would restart the clock. A URL without a wait
+# (the fast visionos path) gets no polling: a 403 there means stale, so re-resolve.
+WARMUP_POLL = 0.5
+WARMUP_GRACE = 3.0  # keep polling this long past available_at
+WARMUP_MAX = 20.0  # never poll longer than this after the resolve (engine STALL_MS is 30 s)
 
 
 async def _open_with_warmup(
     client: httpx.AsyncClient, info: StreamInfo, range_header: str | None
 ) -> httpx.Response | None:
-    """Open the upstream response; returns None on a network error. Polls while a young URL 403s."""
-    delays = WARMUP_DELAYS if time.time() - info.resolved_at < WARMUP_WINDOW else ()
-    upstream: httpx.Response | None = None
-    for attempt in range(len(delays) + 1):
-        if attempt:
-            await asyncio.sleep(delays[attempt - 1])
+    """Open the upstream response; returns None on a network error. Polls while a waiting URL 403s."""
+    deadline = min(info.available_at + WARMUP_GRACE, info.resolved_at + WARMUP_MAX) if info.available_at else 0.0
+    while True:
         try:
             upstream = await _open_upstream(client, info, range_header)
         except httpx.HTTPError:
             return None
-        if upstream.status_code != 403 or attempt == len(delays):
+        if upstream.status_code != 403 or time.time() >= deadline:
             return upstream
         await upstream.aclose()
-    return upstream
+        await asyncio.sleep(WARMUP_POLL)
 
 
 async def _upstream_with_retry(

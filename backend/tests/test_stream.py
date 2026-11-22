@@ -56,7 +56,6 @@ class Upstream:
 @pytest.fixture()
 def upstream(login, client, monkeypatch):
     login()
-    monkeypatch.setattr(stream, "WARMUP_DELAYS", ())  # no real waiting in unit tests
     up = Upstream()
     client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(up))
     stream.url_cache._items.clear()
@@ -192,8 +191,17 @@ def test_image_proxy_allowlist_and_cache_header(client, upstream):
     assert client.get("/api/img", params={"u": "https://lh3.googleusercontent.com/a=w544"}).status_code == 200
 
 
-def test_fresh_url_is_polled_until_it_warms_up(client, upstream, monkeypatch):
-    monkeypatch.setattr(stream, "WARMUP_DELAYS", (0.01, 0.01, 0.01, 0.01))
+def test_waiting_url_is_polled_until_it_warms_up(client, upstream, monkeypatch):
+    import time
+
+    monkeypatch.setattr(stream, "WARMUP_POLL", 0.01)
+
+    async def waiting(video_id):
+        upstream.resolves.append(video_id)
+        return StreamInfo(url="https://rr1.googlevideo.com/x?expire=9999999999", expires_at=9999999999.0,
+                          available_at=time.time() + 5)
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", waiting)
     seen = []
 
     def warming(request):
@@ -204,6 +212,12 @@ def test_fresh_url_is_polled_until_it_warms_up(client, upstream, monkeypatch):
     r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
     assert r.status_code == 206 and r.content == b"ab"
     assert len(seen) == 4 and upstream.resolves == [VID]  # polled the same URL, no re-resolve
+
+
+def test_url_without_wait_is_not_polled(client, upstream):
+    upstream.fail_with = 403
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and len(upstream.calls) == 2  # one 403, then straight to re-resolve
 
 
 def test_suffix_range_probes_total_and_forwards_absolute_range(client, upstream):
@@ -278,3 +292,27 @@ def test_failed_shared_resolve_raises_for_all_and_clears(upstream, monkeypatch):
 
     results = asyncio.run(run())
     assert all(isinstance(r, ExtractionError) for r in results) and not stream._inflight
+
+
+def test_resolve_prefers_fast_client_and_falls_back(monkeypatch):
+    import time
+
+    calls = []
+    url = "https://rr1.googlevideo.com/videoplayback?expire=1900000000"
+
+    def extract(video_id, extractor_args):
+        calls.append(extractor_args["youtube"].get("player_client"))
+        if len(calls) == 1 and fail_fast:
+            raise RuntimeError("Requested format is not available")
+        # yt-dlp reports "now" (already past) when there is no ad wait
+        return {"url": url, "ext": "m4a", "available_at": time.time() + 8 if len(calls) > 1 else int(time.time())}
+
+    monkeypatch.setattr(youtube_service, "_extract_stream", extract)
+    fail_fast = False
+    info = youtube_service._resolve_blocking(VID)
+    assert calls == [["visionos"]] and info.available_at == 0 and info.expires_at == 1900000000.0
+
+    calls.clear()
+    fail_fast = True
+    info = youtube_service._resolve_blocking(VID)
+    assert calls == [["visionos"], None] and info.available_at > time.time() + 7

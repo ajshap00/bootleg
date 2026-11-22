@@ -1,6 +1,7 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import type { Label, Track } from '../../api/types';
+import { prepareStream } from '../../player/engine';
 import { formatTime } from '../../player/format';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { useToggleLike } from '../../api/mutations';
@@ -46,6 +47,9 @@ export interface TrackRowProps extends TrackRowActions {
   className?: string;
 }
 
+/** Mouse hover this long before a click starts the stream resolve early. */
+const HOVER_PREPARE_MS = 120;
+
 /** "Official" is the norm, so rows only call out unofficial material by default. */
 const DEFAULT_HIDDEN_LABELS: readonly Label[] = ['official'];
 
@@ -66,6 +70,7 @@ function TrackRowImpl({
   onShare,
 }: TrackRowProps) {
   const navigate = useNavigate();
+  const hoverTimer = useRef<number | undefined>(undefined);
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
@@ -113,6 +118,15 @@ function TrackRowImpl({
         <Pressable
           pressScale={0.985}
           onClick={onPlayAt ? () => onPlayAt(index) : onPlay}
+          // Resolve the stream while the finger or mouse is still on the row, so the tap
+          // finds it ready. Hover only for a real mouse: touch scrolling must not fire bursts.
+          onPointerDown={() => prepareStream(track.videoId)}
+          onPointerEnter={(e) => {
+            if (e.pointerType !== 'mouse') return;
+            window.clearTimeout(hoverTimer.current);
+            hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
+          }}
+          onPointerLeave={() => window.clearTimeout(hoverTimer.current)}
           aria-label={`Play ${track.title} by ${track.artist}`}
           className="flex min-h-[60px] w-full items-center gap-3 rounded-sm px-3 py-2 text-left transition-colors hover:bg-white/5"
         >

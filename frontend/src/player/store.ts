@@ -70,6 +70,8 @@ interface PlayerActions {
   /** Reorder the upcoming part of the source queue (everything after the current index). */
   reorderQueue: (upcoming: QueueItem[]) => void;
   clearNextUp: () => void;
+  /** Drops the queue and current track (keeps settings). Used on sign-out. */
+  resetSession: () => void;
   setShuffle: (on: boolean) => void;
   cycleRepeat: () => void;
   setVolume: (v: number) => void;
@@ -275,6 +277,8 @@ export const usePlayerStore = create<PlayerState>()(
         set({ queue: [...s.queue.slice(0, s.index + 1), ...upcoming] });
       },
       clearNextUp: () => set({ nextUp: [] }),
+      resetSession: () =>
+        set({ queue: [], index: 0, nextUp: [], current: null, fromNextUp: false, unshuffled: null, context: null, playing: false }),
 
       setShuffle: (on) => {
         const s = get();
