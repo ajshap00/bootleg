@@ -1,6 +1,7 @@
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { Pressable } from '../ui/Pressable';
+import { LikeButton } from '../features/tracks/LikeButton';
 import { useUiStore } from '../layout/uiStore';
 import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
@@ -8,14 +9,8 @@ import { Elapsed, Remaining, Scrubber } from './Scrubber';
 import { VolumeControl } from './VolumeControl';
 import { usePlayerStore } from './store';
 
-export interface PlayerBarProps {
-  liked?: boolean;
-  /** Wired by the library phase; the heart is inert until then. */
-  onToggleLike?: () => void;
-}
-
 /** Desktop bottom bar: track info, transport, scrubber, volume, panel toggles. */
-export function PlayerBar({ liked = false, onToggleLike }: PlayerBarProps) {
+export function PlayerBar() {
   const track = usePlayerStore((s) => s.current?.track);
   const panel = useUiStore((s) => s.rightPanel);
   const toggle = useUiStore((s) => s.toggleRightPanel);
@@ -37,13 +32,7 @@ export function PlayerBar({ liked = false, onToggleLike }: PlayerBarProps) {
               <div className="truncate text-body font-semibold text-fg">{track.title}</div>
               <div className="truncate text-caption text-fg-2">{track.artist}</div>
             </div>
-            <IconButton
-              icon={liked ? 'heart-filled' : 'heart'}
-              label={liked ? 'Unlike' : 'Like'}
-              active={liked}
-              iconSize={20}
-              onClick={onToggleLike}
-            />
+            <LikeButton track={track} size={20} />
           </>
         ) : (
           <span className="text-body text-fg-3">Nothing playing</span>

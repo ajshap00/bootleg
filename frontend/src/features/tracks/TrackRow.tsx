@@ -3,7 +3,11 @@ import { useNavigate } from 'react-router';
 import type { Label, Track } from '../../api/types';
 import { formatTime } from '../../player/format';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
+import { useToggleLike } from '../../api/mutations';
+import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
+import { Icon } from '../../ui/Icons';
+import { pickerStore } from '../playlists/pickerStore';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenu } from '../../ui/ContextMenu';
 import type { ContextMenuItem } from '../../ui/ContextMenu';
@@ -13,7 +17,7 @@ import { SwipeRow } from '../../ui/SwipeRow';
 import { toast } from '../../ui/toast';
 import { cn } from '../../ui/cn';
 
-/** Handlers later phases plug in; an action shows in the menu only when its handler is set. */
+/** Optional overrides. Like and Add to Playlist default to the library handlers; Share shows only when set. */
 export interface TrackRowActions {
   onLike?: (track: Track) => void;
   liked?: boolean;
@@ -36,12 +40,15 @@ export interface TrackRowProps extends TrackRowActions {
   className?: string;
 }
 
+/** "Official" is the norm, so rows only call out unofficial material by default. */
+const DEFAULT_HIDDEN_LABELS: readonly Label[] = ['official'];
+
 function TrackRowImpl({
   track,
   onPlay,
   number,
   hideArtwork,
-  hideLabels,
+  hideLabels = DEFAULT_HIDDEN_LABELS,
   trailing,
   className,
   onLike,
@@ -52,6 +59,12 @@ function TrackRowImpl({
   const navigate = useNavigate();
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
+
+  const likedNow = useIsLiked(track.id);
+  const { toggle } = useToggleLike();
+  const isLiked = liked ?? likedNow;
+  const like = onLike ?? toggle;
+  const addToPlaylist = onAddToPlaylist ?? ((t: Track) => pickerStore.getState().open([t]));
 
   const items: ContextMenuItem[] = [
     {
@@ -71,8 +84,8 @@ function TrackRowImpl({
       },
     },
   ];
-  if (onLike) items.push({ label: liked ? 'Remove from Liked' : 'Like', icon: liked ? 'heart-filled' : 'heart', onSelect: () => onLike(track) });
-  if (onAddToPlaylist) items.push({ label: 'Add to Playlist', icon: 'plus', onSelect: () => onAddToPlaylist(track) });
+  items.push({ label: isLiked ? 'Remove from Liked' : 'Like', icon: isLiked ? 'heart-filled' : 'heart', onSelect: () => like(track) });
+  items.push({ label: 'Add to Playlist…', icon: 'plus', onSelect: () => addToPlaylist(track) });
   if (track.artistId) items.push({ label: 'Go to Artist', icon: 'library', onSelect: () => void navigate(`/artist/${track.artistId}`) });
   if (track.albumId) items.push({ label: 'Go to Album', icon: 'library', onSelect: () => void navigate(`/album/${track.albumId}`) });
   if (onShare) items.push({ label: 'Share', icon: 'share', onSelect: () => onShare(track) });
@@ -114,12 +127,13 @@ function TrackRowImpl({
               {track.title}
             </span>
             <span className="flex items-center gap-1.5">
-              {track.labels.filter((l) => !hideLabels?.includes(l)).slice(0, 2).map((l) => (
+              {track.labels.filter((l) => !hideLabels.includes(l)).slice(0, 2).map((l) => (
                 <LabelChip key={l} label={l} />
               ))}
               <span className="truncate text-caption text-fg-2">{track.artist}</span>
             </span>
           </span>
+          {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
           <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
           {trailing}
         </Pressable>

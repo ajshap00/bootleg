@@ -8,6 +8,10 @@ import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
 import { ArtistPage } from './features/artist';
 import { AlbumPage, YtPlaylistPage } from './features/album';
+import { HomePage } from './features/home';
+import { HistoryPage, LibraryPage, LikedSongsPage, SavedAlbumsPage, SavedArtistsPage } from './features/library';
+import { PlaylistPage, PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
+import { SettingsPage } from './features/settings';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,30 +24,39 @@ const queryClient = new QueryClient({
   },
 });
 
-/** Placeholder pages; each feature phase swaps its route element for the real page. */
+/** AppShell with the desktop sidebar playlists (it owns its create button) and the add-to-playlist picker host. */
+function ShellWithPlaylists() {
+  return (
+    <>
+      <AppShell sidebarPlaylists={<SidebarPlaylists />} />
+      <PlaylistPickerHost />
+    </>
+  );
+}
+
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   {
     element: <RequireAuth />,
     children: [
       {
-        element: <AppShell />,
+        element: <ShellWithPlaylists />,
         children: [
-      { path: '/', element: <Placeholder title="Home" variant="home" /> },
+      { path: '/', element: <HomePage /> },
       { path: '/search', element: <SearchPage /> },
       { path: '/artist/:id', element: <ArtistPage /> },
       { path: '/album/:id', element: <AlbumPage /> },
       { path: '/ytplaylist/:id', element: <YtPlaylistPage /> },
-      { path: '/playlist/:id', element: <Placeholder title="Playlist" variant="detail" /> },
+      { path: '/playlist/:id', element: <PlaylistPage /> },
       { path: '/mixtape/:videoId', element: <Placeholder title="Mixtape" variant="detail" /> },
-      { path: '/library', element: <Placeholder title="Library" variant="grid" /> },
-      { path: '/library/liked', element: <Placeholder title="Liked Songs" variant="list" /> },
-      { path: '/library/albums', element: <Placeholder title="Albums" variant="grid" /> },
-      { path: '/library/artists', element: <Placeholder title="Artists" variant="grid" /> },
-      { path: '/library/history', element: <Placeholder title="Recently played" variant="list" /> },
+      { path: '/library', element: <LibraryPage /> },
+      { path: '/library/liked', element: <LikedSongsPage /> },
+      { path: '/library/albums', element: <SavedAlbumsPage /> },
+      { path: '/library/artists', element: <SavedArtistsPage /> },
+      { path: '/library/history', element: <HistoryPage /> },
       { path: '/stats', element: <Placeholder title="Stats" variant="empty" icon="clock" /> },
       { path: '/import', element: <Placeholder title="Import" variant="empty" icon="plus" /> },
-      { path: '/settings', element: <Placeholder title="Settings" variant="empty" icon="settings" /> },
+      { path: '/settings', element: <SettingsPage /> },
       { path: '*', element: <Placeholder title="Not found" variant="empty" icon="search" description="That page does not exist." /> },
         ],
       },

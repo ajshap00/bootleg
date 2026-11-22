@@ -62,13 +62,16 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
         </ul>
       </nav>
 
-      <div className="mt-6 mb-1 flex items-center justify-between pl-3">
-        <h2 className="text-caption font-semibold text-fg-3">Playlists</h2>
-        {onCreatePlaylist && (
-          <IconButton icon="plus" label="New playlist" iconSize={18} onClick={onCreatePlaylist} />
-        )}
-      </div>
-      <div className="no-scrollbar -mx-1 min-h-0 flex-1 overflow-y-auto px-1">{playlists}</div>
+      {/* A playlists component brings its own heading; render the default one only without it. */}
+      {!playlists && (
+        <div className="mt-6 mb-1 flex items-center justify-between pl-3">
+          <h2 className="text-caption font-semibold text-fg-3">Playlists</h2>
+          {onCreatePlaylist && (
+            <IconButton icon="plus" label="New playlist" iconSize={18} onClick={onCreatePlaylist} />
+          )}
+        </div>
+      )}
+      <div className="no-scrollbar mt-6 -mx-1 min-h-0 flex-1 overflow-y-auto px-1">{playlists}</div>
 
       <div className="border-t border-line py-2">
         <PressableLink

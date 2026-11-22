@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 from starlette.concurrency import run_in_threadpool
 
 from . import schemas as s
+from .errors import ApiError
 from .titles import clean_title, detect_labels
 
 EXTRACTION_HINT = "try: pip install -U yt-dlp (or POST /api/admin/update-ytdlp)"
@@ -284,7 +285,7 @@ async def _call(what: str, fn, *args, **kwargs):
     """Run a blocking library call in the threadpool; map failures to ExtractionError."""
     try:
         return await run_in_threadpool(fn, *args, **kwargs)
-    except ExtractionError:
+    except (ExtractionError, ApiError):
         raise
     except Exception as exc:  # library errors are heterogeneous
         raise ExtractionError(what, exc) from exc
@@ -380,8 +381,44 @@ def _artist_songs_blocking(browse_id: str | None) -> list[dict[str, Any]]:
     return _ytmusic().get_playlist(playlist_id, limit=10).get("tracks", [])
 
 
+def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
+    """Fetch an artist page; fall back to a user/channel page.
+
+    YT Music search lists plain YouTube channels (uploaders, fan accounts, and
+    artists' non-music channels) as artists. Their browse page has no
+    `musicImmersiveHeaderRenderer`, so `get_artist` raises a KeyError; `get_user`
+    parses that layout. Returns `(raw, is_channel)`.
+    """
+    ytm = _ytmusic()
+    try:
+        return ytm.get_artist(browse_id), False
+    except (KeyError, IndexError, TypeError) as artist_exc:
+        try:
+            user = ytm.get_user(browse_id)
+        except Exception:
+            user = None
+        if not user or not user.get("name"):
+            raise ApiError(404, "not an artist page", "not_an_artist") from artist_exc
+        return user, True
+
+
+def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:
+    videos = (raw.get("videos") or {}).get("results") or []
+    return [t for t in (track_from_ytm(i, is_song=False) for i in videos) if t][:25]
+
+
 async def artist(browse_id: str) -> s.ArtistPage:
-    raw = await _call("Artist lookup failed", lambda: _ytmusic().get_artist(browse_id))
+    raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
+    if is_channel:
+        # A plain channel has uploads, not songs/albums; search by name only when it shows none.
+        uploads = _channel_uploads(raw)
+        if not uploads:
+            try:
+                entries = await _call("YouTube search failed", _ytdlp_search_blocking, raw["name"], 15)
+            except ExtractionError:
+                entries = []
+            uploads = [t for t in (track_from_flat(e) for e in entries) if t]
+        return s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=uploads)
     name = raw.get("name") or ""
     songs_block = raw.get("songs") or {}
     try:

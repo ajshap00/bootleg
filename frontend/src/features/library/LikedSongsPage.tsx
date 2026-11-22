@@ -1,0 +1,96 @@
+import { useNavigate } from 'react-router';
+import { useLikes } from '../../api/queries';
+import { usePlayerStore } from '../../player/store';
+import type { PlaybackContext } from '../../player/store';
+import { useIsDesktop } from '../../layout/useMediaQuery';
+import { Button } from '../../ui/Button';
+import { CollapsingHeader } from '../../ui/CollapsingHeader';
+import { EmptyState } from '../../ui/EmptyState';
+import { ErrorState } from '../../ui/ErrorState';
+import { IconButton } from '../../ui/IconButton';
+import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
+import { TrackList } from '../tracks';
+import { LikedArt } from './LikedArt';
+import { pluralSongs } from './format';
+
+const CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '/library/liked' };
+
+/** /library/liked */
+export function LikedSongsPage() {
+  const navigate = useNavigate();
+  const desktop = useIsDesktop();
+  const q = useLikes();
+  const tracks = q.data;
+  const empty = !!tracks && tracks.length === 0;
+  const subtitle = tracks ? pluralSongs(tracks.length) : undefined;
+
+  const playAll = () => tracks && usePlayerStore.getState().play(tracks.slice(), 0, CONTEXT);
+  const shuffleAll = () => {
+    if (!tracks?.length) return;
+    const s = usePlayerStore.getState();
+    s.setShuffle(true);
+    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), CONTEXT);
+  };
+
+  const actions = (
+    <div className="mt-4 flex items-center justify-center gap-3 lg:justify-start">
+      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={!tracks?.length}>
+        Play
+      </Button>
+      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={!tracks?.length} />
+    </div>
+  );
+
+  const body = q.isError ? (
+    <ErrorState error={q.error} onRetry={() => void q.refetch()} />
+  ) : !tracks ? (
+    <div aria-hidden="true">
+      {Array.from({ length: 8 }, (_, i) => (
+        <SkeletonTrackRow key={i} />
+      ))}
+    </div>
+  ) : empty ? (
+    <EmptyState
+      icon="heart"
+      title="No liked songs yet"
+      description="Tap the heart on any song to keep it here. Search for something you love."
+      action={<Button variant="primary" icon="search" onClick={() => void navigate('/search')}>Find music</Button>}
+    />
+  ) : (
+    <TrackList tracks={tracks} context={CONTEXT} />
+  );
+
+  if (desktop) {
+    return (
+      <div className="pb-8">
+        <header
+          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
+        >
+          <LikedArt className="w-56 rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={72} />
+          <div className="min-w-0 flex-1">
+            <p className="text-caption font-semibold uppercase text-fg-2">Playlist</p>
+            <h1 className="mt-1 text-display font-extrabold text-fg">Liked Songs</h1>
+            <div className="mt-1 text-body text-fg-2">{subtitle ?? <Skeleton className="h-4 w-20" />}</div>
+            {actions}
+          </div>
+        </header>
+        {body}
+      </div>
+    );
+  }
+
+  return (
+    <div className="pb-8">
+      <CollapsingHeader
+        title="Liked Songs"
+        subtitle={subtitle}
+        onBack={() => void navigate(-1)}
+        artwork={<LikedArt className="rounded-md" iconSize={64} />}
+      >
+        {actions}
+      </CollapsingHeader>
+      {body}
+    </div>
+  );
+}

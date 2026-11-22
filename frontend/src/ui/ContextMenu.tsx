@@ -26,6 +26,30 @@ export interface ContextMenuProps {
 type Open = { x: number; y: number; touch: boolean };
 
 const LONG_PRESS_MS = 420;
+
+/**
+ * The long-press opens the sheet while the finger is still down, so the
+ * release lands on the freshly opened backdrop or an item: iOS hit-tests its
+ * synthesized click at the lift point, and Chrome may dispatch the click to
+ * the sheet. Until the user starts a new gesture (pointerdown or key press),
+ * swallow every click at the window capture phase so the release that ends
+ * the long-press can never close the sheet or select an item.
+ */
+function swallowReleaseClicks(): () => void {
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const disarm = () => {
+    window.removeEventListener('click', swallow, true);
+    window.removeEventListener('pointerdown', disarm, true);
+    window.removeEventListener('keydown', disarm, true);
+  };
+  window.addEventListener('click', swallow, true);
+  window.addEventListener('pointerdown', disarm, true);
+  window.addEventListener('keydown', disarm, true);
+  return disarm;
+}
 const MOVE_TOLERANCE = 8;
 const MENU_W = 232;
 const ROW_H = 44;
@@ -40,6 +64,7 @@ export function ContextMenu({ items, children, className, disabled }: ContextMen
   const start = useRef({ x: 0, y: 0 });
   const justOpened = useRef(false);
   const staleTimer = useRef<number | undefined>(undefined);
+  const releaseGuard = useRef<(() => void) | undefined>(undefined);
 
   const close = useCallback(() => setOpen(null), []);
   const cancelPress = () => window.clearTimeout(timer.current);
@@ -48,6 +73,7 @@ export function ContextMenu({ items, children, className, disabled }: ContextMen
     () => () => {
       window.clearTimeout(timer.current);
       window.clearTimeout(staleTimer.current);
+      releaseGuard.current?.();
     },
     [],
   );
@@ -75,6 +101,8 @@ export function ContextMenu({ items, children, className, disabled }: ContextMen
     cancelPress();
     timer.current = window.setTimeout(() => {
       justOpened.current = true;
+      releaseGuard.current?.();
+      releaseGuard.current = swallowReleaseClicks();
       navigator.vibrate?.(12);
       setOpen({ x: start.current.x, y: start.current.y, touch: true });
     }, LONG_PRESS_MS);

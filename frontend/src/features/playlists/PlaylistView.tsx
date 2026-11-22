@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { useNavigate } from 'react-router';
+import {
+  useDeletePlaylist,
+  useRemoveCover,
+  useRemoveFromPlaylist,
+  useRenamePlaylist,
+  useReorderPlaylist,
+  useUploadCover,
+} from '../../api/mutations';
+import type { Playlist } from '../../api/types';
+import { useIsDesktop } from '../../layout/useMediaQuery';
+import { usePlayerStore } from '../../player/store';
+import type { PlaybackContext } from '../../player/store';
+import { Button } from '../../ui/Button';
+import { CollapsingHeader } from '../../ui/CollapsingHeader';
+import { EmptyState } from '../../ui/EmptyState';
+import { IconButton } from '../../ui/IconButton';
+import { VirtualList } from '../../ui/VirtualList';
+import { toast } from '../../ui/toast';
+import { formatTotalDuration, pluralSongs } from '../album/format';
+import { ActionMenu } from './ActionMenu';
+import type { ActionItem } from './ActionMenu';
+import { Modal } from './Modal';
+import { Mosaic } from './Mosaic';
+import { mosaicFrom } from './mosaicFrom';
+import { NameForm } from './NameForm';
+import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
+
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+export interface PlaylistViewProps {
+  playlist: Playlist;
+  /** Shows a Share item in the menu when set. */
+  onShare?: () => void;
+}
+
+export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
+  const navigate = useNavigate();
+  const desktop = useIsDesktop();
+  const rename = useRenamePlaylist();
+  const deletePlaylist = useDeletePlaylist();
+  const upload = useUploadCover();
+  const removeCover = useRemoveCover();
+  const removeEntry = useRemoveFromPlaylist();
+  const reorder = useReorderPlaylist();
+
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [renameSheet, setRenameSheet] = useState(false);
+  const [inlineName, setInlineName] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+
+  const { id, name, entries } = playlist;
+  const tracks = entries.map((e) => e.track);
+  const empty = entries.length === 0;
+  const syncing = entries.some((e) => e.entryId < 0);
+  const seconds = tracks.reduce((sum, t) => sum + t.duration, 0);
+  const subtitle = [pluralSongs(entries.length), seconds > 0 ? formatTotalDuration(seconds) : null].filter(Boolean).join(' · ');
+  const route = `/playlist/${id}`;
+  const context: PlaybackContext = { kind: 'playlist', label: name, route };
+  const cover = preview ?? playlist.coverUrl;
+  const urls = cover ? [cover] : mosaicFrom(tracks.map((t) => t.artworkUrl));
+  const layoutId = `art-playlist-${id}`;
+
+  const playAll = () => usePlayerStore.getState().play(tracks, 0, context);
+  const shuffleAll = () => {
+    const s = usePlayerStore.getState();
+    s.setShuffle(true);
+    s.play(tracks, Math.floor(Math.random() * tracks.length), context);
+  };
+
+  const onFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!COVER_TYPES.includes(file.type)) return void toast('Use a JPG, PNG or WebP image');
+    if (file.size > MAX_COVER_BYTES) return void toast('Cover must be under 5 MB');
+    setPreview(URL.createObjectURL(file));
+    upload.mutate({ playlistId: id, file }, { onSettled: () => setPreview(null) });
+  };
+
+  const pickCover = () => {
+    fileRef.current?.click();
+  };
+
+  const items: ActionItem[] = [
+    { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
+    { label: 'Change cover', icon: 'plus', onSelect: pickCover },
+    ...(cover ? [{ label: 'Remove cover', icon: 'close' as const, onSelect: () => removeCover.mutate({ playlistId: id }) }] : []),
+    ...(onShare ? [{ label: 'Share', icon: 'share' as const, onSelect: onShare }] : []),
+    { label: 'Delete playlist', icon: 'close', danger: true, onSelect: () => setConfirmDelete(true) },
+  ];
+
+  const actions = (
+    <div className="mt-2 flex items-center justify-center gap-3 lg:justify-start">
+      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
+        Play
+      </Button>
+      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
+      <Button
+        variant="secondary"
+        size="lg"
+        onClick={() => setEditing((v) => !v)}
+        disabled={entries.length < 2 || syncing}
+        aria-pressed={editing}
+      >
+        {editing ? 'Done' : 'Edit'}
+      </Button>
+      <ActionMenu items={items} title={name} />
+    </div>
+  );
+
+  return (
+    <div>
+      <input ref={fileRef} type="file" accept={COVER_TYPES.join(',')} className="hidden" onChange={onFile} />
+
+      {desktop ? (
+        <header
+          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
+        >
+          <Mosaic urls={urls} layoutId={layoutId} shape="lg" className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={56} />
+          <div className="min-w-0 flex-1">
+            <p className="text-caption font-semibold uppercase text-fg-2">Playlist</p>
+            {inlineName ? (
+              <InlineName
+                initial={name}
+                onDone={(next) => {
+                  setInlineName(false);
+                  if (next && next !== name) rename.mutate({ id, name: next });
+                }}
+              />
+            ) : (
+              <h1 className="mt-1 min-h-[38px]">
+                <button
+                  type="button"
+                  onClick={() => setInlineName(true)}
+                  title="Rename"
+                  className="block max-w-full truncate rounded-sm text-left text-display font-extrabold text-fg hover:bg-white/5"
+                >
+                  {name}
+                </button>
+              </h1>
+            )}
+            <p className="mt-1 text-body text-fg-2">{subtitle}</p>
+            {actions}
+          </div>
+        </header>
+      ) : (
+        <CollapsingHeader
+          title={name}
+          onBack={() => void navigate(-1)}
+          artwork={<Mosaic urls={urls} layoutId={layoutId} shape="lg" iconSize={56} />}
+        >
+          <div className="flex flex-col items-center">
+            <p className="text-caption text-fg-2">{subtitle}</p>
+            {actions}
+          </div>
+        </CollapsingHeader>
+      )}
+
+      {empty ? (
+        <EmptyState
+          icon="queue"
+          title="This playlist is empty"
+          description="Find songs you love and add them here."
+          action={
+            <Button variant="accent" icon="search" onClick={() => void navigate('/search')}>
+              Find songs
+            </Button>
+          }
+        />
+      ) : editing ? (
+        <ReorderList
+          entries={entries}
+          onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
+        />
+      ) : (
+        <VirtualList
+          items={entries}
+          estimateSize={64}
+          className="px-1 lg:px-5"
+          getKey={(e) => e.entryId}
+          renderItem={(entry, i) => (
+            <PlaylistTrackRow
+              entry={entry}
+              onPlay={() => usePlayerStore.getState().play(tracks, i, context)}
+              onRemove={() => removeEntry.mutate(id, entry.entryId)}
+            />
+          )}
+        />
+      )}
+
+      <Modal open={renameSheet} onClose={() => setRenameSheet(false)} title="Rename playlist">
+        <NameForm
+          initial={name}
+          submitLabel="Save"
+          onCancel={() => setRenameSheet(false)}
+          onSubmit={(next) => {
+            setRenameSheet(false);
+            if (next !== name) rename.mutate({ id, name: next });
+          }}
+        />
+      </Modal>
+
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Delete playlist?">
+        <p className="px-5 pb-4 text-body text-fg-2">
+          “{name}” will be removed from your library. You can undo right after.
+        </p>
+        <div className="flex justify-end gap-2 px-5 pb-2">
+          <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              setConfirmDelete(false);
+              void deletePlaylist.mutate(id);
+              void navigate('/library', { replace: true });
+            }}
+          >
+            Delete
+          </Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/** Desktop inline rename: Enter or blur saves, Escape cancels. */
+function InlineName({ initial, onDone }: { initial: string; onDone: (name: string | null) => void }) {
+  const [value, setValue] = useState(initial);
+  const done = useRef(false);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(save ? value.trim() : null);
+  };
+  return (
+    <input
+      autoFocus
+      value={value}
+      maxLength={80}
+      aria-label="Playlist name"
+      onChange={(e) => setValue(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') finish(true);
+        if (e.key === 'Escape') finish(false);
+      }}
+      className="mt-1 block h-[38px] w-full rounded-sm bg-white/10 px-0 text-display font-extrabold text-fg outline-none"
+    />
+  );
+}

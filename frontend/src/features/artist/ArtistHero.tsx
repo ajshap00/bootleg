@@ -1,6 +1,8 @@
 import { motion, useScroll, useTransform } from "motion/react";
 import { useNavigate } from "react-router";
 import type { ArtistPage as ArtistData } from "../../api/types";
+import { useToggleSaveArtist } from "../../api/mutations";
+import { useIsArtistSaved } from "../../api/queries";
 import { useIsReducedMotion } from "../../design/motion";
 import { Artwork } from "../../ui/Artwork";
 import { Button } from "../../ui/Button";
@@ -35,6 +37,8 @@ export function ArtistHero({
     [1, 0],
   );
   const empty = artist.topSongs.length === 0;
+  const { toggle } = useToggleSaveArtist();
+  const following = useIsArtistSaved(artist.browseId);
 
   return (
     <header className="relative h-[min(44vh,420px)] min-h-72 overflow-hidden">
@@ -100,6 +104,21 @@ export function ArtistHero({
               className="size-12 bg-black/35"
               onClick={onShuffle}
               disabled={empty}
+            />
+            <IconButton
+              icon={following ? "check" : "plus"}
+              label={following ? "Following" : "Follow"}
+              variant="filled"
+              className="size-12 bg-black/35"
+              active={following}
+              onClick={() =>
+                toggle({
+                  browseId: artist.browseId,
+                  name: artist.name,
+                  artworkUrl: artist.artworkUrl,
+                  subscribers: artist.subscribers,
+                })
+              }
             />
           </div>
         </motion.div>

@@ -3,7 +3,21 @@ import type { RefObject } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { api, isApiError } from './client';
-import type { AlbumPage, ArtistPage, Lyrics, SearchResults, Track } from './types';
+import type {
+  AlbumPage,
+  AlbumSummary,
+  ArtistPage,
+  ArtistSummary,
+  HistoryEntry,
+  Lyrics,
+  Playlist,
+  PlaylistSummary,
+  SearchResults,
+  Share,
+  Stats,
+  Track,
+  User,
+} from './types';
 
 const TEN_MIN = 10 * 60_000;
 
@@ -24,6 +38,16 @@ export const qk = {
   track: (videoId: string) => ['track', videoId] as const,
   related: (videoId: string) => ['related', videoId] as const,
   lyrics: (p: LyricsParams) => ['lyrics', p.videoId, p.title, p.artist, Math.round(p.duration)] as const,
+  likeIds: ['library', 'like-ids'] as const,
+  likes: ['library', 'likes'] as const,
+  savedAlbums: ['library', 'albums'] as const,
+  savedArtists: ['library', 'artists'] as const,
+  playlists: ['playlists', 'list'] as const,
+  playlist: (id: number) => ['playlists', 'detail', id] as const,
+  history: (limit: number) => ['history', limit] as const,
+  stats: (days: number) => ['stats', days] as const,
+  users: ['users'] as const,
+  shares: ['shares'] as const,
 };
 
 const enc = encodeURIComponent;
@@ -128,6 +152,113 @@ export function useLyrics(params: LyricsParams | null) {
     retry: false,
     placeholderData: keepPreviousData,
     staleTime: TEN_MIN,
+  });
+}
+
+const ONE_MIN = 60_000;
+
+/** All liked track ids as a Set, for instant heart state. */
+export function useLikeIds() {
+  return useQuery({
+    queryKey: qk.likeIds,
+    queryFn: () => api.get<string[]>('/api/library/like-ids'),
+    select: (ids) => new Set(ids),
+    staleTime: ONE_MIN,
+  });
+}
+
+/** True when the track is liked. Re-renders only when this one track flips. */
+export function useIsLiked(trackId: string): boolean {
+  const { data } = useQuery({
+    queryKey: qk.likeIds,
+    queryFn: () => api.get<string[]>('/api/library/like-ids'),
+    select: (ids) => ids.includes(trackId),
+    staleTime: ONE_MIN,
+  });
+  return data ?? false;
+}
+
+export function useLikes() {
+  return useQuery({
+    queryKey: qk.likes,
+    queryFn: () => api.get<Track[]>('/api/library/likes'),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useSavedAlbums() {
+  return useQuery({
+    queryKey: qk.savedAlbums,
+    queryFn: () => api.get<AlbumSummary[]>('/api/library/albums'),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useSavedArtists() {
+  return useQuery({
+    queryKey: qk.savedArtists,
+    queryFn: () => api.get<ArtistSummary[]>('/api/library/artists'),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useIsAlbumSaved(browseId: string | undefined): boolean {
+  const { data } = useSavedAlbums();
+  return !!browseId && !!data?.some((a) => a.browseId === browseId);
+}
+
+export function useIsArtistSaved(browseId: string | undefined): boolean {
+  const { data } = useSavedArtists();
+  return !!browseId && !!data?.some((a) => a.browseId === browseId);
+}
+
+export function usePlaylists() {
+  return useQuery({
+    queryKey: qk.playlists,
+    queryFn: () => api.get<PlaylistSummary[]>('/api/playlists'),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function usePlaylist(id: number | undefined) {
+  return useQuery({
+    queryKey: qk.playlist(id ?? -1),
+    queryFn: () => api.get<Playlist>(`/api/playlists/${id as number}`),
+    enabled: id !== undefined && Number.isFinite(id),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useHistory(limit = 100) {
+  return useQuery({
+    queryKey: qk.history(limit),
+    queryFn: () => api.get<HistoryEntry[]>('/api/history', { query: { limit } }),
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useStats(days = 30) {
+  return useQuery({
+    queryKey: qk.stats(days),
+    queryFn: () => api.get<Stats>('/api/stats', { query: { days } }),
+    placeholderData: keepPreviousData,
+    staleTime: ONE_MIN,
+  });
+}
+
+export function useUsers() {
+  return useQuery({
+    queryKey: qk.users,
+    queryFn: () => api.get<User[]>('/api/users'),
+    staleTime: TEN_MIN,
+  });
+}
+
+export function useShares() {
+  return useQuery({
+    queryKey: qk.shares,
+    queryFn: () => api.get<Share[]>('/api/shares'),
+    staleTime: 30_000,
   });
 }
 

@@ -7,6 +7,11 @@ import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { LabelChip } from '../ui/LabelChip';
+import { Icon } from '../ui/Icons';
+import { Pressable } from '../ui/Pressable';
+import { Sheet } from '../ui/Sheet';
+import { LikeButton } from '../features/tracks/LikeButton';
+import { pickerStore } from '../features/playlists/pickerStore';
 import { useArtworkColors } from './color';
 import type { ArtworkColors } from './color';
 import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
@@ -78,6 +83,7 @@ function Overlay({ lyrics }: NowPlayingProps) {
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
   const [view, setView] = useState<View>('art');
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
@@ -156,14 +162,17 @@ function Overlay({ lyrics }: NowPlayingProps) {
           animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : { ...springs.sheet, delay: 0.05 } }}
         >
           {view === 'art' && (
-            <div className="mb-2">
-              <div className="truncate text-title font-bold text-fg">{track.title}</div>
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sub text-fg-2">{track.artist}</span>
-                {track.labels.slice(0, 2).map((l) => (
-                  <LabelChip key={l} label={l} />
-                ))}
+            <div className="mb-2 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-title font-bold text-fg">{track.title}</div>
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sub text-fg-2">{track.artist}</span>
+                  {track.labels.slice(0, 2).map((l) => (
+                    <LabelChip key={l} label={l} />
+                  ))}
+                </div>
               </div>
+              <LikeButton track={track} size={26} className="shrink-0" />
             </div>
           )}
           <Scrubber showTimes />
@@ -180,10 +189,31 @@ function Overlay({ lyrics }: NowPlayingProps) {
             ) : (
               <span className="size-11" />
             )}
-            <IconButton icon="queue" label="Queue" active={view === 'queue'} onClick={() => toggleView('queue')} />
+            <div className="flex items-center">
+              {view !== 'art' && <LikeButton track={track} />}
+              <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
+              <IconButton icon="queue" label="Queue" active={view === 'queue'} onClick={() => toggleView('queue')} />
+            </div>
           </div>
         </motion.div>
       </div>
+      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title={track.title}>
+        <ul className="px-2 pb-4">
+          <li>
+            <Pressable
+              pressScale={0.98}
+              onClick={() => {
+                setMoreOpen(false);
+                pickerStore.getState().open([track]);
+              }}
+              className="flex min-h-12 w-full items-center gap-4 rounded-md px-4 text-left text-body font-medium text-fg hover:bg-white/5"
+            >
+              <Icon name="plus" size={20} />
+              Add to playlist…
+            </Pressable>
+          </li>
+        </ul>
+      </Sheet>
     </motion.div>
   );
 }
