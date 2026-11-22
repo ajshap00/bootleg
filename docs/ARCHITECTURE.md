@@ -134,3 +134,9 @@ The phase lead applies cross-cutting edits (router table in `App.tsx`, nav links
 
 - `art-ytplaylist-<id>` used for YouTube playlists/albums-as-playlists instead of `art-playlist-<id>` (that name is reserved for local playlists). Accepted by lead (workflow).
 - Artist avatar (`art-artist-<browseId>`) lives in the artist hero and is also applied to the search Top result card. Accepted by lead (workflow).
+- `features/cards/` (AlbumCard, ArtistCard, PlaylistCard, Shelf) and `features/home/` (HomePage) exist as feature folders that the sketch did not list; cards are shared by Home, Search and Library. Accepted by lead.
+- Player queue, current track, shuffle/repeat, volume and settings are persisted (Zustand `persist`, localStorage key `bootleg-player`) so a reload restores the mini player. Logout calls `resetSession()`, clears recent searches and the resume position, so the next user starts empty. Accepted by lead.
+- `prepareStream(videoId)` (player/engine.ts) is called on `pointerdown` of a track row, so the server resolves the stream URL while the finger is still down; tap-to-audio is about 1 s cold instead of 5-15 s. Accepted by lead.
+- Streaming fetches upstream audio in bounded 4 MB pieces (`UPSTREAM_SPAN` in `backend/app/stream.py`) relayed as one continuous body, instead of one open-ended upstream request, to avoid YouTube throttling. Accepted by lead.
+- The client is visionOS-first (glass surfaces, spring motion, large radii) rather than a neutral kit, and the `window.__bootleg` hook exists only in the Vite dev build (not in production). Accepted by lead.
+- The command palette owns all keyboard shortcuts (`features/palette/shortcuts.ts`); no other component registers global key handlers. Accepted by lead.
