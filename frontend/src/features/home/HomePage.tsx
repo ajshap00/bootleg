@@ -16,6 +16,7 @@ import { usePrefetchHandlers } from '../cards/usePrefetchHandlers';
 import { SettingsButton } from '../auth';
 import { LikedArt, PlaylistArt } from '../library';
 import { SharedShelf } from '../shares/SharedShelf';
+import { artistRoute, titleRoute } from '../../player/trackLinks';
 import { useIsOffline } from '../../api/connectivity';
 import { OfflineDownloads } from '../downloads';
 
@@ -68,49 +69,82 @@ function distinctTracks(tracks: Track[], max: number): Track[] {
   return out;
 }
 
-const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm bg-surface-high pr-3 text-left transition-colors duration-150 hover:bg-surface-hover';
+const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm bg-surface-high pr-3 lg:pr-1 text-left transition-colors duration-150 hover:bg-surface-hover';
+
+/** Where tapping a song goes: its album or mixtape, else its artist. Null: nowhere to go, so it plays. */
+function listingRoute(track: Track): string | null {
+  return titleRoute(track, null) ?? artistRoute(track);
+}
+
+function playFrom(tracks: Track[], track: Track) {
+  const i = tracks.findIndex((t) => t.id === track.id);
+  usePlayerStore.getState().play(tracks.slice(), Math.max(0, i), HISTORY_CONTEXT);
+}
 
 function QuickTile({ pick, tracks }: { pick: QuickPick; tracks: Track[] }) {
   const albumId = pick.track.albumId;
   const { ref, onPointerEnter } = usePrefetchHandlers((qc) => {
     if (albumId) void prefetchAlbum(qc, albumId);
   });
+  const to = pick.to ?? listingRoute(pick.track);
   const inner = (
     <>
       <Artwork src={pick.artworkUrl} shape="none" size={56} className="size-14" />
       <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{pick.title}</span>
     </>
   );
-  if (pick.to) {
-    return (
-      <PressableLink ref={ref} to={pick.to} onPointerEnter={onPointerEnter} pressScale={0.97} className={TILE}>
-        {inner}
-      </PressableLink>
-    );
-  }
   return (
-    <Pressable
-      pressScale={0.97}
-      className={TILE}
-      onClick={() => {
-        const i = tracks.findIndex((t) => t.id === pick.track.id);
-        usePlayerStore.getState().play(tracks.slice(), Math.max(0, i), HISTORY_CONTEXT);
-      }}
-    >
-      {inner}
-    </Pressable>
+    <div className={TILE}>
+      {to ? (
+        <PressableLink ref={ref} to={to} onPointerEnter={onPointerEnter} pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3">
+          {inner}
+        </PressableLink>
+      ) : (
+        <Pressable pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => playFrom(tracks, pick.track)}>
+          {inner}
+        </Pressable>
+      )}
+      {/* Desktop only: at phone width the button would crush the title; the cards below keep theirs. */}
+      <span className="hidden lg:block">
+        <IconButton icon="play" label={`Play ${pick.track.title}`} iconSize={18} onClick={() => playFrom(tracks, pick.track)} />
+      </span>
+    </div>
   );
 }
 
 function TrackCard({ track, onPlay }: { track: Track; onPlay: () => void }) {
-  return (
-    <Pressable onClick={onPlay} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+  const to = listingRoute(track);
+  const body = (
+    <>
       <Artwork src={track.artworkUrl} shape="md" />
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="truncate text-body font-semibold text-fg">{track.title}</span>
         <span className="truncate text-caption text-fg-2">{track.artist}</span>
       </div>
-    </Pressable>
+    </>
+  );
+  return (
+    <div className="relative w-full min-w-0">
+      {to ? (
+        <PressableLink to={to} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+          {body}
+        </PressableLink>
+      ) : (
+        <Pressable onClick={onPlay} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+          {body}
+        </Pressable>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2">
+        <IconButton
+          icon="play"
+          label={`Play ${track.title}`}
+          variant="accent"
+          iconSize={18}
+          className="pointer-events-auto shadow-[0_6px_16px_rgb(0_0_0/0.45)]"
+          onClick={onPlay}
+        />
+      </div>
+    </div>
   );
 }
 
