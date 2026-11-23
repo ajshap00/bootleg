@@ -138,7 +138,7 @@ export interface LyricLine {
 export interface Lyrics {
   synced: LyricLine[] | null;
   plain: string | null;
-  source: 'lrclib' | 'ytmusic';
+  source: 'lrclib' | 'ytmusic' | 'genius' | 'azlyrics';
 }
 
 export interface MixtapeEntry {

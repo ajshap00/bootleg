@@ -66,7 +66,7 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`) |
 | GET | /api/track/{videoId} | `Track` |
 | GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay) |
-| GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` first for synced, then ytmusicapi lyrics, else 404) |
+| GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` (synced) → LRCLIB `/api/search` (cleaned title, ±3 s duration) → ytmusicapi lyrics → Genius (strict artist+title match) → AZLyrics (last resort, 6 h backoff after 403/429) → else 404; `source` is `lrclib`/`ytmusic`/`genius`/`azlyrics`) |
 
 Search runs YT Music (`ytmusicapi.search`: mixed, `songs`, `albums`, `artists`, `videos`
 filters) and plain YouTube (`yt-dlp` `ytsearch20:`) concurrently.

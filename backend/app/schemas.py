@@ -131,7 +131,7 @@ class LyricLine(Camel):
 class Lyrics(Camel):
     synced: list[LyricLine] | None = None
     plain: str | None = None
-    source: Literal["lrclib", "ytmusic"]
+    source: Literal["lrclib", "ytmusic", "genius", "azlyrics"]
 
 
 class MixtapeEntry(Camel):
