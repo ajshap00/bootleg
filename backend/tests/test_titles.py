@@ -76,3 +76,15 @@ def test_other_labels():
 
 def test_label_order_is_stable():
     assert L("Live remix leak", song=True) == ["official", "live", "remix", "leak"]
+
+
+def test_primary_artist_keeps_joined_band_names():
+    from app.titles import primary_artist as p
+
+    assert p("Tyler, The Creator") == "Tyler, The Creator"
+    assert p("Tyler, The Creator, Kali Uchis") == "Tyler, The Creator"
+    assert p("Earth, Wind & Fire") == "Earth, Wind & Fire"
+    assert p("Kool & the Gang") == "Kool & the Gang"
+    assert p("Lil Wayne, Drake") == "Lil Wayne"
+    assert p("Drake & Future") == "Drake"
+    assert p("Lil Wayne ft. Drake") == "Lil Wayne"

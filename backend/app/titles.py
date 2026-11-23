@@ -82,9 +82,26 @@ def clean_title(raw: str, channel: str | None = None) -> tuple[str, str]:
 _FEATURED_RE = re.compile(r"\s*[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?.*$|\s*(?:,|&|/|\s[x×]\s).*$", re.IGNORECASE)
 
 
+# Single acts whose names contain a separator that would otherwise split them.
+_JOINED_NAMES = (
+    "Tyler, The Creator", "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Crosby, Stills & Nash",
+    "Emerson, Lake & Palmer", "Peter, Paul and Mary", "Blood, Sweat & Tears", "Black Country, New Road",
+    "Simon & Garfunkel", "Hall & Oates", "Daryl Hall & John Oates", "Chloe x Halle", "Mumford & Sons",
+    "Iron & Wine", "Belle & Sebastian", "Of Monsters and Men", "Bob Marley & The Wailers",
+    "Florence + The Machine", "Coheed and Cambria", "Lil Nas X", "Rich Brian", "Sam & Dave",
+    "Ashford & Simpson", "Brooks & Dunn", "Big & Rich", "Dan + Shay", "Marina & The Diamonds",
+)
+_JOINED_RE = re.compile(r"^(?:" + "|".join(re.escape(n) for n in _JOINED_NAMES) + r")(?=$|\s*[,&/(\[]|\s(?:feat|ft|featuring|x|×)\b)", re.IGNORECASE)
+# "Kool & the Gang", "Sly & the Family Stone": "& the ..." names one band, not two artists.
+_AND_THE_RE = re.compile(r"^[^,&/]+?\s&\s[Tt]he\s[^,&/(\[]+")
+
+
 def primary_artist(artist: str | None) -> str:
     """The first credited artist with featured/joined artists removed."""
     text = _SPACE_RE.sub(" ", artist or "").strip()
+    m = _JOINED_RE.match(text) or _AND_THE_RE.match(text)
+    if m:
+        return m.group(0).strip()
     return _FEATURED_RE.sub("", text).strip(" -–—|·•:,") or text
 
 
