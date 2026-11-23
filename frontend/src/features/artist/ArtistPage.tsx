@@ -7,7 +7,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { usePlayerStore } from "../../player/store";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
-import { AlbumCard, Shelf, ShelfSkeleton } from "../cards";
+import { AlbumCard, ReleaseShelf, ShelfSkeleton } from "../cards";
 import { ArtistHero } from "./ArtistHero";
 import { ArtistSkeleton } from "./ArtistSkeleton";
 import { About, FromYouTube, TopSongs, UnofficialShelf } from "./ArtistSections";
@@ -101,25 +101,27 @@ export function ArtistPage() {
         />
       )}
       {artist.albums.length > 0 && (
-        <Shelf title="Albums" gutter="px-4 lg:px-8">
-          {artist.albums.map((a) => (
-            <AlbumCard key={a.browseId} album={a} />
-          ))}
-        </Shelf>
+        <ReleaseShelf
+          title="Albums"
+          storageKey={`${id}:albums`}
+          items={artist.albums}
+          renderItem={(a) => <AlbumCard key={a.browseId} album={a} />}
+        />
       )}
       {artist.singles.length > 0 && (
-        <Shelf title="Singles & EPs" gutter="px-4 lg:px-8">
-          {artist.singles.map((a) => (
-            <AlbumCard key={a.browseId} album={a} />
-          ))}
-        </Shelf>
+        <ReleaseShelf
+          title="Singles & EPs"
+          storageKey={`${id}:singles`}
+          items={artist.singles}
+          renderItem={(a) => <AlbumCard key={a.browseId} album={a} />}
+        />
       )}
       {unofficial.isPending ? (
         <ShelfSkeleton count={6} />
       ) : (
         unofficial.data &&
         unofficial.data.length > 0 && (
-          <UnofficialShelf releases={unofficial.data} />
+          <UnofficialShelf releases={unofficial.data} storageKey={`${id}:unofficial`} />
         )
       )}
       {fromYoutube.length > 0 && (

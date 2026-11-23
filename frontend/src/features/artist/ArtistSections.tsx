@@ -8,7 +8,7 @@ import { IconButton } from "../../ui/IconButton";
 import { Pressable } from "../../ui/Pressable";
 import { Artwork } from "../../ui/Artwork";
 import { PressableLink } from "../../ui/Pressable";
-import { Shelf } from "../cards";
+import { ReleaseShelf } from "../cards";
 import { TrackRow } from "../tracks";
 
 const TOP_SONGS_COLLAPSED = 5;
@@ -102,15 +102,18 @@ function UnofficialCard({ release }: { release: UnofficialRelease }) {
 
 export function UnofficialShelf({
   releases,
+  storageKey,
 }: {
   releases: readonly UnofficialRelease[];
+  storageKey: string;
 }) {
   return (
-    <Shelf title="Unofficial releases" gutter="px-4 lg:px-8">
-      {releases.map((r) => (
-        <UnofficialCard key={r.id} release={r} />
-      ))}
-    </Shelf>
+    <ReleaseShelf
+      title="Unofficial releases"
+      storageKey={storageKey}
+      items={releases}
+      renderItem={(r) => <UnofficialCard key={r.id} release={r} />}
+    />
   );
 }
 

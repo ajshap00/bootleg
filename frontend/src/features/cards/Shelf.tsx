@@ -1,8 +1,9 @@
 import { Children, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { motion } from 'motion/react';
 import { Pressable } from '../../ui/Pressable';
 import { SkeletonCard } from '../../ui/Skeleton';
-import { useIsReducedMotion } from '../../design/motion';
+import { fade, useIsReducedMotion } from '../../design/motion';
 import { cn } from '../../ui/cn';
 
 const ITEM_WIDTH = 'w-36 sm:w-40 lg:w-44';
@@ -23,11 +24,14 @@ export interface ShelfProps {
   className?: string;
   /** Horizontal gutter classes; pages with a wider desktop gutter pass `px-4 lg:px-8`. */
   gutter?: string;
+  /** Show children as a wrapping grid instead of a scroller. */
+  expanded?: boolean;
 }
 
 /** Titled horizontal scroller: snap, momentum, hover arrows on desktop. */
-export function Shelf({ title, seeAll, children, className, gutter = 'px-4' }: ShelfProps) {
+export function Shelf({ title, seeAll, children, className, gutter = 'px-4', expanded = false }: ShelfProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
   const reduce = useIsReducedMotion();
   const [edges, setEdges] = useState({ left: false, right: false });
 
@@ -72,8 +76,26 @@ export function Shelf({ title, seeAll, children, className, gutter = 'px-4' }: S
     <section className={cn('group/shelf flex flex-col gap-3', className)}>
       <div className={cn('flex min-h-11 items-center justify-between gap-3', gutter)}>
         <h2 className="truncate text-heading font-bold text-fg">{title}</h2>
-        {seeAll && <div className="shrink-0 text-caption font-semibold text-fg-2">{seeAll}</div>}
+        {seeAll && <div className="flex shrink-0 items-center gap-2 text-caption font-semibold text-fg-2">{seeAll}</div>}
       </div>
+      {expanded ? (
+        <motion.div
+          key="grid"
+          initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+          animate={reduce ? { opacity: 1, transition: fade } : { opacity: 1, height: 'auto', transition: fade }}
+          style={{ overflow: 'hidden' }}
+          onAnimationComplete={(d) => {
+            const el = grid.current;
+            if (el && typeof d === 'object' && 'height' in d) el.style.overflow = 'visible';
+          }}
+          ref={grid}
+          className={cn('grid grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 lg:gap-x-4', gutter)}
+        >
+          {Children.map(children, (child) => (
+            <div className="min-w-0">{child}</div>
+          ))}
+        </motion.div>
+      ) : (
       <div className="relative">
         {arrow('left', edges.left)}
         {arrow('right', edges.right)}
@@ -87,6 +109,7 @@ export function Shelf({ title, seeAll, children, className, gutter = 'px-4' }: S
           ))}
         </div>
       </div>
+      )}
     </section>
   );
 }
