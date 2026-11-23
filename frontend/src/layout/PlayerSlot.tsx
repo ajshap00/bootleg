@@ -7,7 +7,7 @@ import { MiniPlayer } from '../player/MiniPlayer';
 import { NowPlaying } from '../player/NowPlaying';
 import { PlayerBar } from '../player/PlayerBar';
 import { usePlayerKeyboard } from '../player/keyboard';
-import { usePlayerStore } from '../player/store';
+import { useDisplayTrack } from '../player/connect';
 import { useUiStore } from './uiStore';
 import { cn } from '../ui/cn';
 import { useIsDesktop } from './useMediaQuery';
@@ -21,7 +21,7 @@ export function PlayerSlot() {
   const setSlot = useUiStore((s) => s.setPlayerSlot);
   const setPlayerVisible = useUiStore((s) => s.setPlayerVisible);
   const desktop = useIsDesktop();
-  const hasTrack = usePlayerStore((s) => s.current !== null);
+  const hasTrack = !!useDisplayTrack();
 
   useEffect(() => initPlayer(), []);
   usePlayerKeyboard();

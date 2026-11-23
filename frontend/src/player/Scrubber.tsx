@@ -1,19 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../ui/cn';
 import { formatTime } from './format';
-import { useProgress } from './progress';
-import { usePlayerStore } from './store';
+import { getDisplayProgress, subscribeDisplayProgress, transport, useDisplayProgress, useDisplayTrack } from './connect';
 
 /** Empty (width kept by the caller's className) until a duration is known, so idle never shows 0:00 / -0:00. */
 export function Elapsed({ className }: { className?: string }) {
-  const sec = useProgress((s) => Math.floor(s.position));
-  const known = useProgress((s) => s.duration > 0);
+  const sec = useDisplayProgress((s) => Math.floor(s.position));
+  const known = useDisplayProgress((s) => s.duration > 0);
   return <span className={cn('tabular', className)}>{known ? formatTime(sec) : ''}</span>;
 }
 
 export function Remaining({ className }: { className?: string }) {
-  const sec = useProgress((s) => Math.floor(Math.max(0, s.duration - s.position)));
-  const known = useProgress((s) => s.duration > 0);
+  const sec = useDisplayProgress((s) => Math.floor(Math.max(0, s.duration - s.position)));
+  const known = useDisplayProgress((s) => s.duration > 0);
   return <span className={cn('tabular', className)}>{known ? `-${formatTime(sec)}` : ''}</span>;
 }
 
@@ -38,12 +37,12 @@ export function Scrubber({ className, showTimes = false }: ScrubberProps) {
   const widthRef = useRef(0);
   const dragRef = useRef<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
-  const hasTrack = usePlayerStore((s) => !!s.current);
-  const duration = useProgress((s) => s.duration);
+  const hasTrack = !!useDisplayTrack();
+  const duration = useDisplayProgress((s) => s.duration);
 
   useEffect(() => {
     const paint = () => {
-      const { position, duration: dur, buffered } = useProgress.getState();
+      const { position, duration: dur, buffered } = getDisplayProgress();
       const frac = dragRef.current ?? (dur > 0 ? Math.min(1, position / dur) : 0);
       if (fillRef.current) fillRef.current.style.transform = `scaleX(${frac})`;
       if (thumbRef.current) thumbRef.current.style.transform = `translate(${frac * widthRef.current - THUMB / 2}px, -50%)`;
@@ -58,7 +57,7 @@ export function Scrubber({ className, showTimes = false }: ScrubberProps) {
     measure();
     const ro = new ResizeObserver(measure);
     if (el) ro.observe(el);
-    const unsub = useProgress.subscribe(paint);
+    const unsub = subscribeDisplayProgress(paint);
     return () => {
       ro.disconnect();
       unsub();
@@ -98,15 +97,14 @@ export function Scrubber({ className, showTimes = false }: ScrubberProps) {
     if (frac === null) return;
     dragRef.current = null;
     setDrag(null);
-    if (commit) usePlayerStore.getState().seek(frac * duration);
+    if (commit) transport.seek(frac * duration);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const pos = useProgress.getState().position;
-    const s = usePlayerStore.getState();
-    if (e.key === 'ArrowRight') s.seek(Math.min(duration, pos + 5));
-    else if (e.key === 'ArrowLeft') s.seek(Math.max(0, pos - 5));
-    else if (e.key === 'Home') s.seek(0);
+    const pos = getDisplayProgress().position;
+    if (e.key === 'ArrowRight') transport.seek(Math.min(duration, pos + 5));
+    else if (e.key === 'ArrowLeft') transport.seek(Math.max(0, pos - 5));
+    else if (e.key === 'Home') transport.seek(0);
     else return;
     e.preventDefault();
   };

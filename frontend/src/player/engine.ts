@@ -98,6 +98,8 @@ class Engine {
   private started = false;
   /** Token of a load waiting for its imported Spotify track to resolve; the element is idle meanwhile. */
   private resolvingToken: number | null = null;
+  /** Called when the browser refuses play() without a user gesture (Connect shows "Tap to play here"). */
+  onAutoplayBlocked: (() => void) | null = null;
 
   constructor() {
     this.primary = this.createElement();
@@ -316,6 +318,7 @@ class Engine {
       if (err.name === 'NotAllowedError') {
         // Autoplay policy: wait for a user gesture instead of skipping.
         usePlayerStore.setState({ playing: false, status: 'paused' });
+        this.onAutoplayBlocked?.();
         return;
       }
       if (token === this.session.token) this.fail();

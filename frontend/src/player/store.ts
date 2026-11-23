@@ -54,6 +54,11 @@ interface PlayerData {
 
 interface PlayerActions {
   play: (tracks: Track[], startIndex?: number, context?: PlaybackContext | null) => void;
+  /**
+   * Take over a session from another device (Connect): `tracks` is already in play order, so
+   * nothing is reshuffled, and `playing` is kept as given. Seek afterwards for the position.
+   */
+  adopt: (tracks: Track[], index: number, context: PlaybackContext | null, playing: boolean, modes?: { shuffle: boolean; repeat: RepeatMode }) => void;
   /** Jump to an entry already in the queue. */
   playItem: (uid: string) => void;
   toggle: () => void;
@@ -167,6 +172,27 @@ export const usePlayerStore = create<PlayerState>()(
           loadToken: loadToken + 1,
         });
         get().fillAutoplay();
+      },
+
+      adopt: (tracks, index, context, playing, modes) => {
+        if (tracks.length === 0) return;
+        const items = makeItems(tracks);
+        const at = Math.min(Math.max(index, 0), items.length - 1);
+        const shuffle = modes?.shuffle ?? get().shuffle;
+        set({
+          queue: items,
+          index: at,
+          nextUp: [],
+          current: items[at] as QueueItem,
+          fromNextUp: false,
+          unshuffled: shuffle ? items : null,
+          context,
+          shuffle,
+          repeat: modes?.repeat ?? get().repeat,
+          playing,
+          status: 'loading',
+          loadToken: get().loadToken + 1,
+        });
       },
 
       playItem: (uid) => {

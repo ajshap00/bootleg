@@ -10,11 +10,12 @@ import { Elapsed, Remaining, Scrubber } from './Scrubber';
 import { SleepIndicator } from './SleepTimerControls';
 import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { VolumeControl } from './VolumeControl';
-import { usePlayerStore } from './store';
+import { useDisplayTrack } from './connect';
+import { ConnectStatus, DevicesButton } from './ConnectUi';
 
 /** Desktop bottom bar: track info, transport, scrubber, volume, panel toggles. */
 export function PlayerBar() {
-  const track = usePlayerStore((s) => s.current?.track);
+  const track = useDisplayTrack();
   const panel = useUiStore((s) => s.rightPanel);
   const toggle = useUiStore((s) => s.toggleRightPanel);
 
@@ -34,6 +35,7 @@ export function PlayerBar() {
             <div className="flex min-w-0 flex-col items-start">
               <TrackTitleLink track={track} closeOverlay className="text-body font-semibold text-fg" />
               <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />
+              <ConnectStatus className="mt-0.5" />
             </div>
             <LikeButton track={track} size={20} />
           </>
@@ -66,6 +68,7 @@ export function PlayerBar() {
         <SleepIndicator className="mr-1" />
         <PlayerToggle icon="lyrics" label="Lyrics" active={panel === 'lyrics'} iconSize={20} onClick={() => toggle('lyrics')} />
         <PlayerToggle icon="queue" label="Queue" active={panel === 'queue'} iconSize={20} onClick={() => toggle('queue')} />
+        <DevicesButton iconSize={20} />
         <VolumeControl idle={!track} className={!track ? 'opacity-60' : undefined} />
       </div>
     </div>

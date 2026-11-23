@@ -6,18 +6,18 @@ import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { PlayPauseButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
-import { useProgress } from './progress';
-import { usePlayerStore } from './store';
+import { getDisplayProgress, subscribeDisplayProgress, transport, useConnect, useDisplayTrack, usePassive } from './connect';
+import { ConnectStatus } from './ConnectUi';
 
 function ProgressLine() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const paint = () => {
-      const { position, duration } = useProgress.getState();
+      const { position, duration } = getDisplayProgress();
       if (ref.current) ref.current.style.transform = `scaleX(${duration > 0 ? Math.min(1, position / duration) : 0})`;
     };
     paint();
-    return useProgress.subscribe(paint);
+    return subscribeDisplayProgress(paint);
   }, []);
   return (
     <div className="absolute inset-x-3 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/12">
@@ -28,7 +28,9 @@ function ProgressLine() {
 
 /** Mobile mini player: sits above the tab bar; tap opens Now Playing. */
 export function MiniPlayer() {
-  const track = usePlayerStore((s) => s.current?.track);
+  const track = useDisplayTrack();
+  const passive = usePassive();
+  const tapToPlay = useConnect((c) => c.tapToPlay);
   const reduce = useIsReducedMotion();
   if (!track) return null;
   return (
@@ -57,14 +59,18 @@ export function MiniPlayer() {
           <Artwork src={track.artworkUrl} shape="sm" size={40} priority className="pointer-events-none" />
           <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
             <span className="block max-w-full truncate text-body font-semibold text-fg">{track.title}</span>
-            <span className="block max-w-full truncate text-caption text-fg-2">{track.artist}</span>
+            {passive || tapToPlay ? (
+              <ConnectStatus interactive={false} className="max-w-full" />
+            ) : (
+              <span className="block max-w-full truncate text-caption text-fg-2">{track.artist}</span>
+            )}
           </span>
         </div>
         <PlayPauseButton size="sm" />
         <Pressable
           aria-label="Next"
           pressScale={0.88}
-          onClick={() => usePlayerStore.getState().next(false)}
+          onClick={() => transport.next()}
           className="inline-flex size-11 items-center justify-center text-fg"
         >
           <Icon name="next" size={22} />

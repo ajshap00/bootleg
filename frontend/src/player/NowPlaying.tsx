@@ -22,7 +22,8 @@ import { Scrubber } from './Scrubber';
 import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
-import { usePlayerStore } from './store';
+import { useDisplayPlaying, useDisplayTrack } from './connect';
+import { ConnectStatus, DevicesButton } from './ConnectUi';
 
 const DISMISS_OFFSET = 130;
 const DISMISS_VELOCITY = 550;
@@ -51,14 +52,14 @@ function GradientBackground() {
 /** Full-screen overlay. Opened from the mini player or bar; swipe down to dismiss. */
 export function NowPlaying() {
   const open = useNowPlayingUi((s) => s.open);
-  const current = usePlayerStore((s) => s.current);
-  return createPortal(<AnimatePresence>{open && current && <Overlay />}</AnimatePresence>, document.body);
+  const track = useDisplayTrack();
+  return createPortal(<AnimatePresence>{open && track && <Overlay />}</AnimatePresence>, document.body);
 }
 
 function Overlay() {
   const setOpen = useNowPlayingUi((s) => s.setOpen);
-  const track = usePlayerStore((s) => s.current?.track);
-  const playing = usePlayerStore((s) => s.playing);
+  const track = useDisplayTrack();
+  const playing = useDisplayPlaying();
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
   // Starts below the viewport and glides up on mount; drag and exit drive the same value.
@@ -184,6 +185,7 @@ function Overlay() {
               <LikeButton track={track} size={26} className="shrink-0" />
             </div>
           )}
+          <ConnectStatus className="mb-1" />
           <Scrubber showTimes />
           <div className="mt-1 flex items-center justify-between">
             <ShuffleButton />
@@ -193,7 +195,10 @@ function Overlay() {
             <RepeatButton />
           </div>
           <div className="mt-2 flex items-center justify-between">
-            <PlayerToggle icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
+            <div className="flex items-center">
+              <PlayerToggle icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
+              <DevicesButton />
+            </div>
             <SleepIndicator />
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}

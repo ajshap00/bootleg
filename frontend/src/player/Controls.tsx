@@ -6,13 +6,16 @@ import { IconButton } from '../ui/IconButton';
 import { Pressable } from '../ui/Pressable';
 import { cn } from '../ui/cn';
 import { toast } from '../ui/toast';
+import { transport, useDisplayPlaying, useDisplayTrack, usePassive } from './connect';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { usePlayerStore } from './store';
 
 export function PlayPauseButton({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
-  const playing = usePlayerStore((s) => s.playing);
-  const busy = usePlayerStore((s) => s.playing && (s.status === 'loading' || s.status === 'buffering'));
-  const disabled = usePlayerStore((s) => !s.current);
+  const playing = useDisplayPlaying();
+  const passive = usePassive();
+  const localBusy = usePlayerStore((s) => s.playing && (s.status === 'loading' || s.status === 'buffering'));
+  const busy = !passive && localBusy;
+  const disabled = !useDisplayTrack();
   const dim = { sm: 'size-11', md: 'size-10', lg: 'size-[72px]' }[size];
   const icon = { sm: 24, md: 22, lg: 34 }[size];
   return (
@@ -23,7 +26,7 @@ export function PlayPauseButton({ size = 'md', className }: { size?: 'sm' | 'md'
       disabled={disabled}
       whileTap={{ scale: 0.9 }}
       transition={springs.snappy}
-      onClick={() => usePlayerStore.getState().toggle()}
+      onClick={() => transport.toggle()}
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-40',
         size === 'sm' ? 'text-fg' : 'fill-play',
@@ -43,7 +46,7 @@ export function PlayPauseButton({ size = 'md', className }: { size?: 'sm' | 'md'
 }
 
 export function PrevButton({ iconSize = 26 }: { iconSize?: number }) {
-  const disabled = usePlayerStore((s) => !s.current);
+  const disabled = !useDisplayTrack();
   return (
     <IconButton
       icon="prev"
@@ -51,13 +54,13 @@ export function PrevButton({ iconSize = 26 }: { iconSize?: number }) {
       iconSize={iconSize}
       disabled={disabled}
       className="text-fg hover:text-fg"
-      onClick={() => usePlayerStore.getState().prev()}
+      onClick={() => transport.prev()}
     />
   );
 }
 
 export function NextButton({ iconSize = 26 }: { iconSize?: number }) {
-  const disabled = usePlayerStore((s) => !s.current);
+  const disabled = !useDisplayTrack();
   return (
     <IconButton
       icon="next"
@@ -65,7 +68,7 @@ export function NextButton({ iconSize = 26 }: { iconSize?: number }) {
       iconSize={iconSize}
       disabled={disabled}
       className="text-fg hover:text-fg"
-      onClick={() => usePlayerStore.getState().next(false)}
+      onClick={() => transport.next()}
     />
   );
 }

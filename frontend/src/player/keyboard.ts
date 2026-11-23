@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useProgress } from './progress';
+import { getDisplayProgress, isPassive, transport } from './connect';
 import { usePlayerStore } from './store';
 
 const TEXT_INPUT = 'input:not([type=range]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable=""], [contenteditable="true"]';
@@ -12,24 +12,24 @@ export function usePlayerKeyboard(): void {
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest(TEXT_INPUT)) return;
       const s = usePlayerStore.getState();
-      if (!s.current) return;
+      if (!s.current && !isPassive()) return;
       const onSlider = !!target?.closest('[role=slider]');
       switch (e.key) {
         case ' ':
           if (target?.closest('button, a, [role=menuitem]') || onSlider) return;
           e.preventDefault();
-          s.toggle();
+          transport.toggle();
           return;
         case 'ArrowLeft':
         case 'ArrowRight': {
           if (onSlider) return;
           e.preventDefault();
           if (e.shiftKey) {
-            if (e.key === 'ArrowLeft') s.prev();
-            else s.next(false);
+            if (e.key === 'ArrowLeft') transport.prev();
+            else transport.next();
           } else {
             const dir = e.key === 'ArrowLeft' ? -1 : 1;
-            s.seek(useProgress.getState().position + dir * 5);
+            transport.seek(getDisplayProgress().position + dir * 5);
           }
           return;
         }

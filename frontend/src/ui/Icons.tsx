@@ -18,6 +18,7 @@ export type IconName =
   | 'library'
   | 'plus'
   | 'chevron-down'
+  | 'devices'
   | 'chevron-left'
   | 'close'
   | 'volume'
@@ -164,6 +165,16 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
   'chevron-down': { node: <path d="m6 9 6 6 6-6" /> },
   'chevron-left': { node: <path d="m15 18-6-6 6-6" /> },
   close: { node: <path d="M18 6 6 18M6 6l12 12" /> },
+  devices: {
+    node: (
+      <>
+        <rect x="2.5" y="4" width="13" height="10" rx="1.5" />
+        <path d="M5.5 18h7" />
+        <rect x="15.5" y="9" width="6" height="11" rx="1.5" />
+        <path d="M18.5 17.5h0.01" />
+      </>
+    ),
+  },
   volume: {
     node: (
       <>

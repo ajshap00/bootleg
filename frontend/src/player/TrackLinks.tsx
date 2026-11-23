@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Track } from '../api/types';
 import { cn } from '../ui/cn';
 import { useNowPlayingUi } from './nowPlayingStore';
-import { usePlayerStore } from './store';
+import { useDisplayContext } from './connect';
 import { artistRoute, resolveArtistRoute, titleRoute } from './trackLinks';
 
 /** Pointer travel (px) past which a press counts as a drag, not a tap. */
@@ -64,7 +64,7 @@ function RouteLink({ to, label, className, closeOverlay, children }: LinkProps &
 
 /** Track title: links to the mixtape, album or source context; plain text when there is none. */
 export function TrackTitleLink({ track, className, closeOverlay }: LinkProps & { track: Track }) {
-  const context = usePlayerStore((s) => s.context);
+  const context = useDisplayContext();
   const to = titleRoute(track, context);
   if (!to) return <span className={cn('block max-w-full truncate', className)}>{track.title}</span>;
   const where = to.startsWith('/album/')
@@ -111,7 +111,7 @@ export function TrackArtistLink({ track, className, closeOverlay }: LinkProps & 
 
 /** "Playing from" label: links to the context route when there is one. */
 export function ContextLink({ className, closeOverlay, fallback }: LinkProps & { fallback: string }) {
-  const context = usePlayerStore((s) => s.context);
+  const context = useDisplayContext();
   const label = context?.label ?? fallback;
   if (!context?.route) return <span className={cn('inline-block max-w-full truncate align-top', className)}>{label}</span>;
   return (

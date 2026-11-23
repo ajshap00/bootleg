@@ -165,6 +165,8 @@ self.addEventListener('fetch', (event) => {
     if (audioPaths && !audioPaths.has(path)) return;
     return event.respondWith(audio(req, path));
   }
+  // Connect: a live event stream and live state, never cached or proxied (a proxied stream outlives its tab).
+  if (path.startsWith('/api/connect/')) return;
   if (path.startsWith('/api/img')) return event.respondWith(image(req));
   if (path.startsWith('/api/')) return event.respondWith(apiRead(event, url));
   if (PRECACHE.includes(path)) return event.respondWith(shellAsset(req));

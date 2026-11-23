@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { usePlayerStore } from './store';
+import { isPassive, useConnect } from './connect';
 
 export type Rgb = readonly [number, number, number];
 
@@ -162,7 +163,8 @@ export function startColorWatcher(): void {
   started = true;
   let lastUrl: string | null | undefined;
   const sync = () => {
-    const url = usePlayerStore.getState().current?.track.artworkUrl ?? null;
+    const remote = isPassive() ? useConnect.getState().remote?.track : null;
+    const url = (remote ?? usePlayerStore.getState().current?.track)?.artworkUrl ?? null;
     if (url === lastUrl) return;
     lastUrl = url;
     if (!url) return applyColors(FALLBACK);
@@ -171,6 +173,7 @@ export function startColorWatcher(): void {
     });
   };
   usePlayerStore.subscribe(sync);
+  useConnect.subscribe(sync);
   sync();
 }
 
