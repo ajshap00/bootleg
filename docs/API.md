@@ -81,6 +81,24 @@ filters) and plain YouTube (`yt-dlp` `ytsearch20:`) concurrently.
 Cache search, artist, album responses in memory for 10 minutes. The artist page fetches the
 full album/singles lists (`get_artist_albums`) rather than the first ~10.
 
+### Artist attribution for fan uploads (`backend/app/attribution.py`)
+Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when evidence allows.
+- Candidates, in order: the primary artist of a `"Artist - Title"` split (feat./ft./&/x/, removed);
+  a leading known artist name in the title (`"Lil Wayne Unreleased Song"`); `"by X"`; description
+  lines like `Artist: X`; hashtags (`#lilwayne`); the channel name only when it is an artist
+  channel (`- Topic`, `VEVO`, or YT Music artist).
+- Each candidate is confirmed with a YT Music `artists` search: exact normalized name match → the
+  track gets `artist` = canonical name and `artistId` = that browseId. Lookups are cached in
+  `ExternalCache` for 30 days (misses too), 4 concurrent, and skipped when YT Music errors.
+- Applied to: search `youtube` results, artist page `fromYoutube` + `unreleased`, assembled
+  unofficial tapes, and tracks recorded to history/likes when they lack `artistId`.
+- Artist page `unreleased`: YT Music `videos` search + yt-dlp search for `"<artist> unreleased"`
+  and `"<artist> leak"`, keep tracks attributed to this artist (artistId match), drop videoIds in
+  `topSongs` and official (`ytmusic`) tracks, dedupe by cleaned title (keep most viewed), sort by
+  `views` desc, max 25. Either source failing is tolerated.
+- Stats: `topArtists` group by `artistId` when present, else by normalized primary artist
+  (feat. removed); the label is the most common display name; `artistId` included when known.
+
 ### Unofficial releases (mixtapes not on streaming)
 | Method | Path | Response |
 |---|---|---|

@@ -29,6 +29,8 @@ export interface Track {
   segmentStart?: number | null;
   segmentEnd?: number | null;
   parentVideoId?: string | null;
+  /** YouTube view count when known (fan uploads; used to rank Unreleased) */
+  views?: number | null;
 }
 
 export interface User {
@@ -90,6 +92,8 @@ export interface ArtistPage {
   singles: AlbumSummary[];
   /** unofficial material found via plain YouTube search for the artist */
   fromYoutube: Track[];
+  /** fan uploads attributed to this artist, not on streaming; most viewed first */
+  unreleased: Track[];
 }
 
 /** A mixtape not on streaming services (MusicBrainz release group). GET /api/artist/{id}/unofficial */
@@ -191,7 +195,7 @@ export interface Stats {
   days: number;
   totalPlays: number;
   totalSeconds: number;
-  topArtists: { artist: string; plays: number; artworkUrl?: string | null }[];
+  topArtists: { artist: string; artistId?: string | null; plays: number; artworkUrl?: string | null }[];
   topTracks: { track: Track; plays: number }[];
 }
 
