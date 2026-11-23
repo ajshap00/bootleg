@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
+from .. import soundcloud_service as sc
 from .. import youtube_service as yt
 from ..auth import current_user
 from ..cache import TTLCache
@@ -16,6 +17,7 @@ TEN_MIN = 600
 DEGRADED_TTL = 30  # a search with a failed/timed-out upstream call is retried soon
 search_cache: TTLCache[s.SearchResults] = TTLCache(TEN_MIN)
 youtube_search_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
+soundcloud_search_cache: TTLCache[s.SoundCloudResults] = TTLCache(TEN_MIN)
 artist_cache: TTLCache[s.ArtistPage] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
@@ -46,6 +48,19 @@ async def search_youtube(q: str = Query("")) -> list[s.Track]:
     return cached
 
 
+@router.get("/search/soundcloud", response_model=s.SoundCloudResults)
+async def search_soundcloud(q: str = Query("")) -> s.SoundCloudResults:
+    q = q.strip()
+    if not q:
+        return s.SoundCloudResults()
+    cached = soundcloud_search_cache.get(q.lower())
+    if cached is None:
+        tracks, sets, degraded = await sc.search(q)
+        cached = s.SoundCloudResults(tracks=tracks, sets=sets)
+        soundcloud_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
+    return cached
+
+
 @router.get("/search/suggest", response_model=list[str])
 async def suggest(q: str = Query("")) -> list[str]:
     q = q.strip()
@@ -59,21 +74,32 @@ async def artist(browse_id: str) -> s.ArtistPage:
 
 @router.get("/album/{browse_id}", response_model=s.AlbumPage)
 async def album(browse_id: str) -> s.AlbumPage:
+    if browse_id.startswith("sc:"):  # a SoundCloud set saved with kind album/ep/single opens here
+        sc.sc_id(browse_id)
+        return await album_cache.get_or_set(browse_id, lambda: sc.set_page(browse_id))
     return await album_cache.get_or_set(browse_id, lambda: yt.album(browse_id))
 
 
 @router.get("/ytplaylist/{playlist_id}", response_model=s.AlbumPage)
 async def ytplaylist(playlist_id: str) -> s.AlbumPage:
+    if playlist_id.startswith("sc:"):  # a SoundCloud set (search "SoundCloud" shelf)
+        sc.sc_id(playlist_id)
+        return await playlist_cache.get_or_set(playlist_id, lambda: sc.set_page(playlist_id))
     return await playlist_cache.get_or_set(playlist_id, lambda: yt.playlist(playlist_id))
 
 
 @router.get("/track/{video_id}", response_model=s.Track)
 async def track(video_id: str) -> s.Track:
-    return await yt.track(video_id)
+    return await (sc.track(video_id) if video_id.startswith("sc:") else yt.track(video_id))
 
 
 @router.get("/related/{video_id}", response_model=list[s.Track])
 async def related(video_id: str) -> list[s.Track]:
+    if video_id.startswith("sc:"):
+        try:
+            return await sc.related(video_id)
+        except sc.SoundCloudError:  # autoplay just stops instead of erroring
+            return []
     return await yt.related(video_id)
 
 

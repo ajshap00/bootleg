@@ -20,7 +20,7 @@ export function wholeTrack(m: Mixtape): Track {
   return {
     id: m.videoId,
     videoId: m.videoId,
-    source: 'youtube',
+    source: m.videoId.startsWith('sc:') ? 'soundcloud' : 'youtube',
     title: m.title,
     originalTitle: m.title,
     artist: m.artist,

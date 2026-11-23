@@ -1,6 +1,6 @@
 // Shared API shapes. Must match docs/API.md and the backend's response models.
 
-export type Source = 'ytmusic' | 'youtube';
+export type Source = 'ytmusic' | 'youtube' | 'soundcloud';
 
 export type Label =
   | 'official'
@@ -13,7 +13,7 @@ export type Label =
   | 'leak';
 
 export interface Track {
-  /** videoId, or `${parentVideoId}@${segmentStart}` for mixtape segments */
+  /** videoId (`sc:<id>` for SoundCloud), or `${parentVideoId}@${segmentStart}` for mixtape segments */
   id: string;
   videoId: string;
   source: Source;
@@ -80,6 +80,12 @@ export interface SearchResults {
   youtube: Track[];
   /** an upstream call failed or timed out; refetch soon */
   degraded?: boolean;
+}
+
+/** `/api/search/soundcloud`: playable uploads and sets (a set opens at `/ytplaylist/sc:<id>`). */
+export interface SoundCloudResults {
+  tracks: Track[];
+  sets: YtPlaylistSummary[];
 }
 
 export interface ArtistPage {

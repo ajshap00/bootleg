@@ -408,4 +408,4 @@ def query_for(row: CsvRow, all_artists: bool = False) -> str:
 
 def cache_key(row: CsvRow, mode: str) -> str:
     bucket = round(row.duration / 5) if row.duration else "x"
-    return f"import-match:v1:{mode}{':local' if row.local else ''}:{normalize(clean_title(row.title))}|{normalize(row.artist)}|{bucket}|{row.isrc or ''}"
+    return f"import-match:v2:{mode}{':local' if row.local else ''}:{normalize(clean_title(row.title))}|{normalize(row.artist)}|{bucket}|{row.isrc or ''}"

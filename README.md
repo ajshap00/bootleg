@@ -233,9 +233,18 @@ Artist pages have an **Unofficial releases** row: mixtapes that are not on strea
 
 The Wikipedia check needs a contact address, because Wikipedia refuses automated requests without one. Set `BOOTLEG_WIKI_CONTACT` to a URL or e-mail address you are happy to share with Wikipedia. Without it, Bootleg uses MusicBrainz alone and keeps only tapes that MusicBrainz marks as official or promotional releases. That list is shorter on fakes than before but can still include some fan compilations.
 
-Tap a tape and Bootleg finds it on YouTube. If there is a full-length upload with a tracklist, it opens in mixtape mode. Otherwise Bootleg finds each song on YouTube one by one and lists any it could not find. The first open takes a few seconds (up to about 20 for long tapes); after that it is saved for a week.
+Tap a tape and Bootleg looks for it on SoundCloud first (a set of the whole tape, then one full-length upload with a tracklist), then on YouTube. If there is a full-length upload with a tracklist, it opens in mixtape mode. Otherwise Bootleg finds each song one by one (SoundCloud first, then YouTube) and lists any it could not find. The first open takes a few seconds (up to about 20 for long tapes); after that it is saved for a week.
 
 Privacy note: this sends artist names and MusicBrainz ids to musicbrainz.org (and cover requests to coverartarchive.org). When `BOOTLEG_WIKI_CONTACT` is set, it also sends the artist's Wikidata id and Wikipedia article names to wikidata.org and wikipedia.org, together with the contact you set. Nothing else about you or your account is sent.
+
+## SoundCloud
+
+Search has a **SoundCloud** section (sets and uploads) above the plain YouTube results. Official songs still come from YouTube Music first; SoundCloud is preferred for unofficial material: mixtapes, leaks, fan sets and artists' own uploads. Unofficial tapes and imported local files / songs that are not on YouTube Music also try SoundCloud before plain YouTube.
+
+- Only uploads that play in full are shown. Label uploads that SoundCloud encrypts (DRM) or limits to a 30-second Go+ preview are hidden.
+- Most SoundCloud audio comes in small pieces. Bootleg joins them into one file in `<data dir>/sc-cache/` (up to 2 GB, oldest removed first) while the song plays, so seeking and the lock screen work like any other song.
+- Privacy note: your SoundCloud searches, the tracks you play and your server's IP address go to SoundCloud. No account or personal data is sent.
+- Bootleg uses SoundCloud's public web API the way its website does (with the website's `client_id`), not an official API key. SoundCloud can change or block this at any time, and its terms of use do not allow this kind of access. If SoundCloud stops working, the rest of Bootleg keeps working; the SoundCloud section is just empty.
 
 ## Lyrics sources
 

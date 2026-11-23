@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { SearchResults as Results, Track } from '../../api/types';
+import type { SearchResults as Results, SoundCloudResults, Track } from '../../api/types';
 import { AlbumCard, ArtistCard, PlaylistCard, Shelf, ShelfSkeleton } from '../cards';
 import { TrackList } from '../tracks/TrackList';
 import { TrackRow } from '../tracks/TrackRow';
@@ -50,12 +50,15 @@ function SongRows({ tracks, context, onInteract }: { tracks: Track[]; context: P
   );
 }
 
-function YouTubeRows({
+/** Upload rows (plain YouTube or SoundCloud) with an "open as mixtape" button on long ones. */
+function UploadRows({
+  title,
   tracks,
   pending,
   context,
   onInteract,
 }: {
+  title: string;
   tracks: Track[];
   pending: boolean;
   context: PlaybackContext;
@@ -63,8 +66,8 @@ function YouTubeRows({
 }) {
   const navigate = useNavigate();
   return (
-    <section aria-label="From YouTube">
-      <Heading>From YouTube</Heading>
+    <section aria-label={title}>
+      <Heading>{title}</Heading>
       <div className="-mx-3">
         {tracks.map((t, i) => (
           <div key={`${t.id}:${i}`} className="flex items-center">
@@ -105,27 +108,35 @@ function YouTubeRows({
 /**
  * Grouped search results. Shelves bleed to the page edge, so the parent adds no horizontal padding to them.
  * `extraYoutube` (plain-YouTube results, loaded after `data`) is appended to the YouTube section,
- * minus videos already shown; `youtubePending` shows skeleton rows there meanwhile.
+ * minus videos already shown; `youtubePending` shows skeleton rows there meanwhile. `soundcloud`
+ * (also loaded after `data`) renders above the YouTube section: sets as a shelf, then uploads.
  */
 export function SearchResultsView({
   data,
   query,
   extraYoutube,
   youtubePending = false,
+  soundcloud,
+  soundcloudPending = false,
   onInteract,
 }: {
   data: Results;
   query: string;
   extraYoutube?: Track[];
   youtubePending?: boolean;
+  soundcloud?: SoundCloudResults;
+  soundcloudPending?: boolean;
   onInteract: () => void;
 }) {
   const context: PlaybackContext = { kind: 'search', label: `Search: ${query}`, route: `/search?q=${encodeURIComponent(query)}` };
   const shownIds = new Set([...data.songs, ...data.youtube].map((t) => t.videoId));
   const youtube = [...data.youtube, ...(extraYoutube ?? []).filter((t) => !shownIds.has(t.videoId))];
+  const scTracks = soundcloud?.tracks ?? [];
+  const scSets = soundcloud?.sets ?? [];
   const nothing =
-    !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !youtube.length;
-  if (nothing && !youtubePending) return null;
+    !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !youtube.length &&
+    !scTracks.length && !scSets.length;
+  if (nothing && !youtubePending && !soundcloudPending) return null;
 
   // The top result already shows this item; keep it out of the shelves.
   const top = data.top;
@@ -152,8 +163,16 @@ export function SearchResultsView({
           <Shelf title="Playlists" gutter="px-4 lg:px-8">{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
         </div>
       )}
+      {scSets.length > 0 && (
+        <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
+          <Shelf title="SoundCloud sets" gutter="px-4 lg:px-8">{scSets.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
+        </div>
+      )}
+      {(scTracks.length > 0 || soundcloudPending) && (
+        <UploadRows title="SoundCloud" tracks={scTracks} pending={soundcloudPending} context={context} onInteract={onInteract} />
+      )}
       {(youtube.length > 0 || youtubePending) && (
-        <YouTubeRows tracks={youtube} pending={youtubePending} context={context} onInteract={onInteract} />
+        <UploadRows title="From YouTube" tracks={youtube} pending={youtubePending} context={context} onInteract={onInteract} />
       )}
     </div>
   );

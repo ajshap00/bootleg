@@ -27,15 +27,19 @@ exactly those shapes (camelCase JSON keys).
 
 `Track.id` is the stable key used everywhere (likes, playlists, history, resume):
 - normal track: `id = videoId`
+- SoundCloud track: `id = videoId = "sc:<numeric track id>"`, `source: "soundcloud"`
+  (see "SoundCloud" below). Clients URL-encode ids in paths (`sc%3A123`).
 - mixtape segment: `id = "<parentVideoId>@<segmentStart as integer seconds>"`,
-  `videoId = parentVideoId`, `segmentStart`/`segmentEnd` set.
+  `videoId = parentVideoId`, `segmentStart`/`segmentEnd` set. The parent may be a SoundCloud
+  id (`sc:123@190`).
 
 When a client sends a Track to the backend (like, add to playlist, history), it sends
 the full Track object; the backend upserts it into the `tracks` table by `id`.
 
 ## YouTube access
 
-Only `backend/app/youtube_service.py` imports `ytmusicapi` or `yt_dlp`.
+Only `backend/app/youtube_service.py` imports `ytmusicapi` or `yt_dlp`. Only
+`backend/app/soundcloud_service.py` talks to SoundCloud.
 yt-dlp options: `format: "bestaudio[ext=m4a]/bestaudio"` (m4a/AAC for Safari),
 `js_runtimes: {"node": {}}`, requires the `yt-dlp-ejs` package and Node.js on PATH.
 Blocking calls run in a threadpool (`run_in_threadpool` / `anyio.to_thread`).
@@ -61,12 +65,13 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 |---|---|---|
 | GET | /api/search?q= | `SearchResults` |
 | GET | /api/search/youtube?q= | `Track[]` (plain-YouTube yt-dlp results; `[]` when that search fails) |
+| GET | /api/search/soundcloud?q= | `SoundCloudResults` `{tracks: Track[], sets: YtPlaylistSummary[]}` (see "SoundCloud"; empty lists when SoundCloud fails) |
 | GET | /api/search/suggest?q= | `string[]` |
 | GET | /api/artist/{browseId} | `ArtistPage` |
-| GET | /api/album/{browseId} | `AlbumPage` |
-| GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`) |
-| GET | /api/track/{videoId} | `Track` |
-| GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay) |
+| GET | /api/album/{browseId} | `AlbumPage` (a `sc:<setId>` id returns that SoundCloud set, so a saved set opens) |
+| GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`; a `sc:<setId>` id returns that SoundCloud set, kind from its `set_type`: album/ep/single, else playlist) |
+| GET | /api/track/{videoId} | `Track` (SoundCloud ids: from api-v2) |
+| GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay. SoundCloud ids: SoundCloud's related tracks) |
 | GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` → LRCLIB `/api/search` (cleaned title, ±3 s duration); if no synced result yet, Lrcmux, NetEase and ytmusicapi lyrics run concurrently (6 s each, 8 s total) and the first synced one in that order wins, else the first plain one (LRCLIB first); only if nothing found: Genius (strict artist+title match) → AZLyrics (last resort, 6 h backoff after 403/429) → else 404. Lrcmux/NetEase are adapted from Lyrica, see `backend/app/lyrics_providers/LICENSE-LYRICA`; `source` is `lrclib`/`lrcmux`/`netease`/`ytmusic`/`genius`/`azlyrics`) |
 
 Search runs YT Music (`ytmusicapi.search`: mixed, `songs`, `albums`, `artists`, `videos`
@@ -89,12 +94,77 @@ full album/singles lists (`get_artist_albums`) rather than the first ~10.
 - `GET /api/search/youtube?q=` → `Track[]`: the plain-YouTube (yt-dlp) results, time-boxed 6 s,
   attributed cache-only, cached like above. The client loads it after `/api/search` renders,
   shows its own skeleton, and drops videoIds already shown in `songs`/`youtube`.
+- `GET /api/search/soundcloud?q=` → `SoundCloudResults`: SoundCloud tracks and sets, each call
+  time-boxed 3 s (about 0.75 s for both calls in the live check), attributed cache-only, cached like above. Loaded in
+  parallel with `/api/search/youtube`; rendered above it ("SoundCloud sets" shelf, then
+  "SoundCloud" rows) with its own skeleton rows.
 - Stream resolve: the fast `visionos` client is time-boxed to 3 s, then the default clients run.
   Resolved stream URLs are also stored in `ExternalCache` until 5 min before expiry, so they
   survive restarts.
 - Client prefetch of upcoming tracks starts only after the current track fires `playing`.
 - Responses are gzip-compressed except `/api/stream/*` and `/api/img*`.
 - Lyrics for the current track are prefetched when it starts.
+
+### SoundCloud (`backend/app/soundcloud_service.py`, `backend/app/sc_stream.py`)
+Unofficial access through api-v2 (`api-v2.soundcloud.com`) with the public web client's
+`client_id`: memory → `ExternalCache` (`soundcloud:client_id`, 7 days) → yt-dlp's cache file
+(`~/.cache/yt-dlp/soundcloud/client_id.json`) → scraped from soundcloud.com's JS bundles. Only a
+401 refreshes it, once per request, single-flight and at most one scrape per 5 minutes (a 403 is
+just an error). API calls and media downloads use separate connection pools (16 / 32), so
+segment downloads never starve searches, plans or re-signs. Calls: `/search/tracks`, `/search/playlists`, `/playlists/{id}`,
+`/tracks?ids=` (hydrate set tracks: only the first few come inline in full, 50 ids per call),
+`/tracks/{id}`, `/tracks/{id}/related`, then the transcoding URL + `track_authorization` to sign.
+- Ids: tracks `sc:<id>` (`Track.id` and `Track.videoId`), sets `sc:<id>` as
+  `YtPlaylistSummary.playlistId`, opened through `/api/ytplaylist/sc:<id>` (frontend route
+  `/ytplaylist/:id`, the same album view). Stream id regex: `[A-Za-z0-9_-]{6,32}` or `sc:\d{1,20}`.
+- Playable (everything else is dropped everywhere: search, sets, related, matching): `policy` not
+  `SNIP`/`BLOCK`, `streamable` not false, and a transcoding with protocol exactly `hls` or
+  `progressive` (encrypted HLS = DRM is excluded), not `snipped`, preset AAC 160k (HLS, `audio/mp4`),
+  MP3 (`mp3_*`, progressive or HLS) or AAC 96k (HLS). Quality order: AAC 160k > progressive MP3 128k
+  > HLS MP3 > AAC 96k. `abr_*` master playlists are ignored.
+- Mapping: `title`/`artist` through `clean_title(title, artist)` where the uploader name is
+  `publisher_metadata.artist` or else `user.username`; `duration = full_duration / 1000`;
+  `views = playback_count`; artwork `artwork_url` (or the uploader avatar) with `-large` →
+  `-t500x500`, proxied (`sndcdn.com` is on the image allowlist); labels from `detect_labels`.
+  Attribution (cache-only) treats the uploader as an artist channel when the account is
+  verified or has publisher metadata.
+- Streaming, progressive MP3: `/api/stream/sc:<id>` relays it like YouTube audio (same Range
+  handling). Its URL lives only about track length + 100 s, so the URL cache uses a 20 s margin
+  for `sc:` ids and never persists them; a 403 re-resolves once.
+- Streaming, HLS (`sc_stream.py`): the m3u8 is signed and read, every segment is HEADed (16 in
+  parallel, ~0.4 s for 200 segments) and segment 0 is fetched, so the exact total size is known
+  before any audio is served. The file is `init (rewritten) + segments` in
+  `<data>/sc-cache/<id>.m4a` (`.mp3` for MP3 segments), written sparse as `<id>.part` and renamed
+  when complete. The init rewrite sets the `mvhd`/`tkhd`/`mdhd` durations (0 upstream) to the
+  EXTINF sum, adds `mehd`, and appends one `sidx` (v1) indexing every segment (sizes from the
+  HEADs, durations from EXTINF, timescale and start time from segment 0's own `sidx`); each
+  segment's own `sidx` box is renamed `free` (same size). Without the single index Chromium's
+  `loadedmetadata` took 2.3–2.6 s on a cold 33-min mix (it walks every segment's boxes); with the
+  segment `sidx` boxes left in it reported only the first segment's length. Range requests are answered at once with exact `Content-Length`/
+  `Content-Range` (the init comes from memory, so Safari's `bytes=0-1` probe needs no segment);
+  bytes beyond what is on disk wait for their segment, which is fetched first (plus 3 read-ahead);
+  a background fill downloads the rest through 6 process-wide slots (readers' own segments skip
+  the queue) and pauses once a track has had no reader for 30 s (the partial file resumes on the
+  next request). Each response holds a lease with its own fd, taken before the response is
+  returned, so finishing, renaming or evicting cannot affect a body in flight. The init rewrite
+  is bounds-checked and verified by re-parsing; on any problem the original init is used
+  unchanged (and renditions over 65535 segments get no `sidx`). Concurrent requests share one plan and one
+  fetch per segment. Expired segment URLs (403/410) re-sign once and map by index (sizes must
+  match). `POST /prepare` plans the track and fetches its first 3 segments only. Finished files
+  are kept with LRU eviction at 2 GB total, `.part` files counted (mtime touched on each serve;
+  files being served are skipped); `.part` files are
+  deleted at startup, and at most 8 unfinished entries nobody is reading (prepared, never
+  played) stay open. Measured (2026-11-22, Chromium): cold start 0.4 s (2.5 min track) to
+  0.66 s (33 min mix) to `loadedmetadata`, seek into a not-yet-downloaded part ~70 ms, duration
+  exact.
+- Priority: official songs keep coming from YT Music first. For unofficial material SoundCloud
+  comes before plain YouTube: search section order, unofficial tapes (sets, full uploads and
+  per-track search before YouTube), imports (local-file rows search SoundCloud first; other rows
+  try SoundCloud after YT Music songs/videos and before plain YouTube), artist page `unreleased`
+  (adds SoundCloud `"<artist> unreleased"`).
+- Mixtape mode works on long SoundCloud uploads: `/api/mixtape/sc:<id>` reads title, uploader,
+  duration and description timestamps from api-v2; segments get `source: "soundcloud"`.
+- Lyrics: the backend skips the YT Music lyrics lookup for `sc:` ids (title/artist sources only).
 
 ### Artist attribution for fan uploads (`backend/app/attribution.py`)
 Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when evidence allows.
@@ -108,11 +178,22 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
 - Applied to: search `youtube` results, artist page `fromYoutube` + `unreleased`, assembled
   unofficial tapes, and tracks recorded to history/likes when they lack `artistId`.
 - Artist page `unreleased`: YT Music `videos` search + yt-dlp search for `"<artist> unreleased"`
-  and `"<artist> leak"`, keep tracks attributed to this artist (artistId match), drop videoIds in
+  and `"<artist> leak"`, plus SoundCloud `"<artist> unreleased"`, keep tracks attributed to this artist (artistId match), drop videoIds in
   `topSongs` and official (`ytmusic`) tracks, dedupe by cleaned title (keep most viewed), sort by
   `views` desc, max 25. Either source failing is tolerated.
+- SoundCloud tracks go through the same attribution: candidates from the title, and the
+  publisher artist or uploader only when the account is verified or has publisher metadata
+  (that evidence is remembered in memory per `sc:` id so history/likes/playlist adds, which
+  only get the client's Track, are credited the same way). History, likes and playlist adds
+  attribute cache-only before writing.
 - Stats: `topArtists` group by `artistId` when present, else by normalized primary artist
-  (feat. removed); the label is the most common display name; `artistId` included when known.
+  (feat. removed). A name that no play carries an id for is resolved through the attribution
+  cache (`attr:artist:<name>`), so YT Music, YouTube and SoundCloud plays of one artist land on
+  one row with the YT Music browseId; the label is the canonical name when known, else the most
+  common display name; artwork prefers a YT Music song's.
+- Backfill: 60 s after startup a background task credits stored YouTube/SoundCloud tracks
+  without `artistId` (cached answers first, then at most 200 YT Music lookups per start, 1 s
+  apart, stopping on the first YT Music error). It never blocks requests.
 
 ### Unofficial releases (mixtapes not on streaming)
 | Method | Path | Response |
@@ -163,9 +244,18 @@ module that calls them).
   up to 3 redirects, re-checking the allowlist at every hop. A 404 cover returns 404 and the
   client shows its artwork fallback.
 
-Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`):
+Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`, key `unofficial:tape:v2:<id>`):
 1. YT Music `albums` search `"<artist> <title>"`; an exact normalized title + artist match means
    it is on streaming: `status: "streaming"`, `albumBrowseId`.
+1a. SoundCloud set (`/search/playlists` `"<artist> <title>"`, searched together with step 1).
+   Accept rule `unofficial_match.set_reject`: the full-video title/artist/reject-word rules below
+   (artist in the set title, uploader or publisher artist); `track_count` within 0.6–1.6× the
+   MusicBrainz count (+1), at least 3 when unknown; length within 0.6–1.6× the total when known.
+   Closest track count first; up to 2 sets are hydrated and the first with at least half of its
+   tracks playable wins: `status: "assembled"` with those SoundCloud tracks (`album` = tape title).
+1b. SoundCloud full-length upload (`/search/tracks` `"<artist> <title>"`): same accept rule and
+   tracklist requirement as step 2 → `status: "video"`, `videoId: "sc:<id>"` (opens in mixtape mode).
+   A SoundCloud failure makes the result non-cacheable and falls through.
 2. Full video (`yt-dlp` search `"<artist> <title> full mixtape"` and `"<artist> <title> mixtape"`).
    Accept rule in `backend/app/unofficial_match.py` (pure, unit tested):
    - Every word of the normalized tape title appears in the video title. Normalize:
@@ -179,22 +269,23 @@ Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`):
    - The video counts only if mixtape detection finds a tracklist (chapters or description).
      Then `status: "video"`, `videoId`. Otherwise fall through to step 3.
 3. Assembled: MusicBrainz tracklist (the release in the group with the most tracks). Per
-   track, `yt-dlp` search `"<artist> <track>"`, then YT Music `videos` filter. 3 concurrent;
+   track, SoundCloud `/search/tracks` `"<artist> <track>"` (no retry), then `yt-dlp` search, then
+   YT Music `videos` filter. 3 concurrent;
    retry once on 0 results. A source that errors (YouTube 403 throttling) is skipped for the
    rest of the tape. Results touched by any lookup error are returned but not cached. Accept rule:
    - The cleaned track title is contained in the video title. Artist in title or channel.
    - Length within ±15% or ±20 s when known; generic titles (Intro, Outro, Skit,
      ≤3 characters) need ±10%.
    - Same reject words as step 2.
-   Matched tracks go in `tracks` (plain videoId identity); unmatched titles go in `missing`.
+   Matched tracks go in `tracks` (plain videoId identity, `sc:<id>` for SoundCloud); unmatched titles go in `missing`.
    `status: "assembled"`, or `"not_found"` when nothing matched.
 
 ### Stream + images
 | Method | Path | Notes |
 |---|---|---|
-| GET/HEAD | /api/stream/{videoId} | Relays audio. Full `Range` support: forwards the client's Range upstream, returns 206 with `Content-Range`, `Content-Length`, `Accept-Ranges: bytes`, correct `Content-Type` (`audio/mp4` for m4a). No Range: 200 with full length. Must answer Safari's `bytes=0-1` probe correctly. Resolved URLs cached in memory until `expire` query param minus 5 min; on upstream 403/410 re-resolve once and retry. Stream with an `httpx.AsyncClient`, chunked, close upstream when the client disconnects. |
+| GET/HEAD | /api/stream/{videoId} | Relays audio (`sc:<id>`: see "SoundCloud" for HLS assembly). Full `Range` support: forwards the client's Range upstream, returns 206 with `Content-Range`, `Content-Length`, `Accept-Ranges: bytes`, correct `Content-Type` (`audio/mp4` for m4a). No Range: 200 with full length. Must answer Safari's `bytes=0-1` probe correctly. Resolved URLs cached in memory until `expire` query param minus 5 min; on upstream 403/410 re-resolve once and retry. Stream with an `httpx.AsyncClient`, chunked, close upstream when the client disconnects. |
 | POST | /api/stream/{videoId}/prepare | Resolves and caches the URL ahead of time. `{ok: true}` |
-| GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`, `coverartarchive.org`, `archive.org` (redirects followed, max 3, allowlist re-checked per hop). Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
+| GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`, `coverartarchive.org`, `sndcdn.com`, `archive.org` (redirects followed, max 3, allowlist re-checked per hop). Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
 
 ### Mixtape mode
 | Method | Path | Body | Response |
@@ -258,7 +349,7 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 Local files: Exportify rows whose Track URI is `spotify:local:<artist>:<album>:<title>:<seconds>`
 (URL-encoded, `+` = space) are parsed from the URI when CSV columns are blank, file-name noise (track
 number, extension) is removed, and "Artist - Title" is split when the artist is blank. They skip the ISRC
-step and search YT Music videos, then plain YouTube, then YT Music songs; leak/unreleased/snippet/remix words
+step and search SoundCloud, then YT Music videos, then plain YouTube, then YT Music songs; leak/unreleased/snippet/remix words
 in the source are not penalized, UGC uploads are accepted, an artist must show in the title or channel, and
 type-beat/reaction videos are rejected. `SpotifyMatch.query.local` is `true` for these rows and
 `needsReview` is set below confidence 0.8 (0.7 for other rows). A row with no usable title returns no match.
@@ -267,8 +358,9 @@ Matching (`backend/app/spotify_match.py` scores, `routers/imports.py` runs the c
 source song goes through these searches in order and stops at the first one whose best candidate
 scores ≥ 0.85: (a) the ISRC (Spotify rows that have one; a hit counts only when title, artist and
 length agree), (b) YT Music songs `"<clean title> <primary artist> <featured artists>"`, (c) songs
-with all credited artists (or the title alone for a single artist), (d) YT Music videos, (e) plain
-YouTube via yt-dlp (failures such as 403 are tolerated). A failed or empty songs search is retried
+with all credited artists (or the title alone for a single artist), (d) YT Music videos, (e)
+SoundCloud tracks, (f) plain YouTube via yt-dlp (failures such as 403 are tolerated; SoundCloud
+and yt-dlp are not retried). A failed or empty songs search is retried
 once after 1 s. Candidates from every strategy that ran are ranked together; the best is the
 match and the next four are `alternatives`.
 
@@ -282,7 +374,7 @@ versions the source title does not have ×0.65, a source version missing from th
 cover-act artists ×0.6, UGC uploads ×0.95. A title similarity under 0.8 caps the score at
 0.3 + 0.6 × similarity; an artist mismatch caps it at 0.65. Same album +0.05. `confidence < 0.7` means
 it needs review. Results are cached in `ExternalCache` for 30 days (key: mode, normalized title,
-artist, 5 s duration bucket, ISRC); "no match" and results after a failed search are not cached. At most 4 rows run at once.
+artist, 5 s duration bucket, ISRC; key prefix `import-match:v2`); "no match" and results after a failed search are not cached. At most 4 rows run at once.
 
 YouTube imports fetch the whole playlist (no length cap) and keep its order:
 - YT Music songs (`MUSIC_VIDEO_TYPE_ATV`) and items whose title marks their own version (live,

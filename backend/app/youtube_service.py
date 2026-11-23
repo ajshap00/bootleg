@@ -631,14 +631,18 @@ async def artist(browse_id: str) -> s.ArtistPage:
 
 
 async def _unreleased_candidates(name: str, known: dict[str, attribution.Match]) -> list[s.Track]:
-    """Fan uploads for "<artist> unreleased" / "<artist> leak" (YT Music videos + yt-dlp), attributed.
+    """Fan uploads for "<artist> unreleased" / "<artist> leak" (YT Music videos + yt-dlp) and
+    SoundCloud "<artist> unreleased", attributed.
 
     Each source may fail on its own (yt-dlp search is often throttled with HTTP 403).
     """
+    from . import soundcloud_service  # it imports this module
+
     queries = [f"{name} unreleased", f"{name} leak"]
     searches = [
         *(asyncio.ensure_future(_call("YT Music video search failed", _ytm_search_blocking, q, "videos")) for q in queries),
         *(asyncio.ensure_future(_call("YouTube search failed", _ytdlp_search_blocking, q, 20)) for q in queries),
+        asyncio.ensure_future(soundcloud_service.search_with_evidence(queries[0])),
     ]
     # A throttled yt-dlp search can take 5+ s to fail; the page does not wait for it.
     await asyncio.wait(searches, timeout=UNRELEASED_SEARCH_SECONDS)
@@ -654,6 +658,13 @@ async def _unreleased_candidates(name: str, known: dict[str, attribution.Match])
             log.info("unreleased search failed for %r: %s", name, str(task.exception())[:200])
             continue
         res = task.result()
+        if idx == len(searches) - 1:  # SoundCloud: (track, evidence) pairs
+            for t, ev in res:
+                if t.id not in seen:
+                    seen.add(t.id)
+                    tracks.append(t)
+                    evidence[t.id] = ev
+            continue
         is_ytm = idx < len(queries)
         for item in res:
             t = track_from_ytm(item, is_song=False) if is_ytm else track_from_flat(item)

@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-from .schemas import Label, MixtapeEntry, Track, proxy_url
+from .schemas import Label, MixtapeEntry, Source, Track, proxy_url
 from .titles import clean_title, detect_labels
 
 _TS = r"(?:\d{1,2}:\d{2}:\d{2}|\d{1,3}:\d{2})"
@@ -104,6 +104,7 @@ def entries_to_tracks(
     default_artist: str,
     artwork_url: str | None,
     channel: str | None = None,
+    source: Source = "youtube",
 ) -> list[Track]:
     """Expand entries into playable segment tracks (end = next start, last = duration)."""
     tracks: list[Track] = []
@@ -116,7 +117,7 @@ def entries_to_tracks(
             Track(
                 id=f"{video_id}@{start_int}",
                 video_id=video_id,
-                source="youtube",
+                source=source,
                 title=e.title,
                 original_title=e.title,
                 artist=e.artist or default_artist,

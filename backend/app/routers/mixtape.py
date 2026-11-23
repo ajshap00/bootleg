@@ -8,6 +8,7 @@ from sqlmodel import Session
 
 from .. import mixtape_parse as mp
 from .. import schemas as s
+from .. import soundcloud_service as sc
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
 from ..cache import TTLCache
@@ -24,6 +25,8 @@ class EntriesBody(s.Camel):
 
 
 async def _info(video_id: str) -> s.VideoInfo:
+    if video_id.startswith("sc:"):  # a long SoundCloud upload: timestamps come from its description
+        return await info_cache.get_or_set(video_id, lambda: sc.video_info(video_id))
     return await info_cache.get_or_set(video_id, lambda: yt.video_info(video_id))
 
 
@@ -52,6 +55,7 @@ async def build(session: Session, video_id: str) -> s.Mixtape:
         tracks=mp.entries_to_tracks(
             entries, video_id=video_id, duration=info.duration, default_artist=artist,
             artwork_url=info.thumbnail, channel=info.channel,
+            source="soundcloud" if video_id.startswith("sc:") else "youtube",
         ),
     )
 

@@ -7,7 +7,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, model_serializer
 from pydantic.alias_generators import to_camel
 
-Source = Literal["ytmusic", "youtube"]
+Source = Literal["ytmusic", "youtube", "soundcloud"]
 Label = Literal["official", "mixtape", "live", "remix", "sped_up", "slowed", "fan_made", "leak"]
 AlbumKind = Literal["album", "single", "ep", "playlist", "mixtape"]
 
@@ -97,6 +97,13 @@ class SearchResults(Camel):
     youtube: list[Track] = []
     # True when an upstream call failed or timed out: clients should refetch soon.
     degraded: bool = False
+
+
+class SoundCloudResults(Camel):
+    """`/api/search/soundcloud`: playable tracks and sets (sets open via /api/ytplaylist/sc:<id>)."""
+
+    tracks: list[Track] = []
+    sets: list[YtPlaylistSummary] = []
 
 
 class ArtistPage(Camel):

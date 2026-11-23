@@ -102,6 +102,40 @@ def pick_full_videos(tape: str, artist: str, total: float, cands: list[Candidate
     return sorted(acc, key=lambda c: -(c.duration or 0))
 
 
+# ---------------------------------------------------------------- SoundCloud sets
+
+def set_reject(tape: str, artist: str, n_tracks: int, total: float, raw: dict[str, Any]) -> str | None:
+    """None when a SoundCloud set (api-v2 playlist) is accepted as the tape, else the reason.
+
+    Same title/artist/reject-word rules as a full video (artist in the set title, its uploader or
+    its publisher artist); track count within 0.6-1.6x the MusicBrainz count (+1) and total length
+    within 0.6-1.6x when known; at least 3 tracks when the tracklist is unknown.
+    """
+    user = (raw.get("user") or {}).get("username") or ""
+    pub = (raw.get("publisher_metadata") or {}).get("artist") or ""
+    cand = Candidate(id=str(raw.get("id")), title=raw.get("title") or "", channel=f"{user} {pub}",
+                     duration=(raw.get("duration") or 0) / 1000 or None)
+    reason = full_video_reject(tape, artist, 0, cand)
+    if reason not in (None, "duration"):
+        return reason
+    count = int(raw.get("track_count") or 0)
+    if n_tracks:
+        if not 0.6 * n_tracks <= count <= 1.6 * n_tracks + 1:
+            return "track-count"
+    elif count < 3:
+        return "track-count"
+    if total and cand.duration and not 0.6 * total <= cand.duration <= 1.6 * total:
+        return "duration"
+    return None
+
+
+def pick_sets(tape: str, artist: str, n_tracks: int, total: float, sets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Accepted sets, closest track count first, then closest length."""
+    acc = [p for p in sets if p.get("kind", "playlist") == "playlist" and set_reject(tape, artist, n_tracks, total, p) is None]
+    return sorted(acc, key=lambda p: (abs(int(p.get("track_count") or 0) - n_tracks) if n_tracks else 0,
+                                      abs((p.get("duration") or 0) / 1000 - total) if total else 0))
+
+
 # ---------------------------------------------------------------- per track
 
 def _contains(hay: list[str], needle: list[str]) -> bool:

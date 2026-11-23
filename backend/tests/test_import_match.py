@@ -151,6 +151,7 @@ def net(monkeypatch):
     monkeypatch.setattr(yt, "search_songs", fake("songs"))
     monkeypatch.setattr(yt, "search_videos", fake("videos"))
     monkeypatch.setattr(yt, "search_youtube", fake("youtube"))
+    monkeypatch.setattr(im.sc, "search_tracks", fake("soundcloud"))
     monkeypatch.setattr(im, "read_cache", lambda k, ttl: cache.get(k))
     monkeypatch.setattr(im, "write_cache", lambda k, v: cache.__setitem__(k, v))
     monkeypatch.setattr(im, "RETRY_SECONDS", 0)
@@ -191,7 +192,7 @@ def test_retry_then_youtube_403_tolerated_and_failure_not_cached(net):
     answers["youtube"] = yt.ExtractionError("HTTP Error 403")
     result = asyncio.run(im.match_row(row("Song", "Artist", 200)))
     assert result.match is None
-    assert [c[0] for c in calls] == ["songs", "songs", "songs", "videos", "youtube"]
+    assert [c[0] for c in calls] == ["songs", "songs", "songs", "videos", "soundcloud", "youtube"]
     assert cache == {}
 
 
@@ -330,12 +331,25 @@ def test_local_cascade_order_and_no_isrc(net):
     answers["videos"] = [mk("Lil Uzi Vert - Sasuke (Leak)", "Up", 181, source="youtube")]
     result = asyncio.run(im.match_row(lrow("Sasuke (Leak)")))
     assert result.match and result.confidence >= 0.85
-    assert calls == [("videos", "Sasuke Leak Lil Uzi Vert")]
+    assert calls == [("soundcloud", "Sasuke Leak Lil Uzi Vert"), ("videos", "Sasuke Leak Lil Uzi Vert")]
     calls.clear()
     answers["videos"] = []
     asyncio.run(im.match_row(lrow("Nothing Here")))
-    assert [k for k, _ in calls] == ["videos", "youtube", "songs", "songs"]  # songs retried once when empty
-    assert [k for k, _ in im.strategies(sm.CsvRow("T", "A", None, 1, isrc="USUG11904206", local=True), "full")] == ["videos", "youtube", "songs"]
+    assert [k for k, _ in calls] == ["soundcloud", "videos", "youtube", "songs", "songs"]  # songs retried once when empty
+    assert [k for k, _ in im.strategies(sm.CsvRow("T", "A", None, 1, isrc="USUG11904206", local=True), "full")] == ["soundcloud", "videos", "youtube", "songs"]
+
+
+def test_soundcloud_outage_alone_still_caches_youtube_match(net):
+    calls, answers, cache = net
+    answers["soundcloud"] = RuntimeError("SoundCloud down")
+    answers["videos"] = [mk("Lil Uzi Vert - Sasuke (Leak)", "Up", 181, source="youtube")]
+    assert asyncio.run(im.match_row(lrow("Sasuke (Leak)"))).match
+    assert len(cache) == 1  # cached despite the SoundCloud error
+    cache.clear()
+    answers["videos"] = RuntimeError("YT down")
+    answers["soundcloud"] = [mk("Lil Uzi Vert - Sasuke (Leak)", "Up", 181, source="soundcloud")]
+    assert asyncio.run(im.match_row(lrow("Sasuke (Leak)"))).match
+    assert cache  # SoundCloud matched first, nothing else ran or failed
 
 
 def test_local_unusable_row_needs_review_without_search(net):

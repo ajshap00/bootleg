@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import Field
 from sqlmodel import Session, select
 
+from .. import attribution
 from .. import schemas as s
 from ..auth import CurrentUser, DbSession, current_user
 from ..config import settings
@@ -83,7 +84,8 @@ def list_playlists(user: CurrentUser, session: DbSession) -> list[s.PlaylistSumm
 
 
 @router.post("", response_model=s.Playlist)
-def create_playlist(body: CreateBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+async def create_playlist(body: CreateBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+    body.tracks = await attribution.attribute(body.tracks)  # before any write: the cache uses its own connection
     pl = Playlist(user_id=user.id, name=body.name.strip() or "Untitled")  # type: ignore[arg-type]
     session.add(pl)
     session.flush()
@@ -126,7 +128,8 @@ def delete_playlist(playlist_id: int, user: CurrentUser, session: DbSession) -> 
 
 
 @router.post("/{playlist_id}/tracks", response_model=s.Playlist)
-def add_tracks(playlist_id: int, body: AddTracksBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+async def add_tracks(playlist_id: int, body: AddTracksBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+    body.tracks = await attribution.attribute(body.tracks)  # cache-only, like history and likes
     pl = _own(session, user.id, playlist_id)
     insert_tracks(session, pl, body.tracks, body.position)
     session.commit()

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import Field
 
 from .. import schemas as s
+from .. import soundcloud_service as sc
 from .. import spotify_match as sm
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
@@ -81,9 +82,10 @@ def strategies(row: sm.CsvRow, mode: str) -> list[Strategy]:
     query = sm.query_for(row)
     out: list[Strategy] = []
     if row.local and mode == "full":
-        # Leaks live on YouTube, not streaming: uploads first, then songs in case it was released since.
-        out += [("videos", lambda: yt.search_videos(query)), ("youtube", lambda: yt.search_youtube(query, 10)),
-                ("songs", lambda: yt.search_songs(query))]
+        # Leaks live on SoundCloud and YouTube, not streaming: uploads first (SoundCloud before
+        # YouTube), then songs in case it was released since.
+        out += [("soundcloud", lambda: sc.search_tracks(query, 10)), ("videos", lambda: yt.search_videos(query)),
+                ("youtube", lambda: yt.search_youtube(query, 10)), ("songs", lambda: yt.search_songs(query))]
         return out
     if mode == "full" and row.isrc:
         out.append(("isrc", lambda: yt.search_songs(row.isrc or "")))
@@ -94,6 +96,7 @@ def strategies(row: sm.CsvRow, mode: str) -> list[Strategy]:
         out.append(("songs_alt", lambda: yt.search_songs(alt)))
     if mode == "full":
         out.append(("videos", lambda: yt.search_videos(query)))
+        out.append(("soundcloud", lambda: sc.search_tracks(query, 10)))  # before plain YouTube
         out.append(("youtube", lambda: yt.search_youtube(query, 10)))
     return out
 
@@ -110,7 +113,7 @@ async def _run(name: str, fn: Callable[[], Awaitable[list[s.Track]]]) -> list[s.
         try:
             found = await fn()
         except yt.ExtractionError:
-            if name == "youtube" or attempt:  # yt-dlp search is often throttled (403): no retry
+            if name in ("youtube", "soundcloud") or attempt:  # yt-dlp is often throttled (403): no retry
                 raise
         else:
             if found or name != "songs" or attempt:
@@ -123,12 +126,16 @@ async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
     """Try strategies until one yields a confident match; rank every candidate seen. Returns (result, any_failed)."""
     pool: list[s.Track] = []
     failed = False
+    errors = ran = 0
     for name, fn in strategies(row, mode):
+        ran += 1
         try:
             found = await _run(name, fn)
         except Exception as exc:  # noqa: BLE001 - one failed strategy must not sink the row
             log.info("import search %s failed for %r: %s", name, row.title, exc)
-            failed = True
+            errors += 1
+            # A SoundCloud outage alone must not stop YouTube matches from being cached.
+            failed = failed or name != "soundcloud"
             continue
         if name == "isrc":
             found = [t for t in found if _isrc_verified(row, t)]
@@ -137,6 +144,7 @@ async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
         ranked = sm.rank(row, pool)
         if ranked and ranked[0][1] >= sm.STOP_THRESHOLD:
             break
+    failed = failed or (ran > 0 and errors == ran)
     ranked = sm.rank(row, pool)
     if not ranked:
         return MatchResult(), failed

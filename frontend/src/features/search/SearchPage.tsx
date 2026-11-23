@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsOffline } from '../../api/connectivity';
-import { prefetchSearch, useSearch, useSearchYoutube, useSuggest } from '../../api/queries';
+import { prefetchSearch, useSearch, useSearchSoundcloud, useSearchYoutube, useSuggest } from '../../api/queries';
 import { fadeFast } from '../../design/motion';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
@@ -60,6 +60,7 @@ export function SearchPage() {
   const search = useSearch(q);
   // Plain-YouTube results load after the main results, for the query those results answer.
   const youtube = useSearchYoutube(search.data?.query ?? '');
+  const soundcloud = useSearchSoundcloud(search.data?.query ?? '');
   const suggestTerm = useDebounced(value.trim(), SUGGEST_DEBOUNCE_MS);
   const suggest = useSuggest(suggestTerm);
   const trimmed = value.trim();
@@ -92,7 +93,10 @@ export function SearchPage() {
     !search.data.top &&
     [search.data.songs, search.data.albums, search.data.artists, search.data.playlists, search.data.youtube].every((l) => l.length === 0) &&
     !youtube.isPending &&
-    !youtube.data?.length;
+    !youtube.data?.length &&
+    !soundcloud.isPending &&
+    !soundcloud.data?.tracks.length &&
+    !soundcloud.data?.sets.length;
 
   return (
     <div className="px-4 pb-8 lg:px-8">
@@ -228,6 +232,8 @@ export function SearchPage() {
                 query={search.data.query || q}
                 extraYoutube={youtube.data}
                 youtubePending={youtube.isPending}
+                soundcloud={soundcloud.data}
+                soundcloudPending={soundcloud.isPending}
                 onInteract={() => {
                   setCommitted(q);
                   addRecent(q);

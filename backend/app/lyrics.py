@@ -353,7 +353,7 @@ async def find_lyrics(
         clean, primary = lyric_title(title), _ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0] or artist
         matches = _matcher(title, artist, duration)
         coros += [lrcmux.fetch(client, clean, primary, matches), netease.fetch(client, clean, primary, matches)]
-    if video_id:
+    if video_id and not video_id.startswith("sc:"):  # YT Music lyrics exist only for YouTube ids
         coros.append(youtube_service.lyrics(video_id))
     if coros:
         synced, later_plain = await _first_synced(coros, SYNCED_BUDGET)

@@ -14,6 +14,7 @@ import type {
   PlaylistSummary,
   SearchResults,
   Share,
+  SoundCloudResults,
   Stats,
   Track,
   UnofficialRelease,
@@ -34,6 +35,7 @@ export interface LyricsParams {
 export const qk = {
   search: (q: string) => ['search', q] as const,
   searchYoutube: (q: string) => ['search-youtube', q] as const,
+  searchSoundcloud: (q: string) => ['search-soundcloud', q] as const,
   suggest: (q: string) => ['suggest', q] as const,
   artist: (id: string) => ['artist', id] as const,
   album: (id: string) => ['album', id] as const,
@@ -60,6 +62,8 @@ const enc = encodeURIComponent;
 const fetchers = {
   search: (q: string, signal?: AbortSignal) => api.get<SearchResults>('/api/search', { query: { q }, signal }),
   searchYoutube: (q: string, signal?: AbortSignal) => api.get<Track[]>('/api/search/youtube', { query: { q }, signal }),
+  searchSoundcloud: (q: string, signal?: AbortSignal) =>
+    api.get<SoundCloudResults>('/api/search/soundcloud', { query: { q }, signal }),
   suggest: (q: string, signal?: AbortSignal) => api.get<string[]>('/api/search/suggest', { query: { q }, signal }),
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
@@ -114,6 +118,17 @@ export function useSearchYoutube(q: string) {
     enabled: term.length > 0,
     // An empty answer is often a failed upstream search (cached 30 s server-side): retry sooner.
     staleTime: (query) => (query.state.data?.length ? TEN_MIN : 30_000),
+  });
+}
+
+/** SoundCloud uploads and sets for `q`; loads after the main results like `useSearchYoutube`. */
+export function useSearchSoundcloud(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: qk.searchSoundcloud(term),
+    queryFn: ({ signal }) => fetchers.searchSoundcloud(term, signal),
+    enabled: term.length > 0,
+    staleTime: (query) => (query.state.data?.tracks.length ? TEN_MIN : 30_000),
   });
 }
 

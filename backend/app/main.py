@@ -1,6 +1,7 @@
 """App factory: lifespan, error handlers, routers and SPA static serving."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import auth, stream
+from . import attribution, auth, stream
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
@@ -55,9 +56,12 @@ async def lifespan(app: FastAPI):
         limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
         follow_redirects=False,
     )
+    # Credit stored fan uploads (YouTube, SoundCloud) so old history merges in stats; low priority.
+    backfill = asyncio.create_task(attribution.backfill())
     try:
         yield
     finally:
+        backfill.cancel()
         await app.state.http.aclose()
 
 

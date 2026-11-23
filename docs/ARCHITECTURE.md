@@ -31,6 +31,8 @@ parallel builders never edit the same file.
 | `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |
 | `titles.py` | `clean_title`, `detect_labels` | pure, unit tested |
 | `mixtape_parse.py` | `parse_timestamps(description, duration) -> list[MixtapeEntry]`, `entries_to_tracks` | pure, unit tested |
+| `soundcloud_service.py` | **only** module calling SoundCloud (api-v2 + media CDN): client_id, search tracks/sets, set hydration, playability filter, mapping to `Track` (`sc:<id>`), stream signing, HLS plan (m3u8 + segment sizes) | returns `schemas` objects; raises `SoundCloudError` (an `ExtractionError`) |
+| `sc_stream.py` | SoundCloud HLS → one cached, seekable file under `<data>/sc-cache/`: init rewrite (duration, single `sidx`), on-demand segment fetch + background fill, Range serving, LRU 2 GB | called by `stream.py` for `sc:` ids |
 | `stream.py` | URL cache with expiry, Range relay, `/api/stream/*`, `/api/img*` router | httpx.AsyncClient on app lifespan |
 | `lyrics.py` | LRCLIB client + fallback to youtube_service | |
 | `routers/catalog.py` | search, suggest, artist, album, ytplaylist, track, related, lyrics | TTL cache helper lives in `cache.py` |

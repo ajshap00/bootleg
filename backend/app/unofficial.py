@@ -12,6 +12,7 @@ from sqlmodel import Session
 from . import attribution
 from . import musicbrainz as mb
 from . import schemas as s
+from . import soundcloud_service as sc
 from . import unofficial_match as um
 from . import wikipedia
 from . import youtube_service as yt
@@ -22,6 +23,9 @@ log = logging.getLogger("bootleg.unofficial")
 
 TRACK_CONCURRENCY = 3
 FULL_VIDEO_TRIES = 3
+SC_SET_TRIES = 2
+SC_MIN_PLAYABLE = 0.5  # a set whose tracks are mostly Go+ previews / DRM is not the tape
+TRACK_SOURCES = ("soundcloud", "ytdlp", "ytm_videos")  # per-track search order
 _inflight: dict[str, asyncio.Task[s.UnofficialTape]] = {}
 
 
@@ -66,7 +70,7 @@ class _Transient:
 
 async def resolve(client: httpx.AsyncClient, rgid: str) -> s.UnofficialTape:
     """Cached 7 days; concurrent identical resolves share one run."""
-    key = f"unofficial:tape:{rgid}"
+    key = f"unofficial:tape:v2:{rgid}"  # v2: SoundCloud tiers
     if (hit := mb.read_cache(key)) is not None:
         return s.UnofficialTape.model_validate(hit)
     task = _inflight.get(key)
@@ -96,16 +100,50 @@ async def _resolve(client: httpx.AsyncClient, rgid: str, flaky: _Transient) -> s
     total = sum(t["length"] for t in tracks) if tracks and all(t["length"] for t in tracks) else 0.0
 
     query = f"{artist} {title}"
-    albums, cands = await asyncio.gather(yt.search_albums(query), yt.find_full_video_candidates(artist, title))
+    albums, sc_sets, sc_uploads = await asyncio.gather(
+        yt.search_albums(query), _soundcloud(sc.set_candidates(query), flaky),
+        _soundcloud(sc.track_candidates(query), flaky),
+    )
     for a in albums:
         if um.is_streaming_album(title, artist, a.title, a.artist):
             return base.model_copy(update={"status": "streaming", "album_browse_id": a.browse_id})
 
+    # Unofficial material: SoundCloud first (a set of the tape, then one full-length upload), then YouTube.
+    for raw in um.pick_sets(title, artist, len(tracks), total, sc_sets)[:SC_SET_TRIES]:
+        found = await _set_tracks(raw, flaky)
+        if found and len(found) >= SC_MIN_PLAYABLE * (raw.get("track_count") or len(found)):
+            return base.model_copy(update={
+                "status": "assembled", "tracks": [t.model_copy(update={"album": title}) for t in found],
+            })
+    for cand in um.pick_full_videos(title, artist, total, sc_uploads)[:FULL_VIDEO_TRIES]:
+        if await _has_tracklist(cand.id, flaky):
+            return base.model_copy(update={"status": "video", "video_id": cand.id})
+
+    cands = await yt.find_full_video_candidates(artist, title)
     for cand in um.pick_full_videos(title, artist, total, cands)[:FULL_VIDEO_TRIES]:
         if await _has_tracklist(cand.id, flaky):
             return base.model_copy(update={"status": "video", "video_id": cand.id})
 
     return await _assemble(base, tracks, flaky)
+
+
+async def _soundcloud(lookup: Awaitable[list], flaky: _Transient) -> list:
+    """A SoundCloud search that may fail: [] and a non-cacheable result instead of an error."""
+    try:
+        return await lookup
+    except sc.SoundCloudError as exc:
+        log.warning("SoundCloud lookup failed: %s", exc)
+        flaky.hit = True
+        return []
+
+
+async def _set_tracks(raw: dict, flaky: _Transient) -> list[s.Track]:
+    try:
+        return (await sc.set_tracks(f"sc:{raw['id']}"))[1]
+    except sc.SoundCloudError as exc:
+        log.warning("SoundCloud set %s failed: %s", raw.get("id"), exc)
+        flaky.hit = True
+        return []
 
 
 async def _has_tracklist(video_id: str, flaky: _Transient) -> bool:
@@ -119,16 +157,18 @@ async def _has_tracklist(video_id: str, flaky: _Transient) -> bool:
 
 
 async def _search_with_retry(query: str, source: str) -> list[um.Candidate]:
+    if source == "soundcloud":  # fast and consistent: no retry
+        return await sc.track_candidates(query, 8)
     cands = await yt.search_track_candidates(query, source)
     return cands or await yt.search_track_candidates(query, source)
 
 
 async def _match_track(artist: str, title: str, length: float, blocked: set[str]) -> um.Candidate | None:
-    """yt-dlp first, then YT Music videos. A source that errors (e.g. YouTube 403 throttling)
-    is skipped for the rest of the tape so one block does not cost dozens more requests."""
+    """SoundCloud first, then yt-dlp, then YT Music videos. A source that errors (e.g. YouTube 403
+    throttling) is skipped for the rest of the tape so one block does not cost dozens more requests."""
     query = f"{artist} {title}"
     error: yt.ExtractionError | None = None
-    for source in ("ytdlp", "ytm_videos"):
+    for source in TRACK_SOURCES:
         if source in blocked:
             continue
         try:
@@ -139,7 +179,7 @@ async def _match_track(artist: str, title: str, length: float, blocked: set[str]
             continue
         if found:
             return found
-    if error and len(blocked) == 2:
+    if error and len(blocked) == len(TRACK_SOURCES):
         raise error
     return None
 

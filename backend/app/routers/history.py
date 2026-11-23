@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import select
 
 from .. import schemas as s
-from ..attribution import attribute_one
+from ..attribution import attribute_one, resolve_name
 from ..auth import CurrentUser, DbSession, current_user
 from ..models import HistoryRow, ResumeRow, utcnow
 from ..titles import primary_artist
@@ -95,30 +95,45 @@ def stats(user: CurrentUser, session: DbSession, days: int = Query(30, ge=1, le=
 def top_artists(played: list[s.Track], limit: int = 10) -> list[s.TopArtistStat]:
     """Group plays by artistId, else by normalized primary artist ("Lil Wayne ft. Drake" -> Lil Wayne).
 
-    Plays sharing a primary name share that name's most common artistId. History recorded
-    before attribution (no id, or a fan uploader's channel id) still counts toward the artist.
+    Plays sharing a primary name share that name's most common artistId. A name no play carries an
+    id for is resolved through the attribution cache (name -> YT Music artist), so plays recorded
+    before a lookup finished (YouTube, SoundCloud) merge with the YT Music artist's plays. The
+    label is the canonical name when known; artwork prefers a YT Music song's.
     """
     ids_by_name: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for t in played:
         if t.artist_id:
             ids_by_name[norm(primary_artist(t.artist))][t.artist_id] += 1
+    resolved: dict[str, tuple[str, str] | None] = {}
+    canonical: dict[str, str] = {}
     plays: Counter[str] = Counter()
     labels: defaultdict[str, Counter[str]] = defaultdict(Counter)
     art: dict[str, str | None] = {}
+    official_art: dict[str, str] = {}
     artist_ids: dict[str, str] = {}
     for t in played:
         name = primary_artist(t.artist)
         known = ids_by_name.get(norm(name))
         artist_id = known.most_common(1)[0][0] if known else None
+        if artist_id is None and norm(name):
+            if norm(name) not in resolved:
+                resolved[norm(name)] = resolve_name(name)
+            match = resolved[norm(name)]
+            if match:
+                artist_id = match[1]
+                canonical[f"id:{artist_id}"] = match[0]
         key = f"id:{artist_id}" if artist_id else f"name:{norm(name) or name}"
         if artist_id:
             artist_ids[key] = artist_id
         plays[key] += 1
         labels[key][name] += 1
         art.setdefault(key, t.artwork_url)
+        if t.source == "ytmusic" and t.artwork_url:
+            official_art.setdefault(key, t.artwork_url)
     return [
         s.TopArtistStat(
-            artist=labels[k].most_common(1)[0][0], artist_id=artist_ids.get(k), plays=n, artwork_url=art.get(k)
+            artist=canonical.get(k) or labels[k].most_common(1)[0][0], artist_id=artist_ids.get(k), plays=n,
+            artwork_url=official_art.get(k) or art.get(k),
         )
         for k, n in plays.most_common(limit)
     ]

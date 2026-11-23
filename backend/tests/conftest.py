@@ -25,6 +25,23 @@ def _no_artist_lookups(monkeypatch):
     monkeypatch.setattr(attribution, "_search_artists", none)
 
 
+@pytest.fixture(autouse=True)
+def _no_soundcloud(monkeypatch):
+    """SoundCloud is never reached in tests: every request answers 503 unless a test patches it."""
+    import httpx
+
+    from app import soundcloud_service
+
+    def refuse(_request):
+        return httpx.Response(503)
+
+    monkeypatch.setattr(soundcloud_service, "_http", httpx.AsyncClient(transport=httpx.MockTransport(refuse)))
+    monkeypatch.setattr(soundcloud_service, "_media", httpx.AsyncClient(transport=httpx.MockTransport(refuse)))
+    monkeypatch.setattr(soundcloud_service, "_last_refresh", float("-inf"))
+    monkeypatch.setattr(soundcloud_service, "_client_id", "t" * 32)
+    soundcloud_service._track_cache.clear()
+
+
 @pytest.fixture()
 def client(tmp_path):
     engine = db._make_engine(f"sqlite:///{tmp_path / 'test.db'}")

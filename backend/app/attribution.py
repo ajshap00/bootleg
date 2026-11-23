@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -43,6 +44,9 @@ _GENERIC_TAGS = {
     "cdq", "og", "free", "unreleasedmusic", "rapper", "newsong", "audio", "remix",
 }
 _QUOTES = "\"'“”‘’`"
+
+
+_UPLOADS = ("youtube", "soundcloud")  # sources whose artist text is an uploader, not a credit
 
 
 @dataclass(frozen=True)
@@ -112,7 +116,7 @@ def rank_unreleased(tracks: list[s.Track], artist_id: str, exclude_ids: set[str]
     """Keep this artist's non-official tracks, one per song (most viewed), most viewed first."""
     best: dict[str, s.Track] = {}
     for t in tracks:
-        if t.source != "youtube" or t.artist_id != artist_id or t.video_id in exclude_ids:
+        if t.source not in _UPLOADS or t.artist_id != artist_id or t.video_id in exclude_ids:
             continue
         key = title_key(t.title, t.artist) or t.video_id
         if key not in best or (t.views or 0) > (best[key].views or 0):
@@ -185,6 +189,25 @@ def _evidence_candidates(t: s.Track, ev: Evidence | None) -> list[str]:
     return candidates(t.original_title or t.title, ev.channel, ev.description, ev.artist_channel)
 
 
+# Evidence seen when SoundCloud tracks were mapped (verified uploader / publisher artist), so a
+# track recorded later from a client payload (history, likes, playlists) is credited the same way.
+_REMEMBERED_MAX = 5000
+_remembered: OrderedDict[str, Evidence] = OrderedDict()
+
+
+def remember(video_id: str, ev: Evidence) -> None:
+    _remembered[video_id] = ev
+    _remembered.move_to_end(video_id)
+    while len(_remembered) > _REMEMBERED_MAX:
+        _remembered.popitem(last=False)
+
+
+def resolve_name(name: str) -> Match | None:
+    """Cache-only: the confirmed YT Music artist for an artist name, if a lookup already found one."""
+    hit = _cached(f"attr:artist:{norm(name)}") if norm(name) else None
+    return hit if hit and hit is not _MISSING else None
+
+
 async def attribute(
     tracks: list[s.Track],
     evidence: dict[str, Evidence] | None = None,
@@ -204,7 +227,8 @@ async def attribute(
         resolved: dict[str, Any] = dict(known or {})
         out: list[s.Track] = []
         for t in tracks:
-            cands = _evidence_candidates(t, evidence.get(t.video_id)) if t.source == "youtube" else []
+            ev = evidence.get(t.video_id) or _remembered.get(t.video_id)
+            cands = _evidence_candidates(t, ev) if t.source in _UPLOADS else []
             match = None
             for name in cands:
                 key = norm(name)
@@ -231,6 +255,62 @@ async def attribute_one(track: s.Track) -> s.Track:
     which for a fan upload is not the artist. A miss or an uncached name leaves the track
     unchanged (the background lookup fills the cache for the next play).
     """
-    if track.source != "youtube":
+    if track.source not in _UPLOADS:
         return track
     return (await attribute([track]))[0]
+
+
+# ---------------------------------------------------------------- backfill of stored tracks
+
+BACKFILL_DELAY = 60.0  # after startup, so it never competes with the first requests
+BACKFILL_PAUSE = 1.0  # between YT Music lookups: low priority, gentle on YouTube
+BACKFILL_MAX_LOOKUPS = 200  # per run (each process start); cached answers are free
+
+
+async def backfill(delay: float = BACKFILL_DELAY, pause: float = BACKFILL_PAUSE) -> int:
+    """Credit stored upload tracks (YouTube, SoundCloud) that have no artistId, so old history
+    merges into the right artist in stats. Runs in the background; never raises. Returns the
+    number of tracks updated."""
+    from sqlmodel import Session, select
+
+    from .db import get_engine
+    from .models import TrackRow
+
+    await asyncio.sleep(delay)
+    updated = lookups = 0
+    try:
+        with Session(get_engine()) as session:
+            rows = session.exec(select(TrackRow)).all()
+            todo = [(r.id, s.Track.model_validate_json(r.data)) for r in rows]
+        for track_id, t in todo:
+            if t.artist_id or t.source not in _UPLOADS:
+                continue
+            match = None
+            for name in _evidence_candidates(t, _remembered.get(t.video_id)):
+                hit = _cached(f"attr:artist:{norm(name)}")
+                if hit is _MISSING:
+                    if lookups >= BACKFILL_MAX_LOOKUPS:
+                        break
+                    lookups += 1
+                    try:
+                        hit = await _confirm(name)
+                    except Exception:  # noqa: BLE001 - YT Music down: try again next start
+                        return updated
+                    await asyncio.sleep(pause)
+                if hit is not None:
+                    match = hit
+                    break
+            if match:
+                with Session(get_engine()) as session:
+                    row = session.get(TrackRow, track_id)
+                    if row is not None:
+                        fresh = s.Track.model_validate_json(row.data)
+                        row.data = fresh.model_copy(update={"artist": match[0], "artist_id": match[1]}).model_dump_json(by_alias=True)
+                        session.add(row)
+                        session.commit()
+                        updated += 1
+    except Exception as exc:  # noqa: BLE001 - best effort
+        log.warning("attribution backfill stopped: %s", exc)
+    if updated:
+        log.info("attribution backfill credited %d stored tracks", updated)
+    return updated

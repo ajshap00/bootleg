@@ -15,7 +15,8 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import artwork, youtube_service
+from . import artwork, sc_stream, youtube_service
+from . import soundcloud_service as sc
 from .auth import current_user
 from .config import settings
 from .external_cache import delete_cache, read_cache, write_cache
@@ -26,7 +27,11 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 CHUNK = 64 * 1024
 EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
-IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org")
+# SoundCloud progressive URLs live only about track length + 100 s; a 5-minute margin would make
+# them stale at birth. A 403 still triggers a re-resolve.
+SC_EXPIRY_MARGIN = 20
+_YT_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
+IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com")
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
 IMG_REDIRECT_ONLY_SUFFIXES = ("archive.org",)
 IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
@@ -48,7 +53,8 @@ _STREAM_ROW_TTL = timedelta(days=1)
 class StreamUrlCache:
     """videoId -> resolved upstream URL, valid until `expire` minus a safety margin.
 
-    In memory first; with `persistent`, also in `ExternalCache` so resolves survive restarts.
+    In memory first; with `persistent`, also in `ExternalCache` so resolves survive restarts
+    (YouTube only: SoundCloud URLs expire within minutes).
     """
 
     def __init__(self, persistent: bool = False) -> None:
@@ -56,34 +62,38 @@ class StreamUrlCache:
         self.persistent = persistent
 
     @staticmethod
-    def _fresh(info: StreamInfo) -> bool:
-        return info.expires_at - EXPIRY_MARGIN > time.time()
+    def _fresh(info: StreamInfo, video_id: str = "") -> bool:
+        margin = SC_EXPIRY_MARGIN if video_id.startswith("sc:") else EXPIRY_MARGIN
+        return info.expires_at - margin > time.time()
+
+    def _persist(self, video_id: str) -> bool:
+        return self.persistent and not video_id.startswith("sc:")
 
     def get(self, video_id: str) -> StreamInfo | None:
         info = self._items.get(video_id)
-        if info is None and self.persistent:
+        if info is None and self._persist(video_id):
             stored = read_cache(_STREAM_KEY + video_id, _STREAM_ROW_TTL)
             info = StreamInfo(**stored) if stored else None
             if info is not None and self._fresh(info):
                 self._items[video_id] = info
         if info is None:
             return None
-        if not self._fresh(info):
+        if not self._fresh(info, video_id):
             self.drop(video_id)
             return None
         return info
 
     def put(self, video_id: str, info: StreamInfo) -> None:
         if len(self._items) > 256:
-            for k in [k for k, v in self._items.items() if not self._fresh(v)]:
+            for k in [k for k, v in self._items.items() if not self._fresh(v, k)]:
                 del self._items[k]
         self._items[video_id] = info
-        if self.persistent:
+        if self._persist(video_id):
             write_cache(_STREAM_KEY + video_id, dataclasses.asdict(info))
 
     def drop(self, video_id: str) -> None:
         self._items.pop(video_id, None)
-        if self.persistent:
+        if self._persist(video_id):
             delete_cache(_STREAM_KEY + video_id)
 
 
@@ -101,7 +111,10 @@ def _reap(fut: asyncio.Future[StreamInfo]) -> None:
 
 
 async def _resolve_and_cache(video_id: str) -> StreamInfo:
-    info = await youtube_service.resolve_stream(video_id)
+    if video_id.startswith("sc:"):
+        info = await sc_stream.progressive_info(video_id)
+    else:
+        info = await youtube_service.resolve_stream(video_id)
     url_cache.put(video_id, info)
     return info
 
@@ -295,8 +308,11 @@ async def _resolve_range(request: Request, video_id: str, header: str | None) ->
 
 @router.api_route("/stream/{video_id}", methods=["GET", "HEAD"])
 async def stream_audio(video_id: str, request: Request) -> Response:
-    if not re.fullmatch(r"[A-Za-z0-9_-]{6,32}", video_id):
-        raise HTTPException(404, "bad video id")
+    _check_id(video_id)
+    # SoundCloud: HLS renditions are assembled into a cached file (sc_stream); progressive MP3
+    # falls through to the same relay as YouTube audio.
+    if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
+        return await sc_stream.serve(request, video_id)
     resolved = await _resolve_range(request, video_id, request.headers.get("range"))
     if isinstance(resolved, Response):
         return resolved
@@ -351,8 +367,17 @@ async def stream_audio(video_id: str, request: Request) -> Response:
     return StreamingResponse(_relay_body(upstream), status_code=status, headers=headers)
 
 
+def _check_id(video_id: str) -> None:
+    if not (_YT_ID.fullmatch(video_id) or sc.ID_RE.fullmatch(video_id)):
+        raise HTTPException(404, "bad video id")
+
+
 @router.post("/stream/{video_id}/prepare")
 async def prepare(video_id: str) -> dict[str, bool]:
+    _check_id(video_id)
+    if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
+        await sc_stream.prepare(video_id)
+        return {"ok": True}
     await get_stream_info(video_id)
     return {"ok": True}
 
