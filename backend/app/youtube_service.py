@@ -70,6 +70,31 @@ class ExtractionError(Exception):
         super().__init__(self.message)
 
 
+class AgeRestrictedError(ExtractionError):
+    """The video needs a signed-in, age-verified account. Final: no other client is tried.
+
+    `title`/`author`/`duration` come from the direct answer's videoDetails (empty from yt-dlp).
+    """
+
+    def __init__(self, cause: str, title: str = "", author: str = "", duration: float | None = None) -> None:
+        super().__init__("Age-restricted video", cause)
+        self.title, self.author, self.duration = title, author, duration
+
+
+_AGE_STATUSES = {"AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED"}
+_AGE_REASON = re.compile(r"confirm your age|age[- ]restricted|inappropriate for some users", re.IGNORECASE)
+
+
+def _is_age_gate(playability: dict[str, Any]) -> bool:
+    """An age gate, not the LOGIN_REQUIRED bot check (which a fresh visitor ID or yt-dlp may pass)."""
+    status = playability.get("status")
+    if status in _AGE_STATUSES:
+        return True
+    return status == "LOGIN_REQUIRED" and bool(
+        playability.get("desktopLegacyAgeGateReason") or _AGE_REASON.search(str(playability.get("reason") or ""))
+    )
+
+
 # ---------------------------------------------------------------- library access
 
 _ytm = None
@@ -636,24 +661,60 @@ async def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:
     return await attribution.attribute(uploads, evidence)
 
 
-async def _artist_releases(block: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """The artist page shows only ~10 releases; fetch the full list when YT Music offers one."""
+def _release_key(item: dict[str, Any]) -> tuple[str, str]:
+    return _norm(item.get("title") or ""), str(item.get("year") or "")
+
+
+def _merge_releases(shown: list[dict[str, Any]], full: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The full list plus any page release it lacks.
+
+    YT Music's full grid can omit releases the artist page shows (J. Cole's grid has no
+    "4 Your Eyez Only"), so the page's ~10 are added back. A page release whose title and year
+    are already in the full list under another id (explicit/clean twin) is not added twice.
+    Page items carry `isExplicit` and `artists`, which full-grid items lack.
+    """
+    page = {i.get("browseId"): i for i in shown}
+    merged = [{**i, **page.get(i.get("browseId"), {})} for i in full]
+    ids = {i.get("browseId") for i in full}
+    keys = {_release_key(i) for i in full}
+    return merged + [i for i in shown if i.get("browseId") not in ids and _release_key(i) not in keys]
+
+
+def _newest_first(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stable sort by year, newest first; undated releases last."""
+    def key(item: dict[str, Any]) -> int:
+        year = str(item.get("year") or "")
+        return -int(year) if year.isdigit() else 1
+    return sorted(items, key=key)
+
+
+async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str, Any]], bool]:
+    """All of an artist's albums (or singles), newest first, and whether the full list failed.
+
+    The artist page shows only ~10 releases; the full list comes from `get_artist_albums`.
+    """
     block = block or {}
     shown = block.get("results") or []
     if not block.get("browseId") or not block.get("params"):
-        return shown
+        return _newest_first(shown), False
     try:
-        full = await _call("Artist albums failed", lambda: _ytmusic().get_artist_albums(block["browseId"], block["params"]))
+        full = await _call(
+            "Artist albums failed",
+            lambda: _ytmusic().get_artist_albums(block["browseId"], block["params"], limit=None),
+        )
     except ExtractionError:
-        return shown
-    return full if len(full) >= len(shown) else shown
+        return _newest_first(shown), True
+    return _newest_first(_merge_releases(shown, full)), False
 
 
-async def artist(browse_id: str) -> s.ArtistPage:
+async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool]:
+    """The artist page, and whether a full album/singles list failed (the page then shows only
+    the first ~10, so callers cache it briefly)."""
     raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
     if is_channel:
         # A plain channel has uploads, not songs/albums; search by name only when it shows none.
-        return s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
+        page = s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
+        return page, False
     name = raw.get("name") or ""
     known = {attribution.norm(name): (name, browse_id)}
     songs_block = raw.get("songs") or {}
@@ -677,7 +738,7 @@ async def artist(browse_id: str) -> s.ArtistPage:
         evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
         return await attribution.attribute(tracks, evidence, known=known)
 
-    top_songs, from_yt_all, (albums_items, singles_items) = await asyncio.gather(
+    top_songs, from_yt_all, ((albums_items, albums_failed), (singles_items, singles_failed)) = await asyncio.gather(
         top_songs_task(),
         from_youtube_task(),
         asyncio.gather(_artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))),
@@ -690,7 +751,7 @@ async def artist(browse_id: str) -> s.ArtistPage:
     header = None
     if thumbs:
         header = s.proxy_url(max(thumbs, key=lambda t: t.get("width") or 0)["url"])
-    return s.ArtistPage(
+    page = s.ArtistPage(
         browse_id=browse_id,
         name=name,
         description=raw.get("description"),
@@ -702,6 +763,7 @@ async def artist(browse_id: str) -> s.ArtistPage:
         singles=singles,
         from_youtube=from_yt,
     )
+    return page, albums_failed or singles_failed
 
 
 async def album(browse_id: str) -> s.AlbumPage:
@@ -1042,6 +1104,13 @@ async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
     except ValueError as exc:
         raise DirectResolveError("player answer is not JSON") from exc
     playability = data.get("playabilityStatus") or {}
+    if _is_age_gate(playability):
+        details = data.get("videoDetails") or {}
+        raise AgeRestrictedError(
+            f"{playability.get('status')}: {playability.get('reason', '')}"[:200],
+            title=details.get("title") or "", author=details.get("author") or "",
+            duration=float(details["lengthSeconds"]) if str(details.get("lengthSeconds", "")).isdigit() else None,
+        )
     if playability.get("status") != "OK":
         if playability.get("status") == "LOGIN_REQUIRED":
             _visitor = None  # maybe a stale visitor ID: fetch a new one next time
@@ -1064,8 +1133,18 @@ async def _direct_resolve(video_id: str) -> StreamInfo:
     return await _direct_once(video_id, _visionos)
 
 
+def _age_checked(exc: ExtractionError) -> ExtractionError:
+    """yt-dlp's "Sign in to confirm your age" as an `AgeRestrictedError`; other errors unchanged."""
+    if not isinstance(exc, AgeRestrictedError) and "confirm your age" in str(exc).lower():
+        return AgeRestrictedError("Sign in to confirm your age")
+    return exc
+
+
 async def _ytdlp_fast(video_id: str) -> StreamInfo:
-    return _stream_info(await _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS))
+    try:
+        return _stream_info(await _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS))
+    except ExtractionError as exc:
+        raise _age_checked(exc) from exc
 
 
 async def _race_fast(video_id: str) -> StreamInfo:
@@ -1107,6 +1186,8 @@ async def _race_fast(video_id: str) -> StreamInfo:
                 exc = task.exception()
                 if exc is None:
                     return task.result()
+                if isinstance(exc, AgeRestrictedError):
+                    raise exc  # no client gets past an age gate without an account
                 error = exc
                 log.info("%s resolve failed for %s: %s", kind, video_id, str(exc)[:200] or type(exc).__name__)
                 if kind == "direct":
@@ -1120,12 +1201,20 @@ async def _race_fast(video_id: str) -> StreamInfo:
 
 
 async def resolve_stream(video_id: str) -> StreamInfo:
-    """The visionos race (`_race_fast`), then yt-dlp's default clients."""
+    """The visionos race (`_race_fast`), then yt-dlp's default clients.
+
+    Raises `AgeRestrictedError` for an age-gated video (`stream.py` then plays a stand-in upload).
+    """
     try:
         return await _race_fast(video_id)
+    except AgeRestrictedError:
+        raise
     except Exception as exc:  # e.g. visionos offered no progressive audio, or hung
         log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200] or type(exc).__name__)
-    return await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))
+    try:
+        return await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))
+    except ExtractionError as exc:
+        raise _age_checked(exc) from exc
 
 
 async def search_songs(query: str) -> list[s.Track]:

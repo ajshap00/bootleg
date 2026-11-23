@@ -16,13 +16,13 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import artwork, sc_stream, youtube_service
+from . import artwork, sc_stream, stand_in, youtube_service
 from . import soundcloud_service as sc
 from .auth import current_user
 from .db import run_db
 from .config import settings
 from .external_cache import delete_cache, read_cache, write_cache
-from .youtube_service import ExtractionError, StreamInfo
+from .youtube_service import AgeRestrictedError, ExtractionError, StreamInfo
 
 log = logging.getLogger("bootleg.stream")
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
@@ -156,6 +156,42 @@ async def get_stream_info(video_id: str, force: bool = False) -> StreamInfo:
         fut.add_done_callback(_reap)
         fut.add_done_callback(lambda f, v=video_id: _inflight.pop(v, None) if _inflight.get(v) is f else None)
     return await asyncio.shield(fut)  # a cancelled waiter must not cancel the shared resolve
+
+
+async def _check_playable(video_id: str) -> None:
+    """Raise ExtractionError unless `video_id` can be served (SoundCloud: HLS or progressive)."""
+    if video_id.startswith("sc:"):
+        await sc_stream.is_hls(video_id)
+    else:
+        await get_stream_info(video_id)
+
+
+async def _playable_id(video_id: str) -> str:
+    """The id whose audio is served for `video_id`: itself, or the stand-in of an age-restricted video.
+
+    Everything after this (URL cache, head cache, loudness, Range relay, SoundCloud HLS) keys on
+    the returned id, so a stand-in is served exactly like a track played directly.
+    """
+    if video_id.startswith("sc:"):
+        return video_id
+    known, sub = stand_in.remembered(video_id)
+    if known and sub is None:
+        raise AgeRestrictedError("no stand-in upload found")
+    if sub is not None:
+        try:
+            await _check_playable(sub)
+            return sub
+        except ExtractionError:
+            log.info("stand-in %s for %s stopped resolving; searching again", sub, video_id)
+            await stand_in.drop(video_id)
+    try:
+        await get_stream_info(video_id)
+        return video_id
+    except AgeRestrictedError as exc:
+        sub = await stand_in.find(video_id, exc, _check_playable)
+        if sub is None:
+            raise
+        return sub
 
 
 def _learn_total(video_id: str, upstream: httpx.Response) -> int | None:
@@ -333,6 +369,7 @@ async def _resolve_range(request: Request, video_id: str, header: str | None) ->
 @router.api_route("/stream/{video_id}", methods=["GET", "HEAD"])
 async def stream_audio(video_id: str, request: Request) -> Response:
     _check_id(video_id)
+    video_id = await _playable_id(video_id)
     # SoundCloud: HLS renditions are assembled into a cached file (sc_stream); progressive MP3
     # falls through to the same relay as YouTube audio.
     if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
@@ -404,6 +441,7 @@ def _check_id(video_id: str) -> None:
 async def prepare(video_id: str, request: Request) -> dict[str, bool | float | None]:
     """Resolve ahead of playback. `loudnessDb` feeds the player's volume leveling (null = unknown)."""
     _check_id(video_id)
+    video_id = await _playable_id(video_id)
     if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
         await sc_stream.prepare(video_id)
         return {"ok": True, "loudnessDb": None}

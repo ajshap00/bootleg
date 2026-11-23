@@ -10,10 +10,9 @@ from .. import genius
 from .. import musicbrainz as mb
 from .. import schemas as s
 from .. import unofficial
-from .. import youtube_service as yt
 from ..auth import current_user
 from ..errors import ApiError, not_found
-from .catalog import artist_cache
+from .catalog import artist_page
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 _GENIUS_ID = re.compile(r"genius:\d{1,12}")  # a Genius project (no MusicBrainz group)
@@ -21,7 +20,7 @@ _GENIUS_ID = re.compile(r"genius:\d{1,12}")  # a Genius project (no MusicBrainz 
 
 @router.get("/artist/{browse_id}/unofficial", response_model=list[s.UnofficialRelease])
 async def artist_unofficial(browse_id: str, request: Request) -> list[s.UnofficialRelease]:
-    page = await artist_cache.get_or_set(browse_id, lambda: yt.artist(browse_id))
+    page = await artist_page(browse_id)
     official = [a.title for a in page.albums + page.singles]
     return await unofficial.list_releases(request.app.state.http, page.name, official)
 

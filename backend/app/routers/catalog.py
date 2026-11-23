@@ -15,7 +15,7 @@ from ..errors import not_found
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 TEN_MIN = 600
-DEGRADED_TTL = 30  # a search with a failed/timed-out upstream call is retried soon
+DEGRADED_TTL = 30  # a search or artist page with a failed/timed-out upstream call is retried soon
 UNRELEASED_DEGRADED_TTL = 3  # under the client's ~5 s refetch, which then gets the late results
 search_cache: TTLCache[s.SearchResults] = TTLCache(TEN_MIN)
 youtube_search_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
@@ -70,9 +70,18 @@ async def suggest(q: str = Query("")) -> list[str]:
     return await yt.suggest(q) if q else []
 
 
+async def artist_page(browse_id: str) -> s.ArtistPage:
+    """Cached artist page; one whose full album/singles list failed is retried soon."""
+    cached = artist_cache.get(browse_id)
+    if cached is None:
+        cached, degraded = await yt.artist_with_status(browse_id)
+        artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded else None)
+    return cached
+
+
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
 async def artist(browse_id: str) -> s.ArtistPage:
-    return await artist_cache.get_or_set(browse_id, lambda: yt.artist(browse_id))
+    return await artist_page(browse_id)
 
 
 @router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)

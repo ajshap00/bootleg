@@ -90,7 +90,11 @@ filters) concurrently; plain YouTube (`yt-dlp` `ytsearch20:`) is the separate `/
   normalized title is not contained in the normalized query, and the normalized title of
   `youtube[0]` is contained in the normalized query, `top` becomes that track.
 Cache search, artist, album responses in memory for 10 minutes (degraded searches 30 s, see below). The artist page fetches the
-full album/singles lists (`get_artist_albums`) rather than the first ~10.
+full album/singles lists (`get_artist_albums`, no item cap) rather than the first ~10, adds back any
+of the page's first ~10 that the full list omits (YT's grid can drop one, e.g. J. Cole's "4 Your Eyez
+Only"; a page item whose normalized title + year is already in the grid is not added), and sorts
+each list newest first (stable; undated last). An artist page whose full list failed shows the
+first ~10 and is cached 30 s only.
 
 ### Speed contract (2026-11-22)
 - `GET /api/search?q=` answers from YT Music only (mixed, songs, albums, artists, videos), each

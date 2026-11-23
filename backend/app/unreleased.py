@@ -311,7 +311,9 @@ async def _collect_released(browse_id: str, raw: dict[str, Any], name: str) -> t
         except Exception as exc:  # noqa: BLE001 - partial set; the album lists still help
             failures += 1000
             log.info("released songs for %s failed: %s", browse_id, str(exc)[:200])
-    albums, singles = await asyncio.gather(yt._artist_releases(raw.get("albums")), yt._artist_releases(raw.get("singles")))
+    (albums, _), (singles, _) = await asyncio.gather(
+        yt._artist_releases(raw.get("albums")), yt._artist_releases(raw.get("singles"))
+    )
     # A single's title is its song, so only albums and EPs need their tracklist read.
     multi = [*albums, *(r for r in singles if (r.get("type") or "").lower() != "single")]
     ids = list(dict.fromkeys(r.get("browseId") for r in multi if r.get("browseId")))[:RELEASED_MAX_RELEASES]
