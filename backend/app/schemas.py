@@ -42,6 +42,7 @@ class Track(Camel):
     segment_end: float | None = None
     parent_video_id: str | None = None
     views: int | None = None
+    explicit: bool = False
 
 
 class User(Camel):
@@ -57,6 +58,7 @@ class AlbumSummary(Camel):
     year: str | None = None
     artwork_url: str | None = None
     kind: AlbumKind = "album"
+    explicit: bool = False
 
 
 class ArtistSummary(Camel):

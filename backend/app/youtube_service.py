@@ -252,6 +252,7 @@ def track_from_ytm(
         artwork_url=best_artwork(thumbs, square=bool(is_song)),
         labels=detect_labels(raw_title, channel, "", duration, bool(is_song)),
         views=parse_views(item.get("views")),
+        explicit=bool(item.get("isExplicit")),
     )
 
 
@@ -308,6 +309,7 @@ def _album_summary(item: dict[str, Any], default_artist: str = "", kind: str | N
         year=item.get("year"),
         artwork_url=best_artwork(item.get("thumbnails")),
         kind=k,  # type: ignore[arg-type]
+        explicit=bool(item.get("isExplicit")),
     )
 
 

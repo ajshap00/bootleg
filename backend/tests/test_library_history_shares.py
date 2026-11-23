@@ -19,7 +19,7 @@ def test_saved_albums_and_artists(login, client):
     artist = {"browseId": "UC1", "name": "N", "artworkUrl": None, "subscribers": "1M"}
     assert client.put("/api/library/albums", json=album).json() == {"ok": True}
     assert client.put("/api/library/artists", json=artist).json() == {"ok": True}
-    assert client.get("/api/library/albums").json() == [album]
+    assert client.get("/api/library/albums").json() == [{**album, "explicit": False}]
     assert client.get("/api/library/artists").json() == [artist]
     client.delete("/api/library/albums/MPREb_1")
     client.delete("/api/library/artists/UC1")
