@@ -26,18 +26,20 @@ export const fadeFast = {
 
 /** Route enter: fade plus a short rise. Enter-only, so content is never held behind an exit. */
 export const pageEnter = {
-  duration: 0.26,
+  duration: 0.34,
   ease: easings.out,
 } as const satisfies Transition;
 
-/** Tab switches and back navigation: a quick opacity-only fade. */
+/** Tab switches and back navigation: a softer fade (tabs add a small rise). */
 export const pageFade = {
-  duration: durations.fast,
+  duration: 0.28,
   ease: easings.out,
 } as const satisfies Transition;
 
 /** Rise distance for route enters, in px. */
-export const PAGE_RISE = 10;
+export const PAGE_RISE = 16;
+/** Smaller rise for tab switches, in px. */
+export const TAB_RISE = 8;
 
 /** Ambient colour drift (track-change backdrops): slower than UI motion by design. */
 export const ambient = {

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { useLocation, useNavigationType } from 'react-router';
-import { PAGE_RISE, pageEnter, pageFade, pageVariants, useIsReducedMotion } from '../design/motion';
+import { PAGE_RISE, TAB_RISE, pageEnter, pageFade, pageVariants, useIsReducedMotion } from '../design/motion';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav';
 import { ScrollRestorer } from './ScrollRestorer';
 
@@ -10,8 +10,8 @@ const TAB_ROOTS = new Set([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((i) => i.to
 
 /**
  * Route wrapper. Eases each new path in on one persistent element (no remount, no exit, so the
- * page is interactive at once). A push rises and fades; a tab switch or back navigation only
- * fades, which keeps transforms off the scroll-restore path. Query-string updates do not animate.
+ * page is interactive at once). A push rises and fades; a tab switch rises a little; back
+ * navigation only fades, which keeps transforms off the scroll-restore path. Query-string updates do not animate.
  * Restores/resets page scroll.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
@@ -32,11 +32,12 @@ export function PageTransition({ children }: { children: ReactNode }) {
     const el = ref.current;
     if (!el?.animate) return;
     running.current?.cancel();
-    const rise = !reduce && navType !== 'POP' && !TAB_ROOTS.has(pathname);
-    const t = rise ? pageEnter : pageFade;
+    const tab = TAB_ROOTS.has(pathname);
+    const rise = reduce || navType === 'POP' ? 0 : tab ? TAB_RISE : PAGE_RISE;
+    const t = rise && !tab ? pageEnter : pageFade;
     running.current = el.animate(
       rise
-        ? { opacity: [0, 1], transform: [`translateY(${PAGE_RISE}px)`, 'none'] }
+        ? { opacity: [0, 1], transform: [`translateY(${rise}px)`, 'none'] }
         : { opacity: [0, 1] },
       { duration: t.duration * 1000, easing: `cubic-bezier(${t.ease.join(',')})` },
     );
