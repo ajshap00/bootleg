@@ -86,21 +86,35 @@ function TopArtists({ artists }: { artists: Stats['topArtists'] }) {
   const max = Math.max(1, ...artists.map((a) => a.plays));
   return (
     <ol className="flex flex-col">
-      {artists.map((a, i) => (
-        <li key={a.artist} className="flex min-h-16 items-center gap-3 px-4 py-2 lg:px-0">
-          <span className="tabular w-5 shrink-0 text-center text-caption font-medium text-fg-3">{i + 1}</span>
-          <Artwork src={a.artworkUrl} shape="full" size={48} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="truncate text-body font-semibold text-fg">{a.artist}</span>
-              <span className="tabular shrink-0 text-caption text-fg-2">
-                {a.plays} {a.plays === 1 ? 'play' : 'plays'}
-              </span>
+      {artists.map((a, i) => {
+        const body = (
+          <>
+            <span className="tabular w-5 shrink-0 text-center text-caption font-medium text-fg-3">{i + 1}</span>
+            <Artwork src={a.artworkUrl} shape="full" size={48} />
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="truncate text-body font-semibold text-fg">{a.artist}</span>
+                <span className="tabular shrink-0 text-caption text-fg-2">
+                  {a.plays} {a.plays === 1 ? 'play' : 'plays'}
+                </span>
+              </div>
+              <ArtistBar ratio={a.plays / max} index={i} />
             </div>
-            <ArtistBar ratio={a.plays / max} index={i} />
-          </div>
-        </li>
-      ))}
+          </>
+        );
+        const row = 'flex min-h-16 w-full items-center gap-3 px-4 py-2 lg:px-0';
+        return (
+          <li key={a.artist}>
+            {a.artistId ? (
+              <PressableLink to={`/artist/${a.artistId}`} state={{ art: a.artworkUrl }} className={cn(row, 'rounded-md text-left')}>
+                {body}
+              </PressableLink>
+            ) : (
+              <div className={row}>{body}</div>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }

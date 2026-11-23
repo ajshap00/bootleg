@@ -21,18 +21,27 @@ export function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
+const viewsFormat = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
 export function TopSongs({
   tracks,
   context,
+  title = "Top songs",
+  showViews = false,
 }: {
   tracks: readonly Track[];
   context: PlaybackContext;
+  title?: string;
+  showViews?: boolean;
 }) {
   const [all, setAll] = useState(false);
   const shown = all ? tracks : tracks.slice(0, TOP_SONGS_COLLAPSED);
   return (
     <section className="flex flex-col gap-1">
-      <SectionTitle>Top songs</SectionTitle>
+      <SectionTitle>{title}</SectionTitle>
       <ul className="px-1 lg:px-5">
         {shown.map((t, i) => (
           <li key={`${t.id}:${i}`}>
@@ -40,6 +49,13 @@ export function TopSongs({
               track={t}
               onPlay={() =>
                 usePlayerStore.getState().play(tracks.slice(), i, context)
+              }
+              trailing={
+                showViews && t.views ? (
+                  <span className="tabular shrink-0 text-caption text-fg-3">
+                    {viewsFormat.format(t.views)} views
+                  </span>
+                ) : undefined
               }
             />
           </li>

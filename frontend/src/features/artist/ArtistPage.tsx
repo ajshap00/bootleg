@@ -40,6 +40,10 @@ export function ArtistPage() {
     label: artist.name,
     route,
   };
+  const unreleasedIds = new Set(artist.unreleased.map((t) => t.videoId));
+  const fromYoutube = artist.fromYoutube.filter(
+    (t) => !unreleasedIds.has(t.videoId),
+  );
   const play = () =>
     usePlayerStore.getState().play(artist.topSongs.slice(), 0, context);
   const shuffle = () => {
@@ -57,6 +61,18 @@ export function ArtistPage() {
       <ArtistHero artist={artist} onPlay={play} onShuffle={shuffle} />
       {artist.topSongs.length > 0 && (
         <TopSongs tracks={artist.topSongs} context={context} />
+      )}
+      {artist.unreleased.length > 0 && (
+        <TopSongs
+          tracks={artist.unreleased}
+          context={{
+            kind: "artist",
+            label: `${artist.name} · Unreleased`,
+            route,
+          }}
+          title="Unreleased"
+          showViews
+        />
       )}
       {artist.albums.length > 0 && (
         <Shelf title="Albums" gutter="px-4 lg:px-8">
@@ -80,9 +96,9 @@ export function ArtistPage() {
           <UnofficialShelf releases={unofficial.data} />
         )
       )}
-      {artist.fromYoutube.length > 0 && (
+      {fromYoutube.length > 0 && (
         <FromYouTube
-          tracks={artist.fromYoutube}
+          tracks={fromYoutube}
           artistName={artist.name}
           route={route}
         />
