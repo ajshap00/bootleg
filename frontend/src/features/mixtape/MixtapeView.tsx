@@ -5,11 +5,12 @@ import type { Mixtape, MixtapeEntry } from '../../api/types';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { cn } from '../../ui/cn';
 import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD } from '../../ui/collectionLayout';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
+import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { IconButton } from '../../ui/IconButton';
@@ -77,12 +78,8 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
     .filter(Boolean)
     .join(' · ');
 
-  const playAll = () => usePlayerStore.getState().play(tracks.slice(), 0, context);
-  const shuffleAll = () => {
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), context);
-  };
+  const nowPlaying = useIsPlayingNow(context);
+  const playAll = () => playOrToggle(tracks.slice(), 0, context);
   const saveAsPlaylist = () => {
     createPlaylist.mutate(
       { name: mixtape.title, tracks },
@@ -98,10 +95,10 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
 
   const actions = (
     <div className="mt-2 flex flex-wrap items-center justify-center gap-2 lg:justify-start lg:gap-3">
-      <Button variant="primary" size="lg" icon="play" onClick={playAll}>
-        {none ? 'Play mixtape' : 'Play'}
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} onClick={playAll}>
+        {nowPlaying ? 'Pause' : none ? 'Play mixtape' : 'Play'}
       </Button>
-      {!none && <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} />}
+      {!none && <ShuffleToggle />}
       {!none && (
         <IconButton icon="plus" label="Save as playlist" variant="filled" className="size-12" onClick={saveAsPlaylist} disabled={createPlaylist.isPending} />
       )}

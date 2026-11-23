@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useHistory, useLikeIds, useLikes, usePlaylists, useShares } from '../../api/queries';
 import type { PlaylistSummary, Share } from '../../api/types';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
+import type { PlaybackContext } from '../../player/store';
 import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
 import { LogoMark } from '../../ui/Logo';
@@ -84,12 +85,15 @@ function SharedPlaylists({ shown }: { shown: Share[] }) {
   );
 }
 
+const LIKED_CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '/library/liked' };
+
 /** Liked Songs as the first card of the playlists shelf: opens the list, the disc plays it all. */
 function LikedCard({ count }: { count: number }) {
   const likes = useLikes();
+  const nowPlaying = useIsPlayingNow(LIKED_CONTEXT);
   const play = () => {
     const tracks = likes.data;
-    if (tracks?.length) usePlayerStore.getState().play(tracks.slice(), 0, { kind: 'liked', label: 'Liked Songs', route: '/library/liked' });
+    if (tracks?.length) playOrToggle(tracks.slice(), 0, LIKED_CONTEXT);
   };
   return (
     <div className="group/card relative w-full min-w-0">
@@ -102,13 +106,13 @@ function LikedCard({ count }: { count: number }) {
       </PressableLink>
       <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5">
         <Pressable
-          aria-label="Play Liked Songs"
+          aria-label={nowPlaying ? 'Pause Liked Songs' : 'Play Liked Songs'}
           pressScale={0.88}
           disabled={!likes.data?.length}
           onClick={play}
           className="fill-accent pointer-events-auto flex size-11 items-center justify-center rounded-full shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100"
         >
-          <Icon name="play" size={20} className="translate-x-px" />
+          <Icon name={nowPlaying ? 'pause' : 'play'} size={20} className={nowPlaying ? '' : 'translate-x-px'} />
         </Pressable>
       </div>
     </div>

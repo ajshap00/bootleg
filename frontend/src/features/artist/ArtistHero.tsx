@@ -6,7 +6,10 @@ import { useIsArtistSaved } from "../../api/queries";
 import { useIsReducedMotion } from "../../design/motion";
 import { pageScrollRef } from "../../layout/pageScroll";
 import { Artwork } from "../../ui/Artwork";
+import { useIsPlayingNow } from "../../player/playSource";
+import type { PlaybackContext } from "../../player/store";
 import { Button } from "../../ui/Button";
+import { ShuffleToggle } from "../../player/ShuffleToggle";
 import { IconButton } from "../../ui/IconButton";
 
 const PARALLAX_RANGE = 420;
@@ -14,14 +17,15 @@ const PARALLAX_RANGE = 420;
 /** Full-bleed header. Image translates and scales with scroll; only transform and opacity animate. */
 export function ArtistHero({
   artist,
+  context,
   onPlay,
-  onShuffle,
 }: {
   artist: ArtistData;
+  context: PlaybackContext;
   onPlay: () => void;
-  onShuffle: () => void;
 }) {
   const navigate = useNavigate();
+  const nowPlaying = useIsPlayingNow(context);
   const reduce = useIsReducedMotion();
   const { scrollY } = useScroll({ container: pageScrollRef });
   const y = useTransform(
@@ -91,20 +95,13 @@ export function ArtistHero({
             <Button
               variant="primary"
               size="lg"
-              icon="play"
+              icon={nowPlaying ? "pause" : "play"}
               onClick={onPlay}
               disabled={empty}
             >
-              Play
+              {nowPlaying ? "Pause" : "Play"}
             </Button>
-            <IconButton
-              icon="shuffle"
-              label="Shuffle"
-              variant="filled"
-              className="size-12 bg-black/35"
-              onClick={onShuffle}
-              disabled={empty}
-            />
+            <ShuffleToggle disabled={empty} className="bg-black/35" />
             <IconButton
               icon={following ? "check" : "plus"}
               label={following ? "Following" : "Follow"}

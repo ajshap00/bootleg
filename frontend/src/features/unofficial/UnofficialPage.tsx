@@ -2,15 +2,15 @@ import { useEffect } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useUnofficialTape } from '../../api/queries';
 import type { UnofficialTape } from '../../api/types';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
+import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
-import { IconButton } from '../../ui/IconButton';
 import { DownloadButton } from '../downloads';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
@@ -24,19 +24,15 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
   const context: PlaybackContext = { kind: 'unofficial', label: tape.title, route: `/unofficial/${id}` };
   const empty = tape.tracks.length === 0;
   const explicit = tape.tracks.some((t) => t.explicit === true);
-  const playAll = () => usePlayerStore.getState().play(tape.tracks.slice(), 0, context);
-  const shuffleAll = () => {
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(tape.tracks.slice(), Math.floor(Math.random() * tape.tracks.length), context);
-  };
+  const nowPlaying = useIsPlayingNow(context);
+  const playAll = () => playOrToggle(tape.tracks.slice(), 0, context);
 
   const actions = (
     <div className="mt-2 flex items-center justify-center gap-3 lg:justify-start">
-      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
-        Play
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} onClick={playAll} disabled={empty}>
+        {nowPlaying ? 'Pause' : 'Play'}
       </Button>
-      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
+      <ShuffleToggle disabled={empty} />
       <DownloadButton
         disabled={empty}
         collection={() => ({

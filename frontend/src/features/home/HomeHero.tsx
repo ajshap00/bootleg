@@ -3,7 +3,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useLikes } from '../../api/queries';
 import { extractColors, toBackdrop } from '../../player/color';
 import type { Rgb } from '../../player/color';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
+import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { BRAND_TILE } from '../../brand/geometry';
@@ -170,12 +171,15 @@ export function HomeHero({ item, className }: { item: HomeItem; className?: stri
   );
 }
 
+const LIKED_CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '/library/liked' };
+
 /** No history yet, but likes: feature Liked Songs. */
 export function LikedHero({ count, className }: { count: number; className?: string }) {
   const likes = useLikes();
+  const nowPlaying = useIsPlayingNow(LIKED_CONTEXT);
   const play = () => {
     const tracks = likes.data;
-    if (tracks?.length) usePlayerStore.getState().play(tracks.slice(), 0, { kind: 'liked', label: 'Liked Songs', route: '/library/liked' });
+    if (tracks?.length) playOrToggle(tracks.slice(), 0, LIKED_CONTEXT);
   };
   return (
     <HeroShell
@@ -192,8 +196,8 @@ export function LikedHero({ count, className }: { count: number; className?: str
           pressScale={0.92}
           className="fill-accent flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-body font-bold"
         >
-          <Icon name="play" size={22} className="translate-x-px" />
-          Play
+          <Icon name={nowPlaying ? 'pause' : 'play'} size={22} className={nowPlaying ? '' : 'translate-x-px'} />
+          {nowPlaying ? 'Pause' : 'Play'}
         </Pressable>
       }
       className={className}

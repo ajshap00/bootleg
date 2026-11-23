@@ -12,8 +12,10 @@ import {
 import type { Playlist } from '../../api/types';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { Button } from '../../ui/Button';
+import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { IconButton } from '../../ui/IconButton';
@@ -130,12 +132,8 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   const tint = useArtworkTint(urls[0]);
   const tintStyle = tint ? ({ '--accent-rgb': tint } as CSSProperties) : undefined;
 
-  const playAll = () => usePlayerStore.getState().play(tracks, 0, context);
-  const shuffleAll = () => {
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(tracks, Math.floor(Math.random() * tracks.length), context);
-  };
+  const nowPlaying = useIsPlayingNow(context);
+  const playAll = () => playOrToggle(tracks, 0, context);
 
   const onFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -171,10 +169,10 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
 
   const actions = (
     <div className="mt-2 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
-      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
-        Play
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} onClick={playAll} disabled={empty}>
+        {nowPlaying ? 'Pause' : 'Play'}
       </Button>
-      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
+      <ShuffleToggle disabled={empty} />
       <DownloadButton
         disabled={empty || id < 0}
         collection={() => ({

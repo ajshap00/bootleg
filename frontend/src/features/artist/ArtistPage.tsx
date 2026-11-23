@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { Button } from "../../ui/Button";
 import { qk, useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
 import { Skeleton } from "../../ui/Skeleton";
-import { usePlayerStore } from "../../player/store";
+import { playOrToggle } from "../../player/playSource";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
 import { AlbumCard, ReleaseShelf, ShelfSkeleton } from "../cards";
@@ -62,21 +62,11 @@ export function ArtistPage() {
   const fromYoutube = artist.fromYoutube.filter(
     (t) => !unreleasedIds.has(t.videoId),
   );
-  const play = () =>
-    usePlayerStore.getState().play(artist.topSongs.slice(), 0, context);
-  const shuffle = () => {
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(
-      artist.topSongs.slice(),
-      Math.floor(Math.random() * artist.topSongs.length),
-      context,
-    );
-  };
+  const play = () => playOrToggle(artist.topSongs.slice(), 0, context);
 
   return (
     <div className="flex flex-col gap-6 pb-8">
-      <ArtistHero artist={artist} onPlay={play} onShuffle={shuffle} />
+      <ArtistHero artist={artist} context={context} onPlay={play} />
       {artist.topSongs.length > 0 && (
         <TopSongs tracks={artist.topSongs} context={context} />
       )}

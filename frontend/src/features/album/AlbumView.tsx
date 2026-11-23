@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { AlbumPage, Label } from '../../api/types';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
+import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
@@ -66,12 +67,8 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     .filter(Boolean)
     .join(' · ');
 
-  const playAll = () => usePlayerStore.getState().play(tracks.slice(), 0, context);
-  const shuffleAll = () => {
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), context);
-  };
+  const nowPlaying = useIsPlayingNow(context);
+  const playAll = () => playOrToggle(tracks.slice(), 0, context);
   const empty = page.tracks.length === 0;
   const download = (): CollectionInput => {
     const [, kind = 'album', id = page.browseId] = route.split('/');
@@ -97,10 +94,10 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
 
   const actions = (
     <div className="mt-2 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
-      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
-        Play
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} onClick={playAll} disabled={empty}>
+        {nowPlaying ? 'Pause' : 'Play'}
       </Button>
-      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
+      <ShuffleToggle disabled={empty} />
       {onSave && (
         <IconButton
           icon={saved ? 'check' : 'plus'}

@@ -2,16 +2,16 @@ import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { useLikes } from '../../api/queries';
-import { usePlayerStore } from '../../player/store';
+import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { cn } from '../../ui/cn';
 import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD, TOOLBAR_PAD } from '../../ui/collectionLayout';
 import { Button } from '../../ui/Button';
+import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
-import { IconButton } from '../../ui/IconButton';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
 import { TrackFilter, TrackList, matchesTrack, queryWords, useTrackColumns } from '../tracks';
 import { SortButton } from '../sort/SortButton';
@@ -44,20 +44,15 @@ export function LikedSongsPage() {
   const empty = !!tracks && tracks.length === 0;
   const subtitle = tracks ? pluralSongs(tracks.length) : undefined;
 
-  const playAll = () => tracks && usePlayerStore.getState().play(tracks.slice(), 0, CONTEXT);
-  const shuffleAll = () => {
-    if (!tracks?.length) return;
-    const s = usePlayerStore.getState();
-    s.setShuffle(true);
-    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), CONTEXT);
-  };
+  const nowPlaying = useIsPlayingNow(CONTEXT);
+  const playAll = () => tracks && playOrToggle(tracks.slice(), 0, CONTEXT);
 
   const actions = empty ? null : (
     <div className="mt-4 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
-      <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={!tracks?.length}>
-        Play
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} onClick={playAll} disabled={!tracks?.length}>
+        {nowPlaying ? 'Pause' : 'Play'}
       </Button>
-      <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={!tracks?.length} />
+      <ShuffleToggle disabled={!tracks?.length} />
     </div>
   );
 

@@ -6,7 +6,9 @@ import { prefetchAlbum, prefetchArtist, prefetchYtPlaylist } from '../../api/que
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { Pressable, PressableLink } from '../../ui/Pressable';
-import { usePlayerStore } from '../../player/store';
+import { transport } from '../../player/connect';
+import { useIsPlayingFrom, useIsPlayingNow } from '../../player/playSource';
+import type { PlaybackContext } from '../../player/store';
 import { cn } from '../../ui/cn';
 import { PlaylistArt } from '../library';
 import { entityRoute } from './entity';
@@ -64,12 +66,13 @@ export function PlayButton({
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const route = entityRoute(item);
-  const isCurrent = usePlayerStore((st) => st.context?.route === route);
-  const playing = usePlayerStore((st) => st.context?.route === route && st.playing);
+  const routeContext: PlaybackContext = { kind: 'other', label: item.title, route };
+  const isCurrent = useIsPlayingFrom(routeContext);
+  const playing = useIsPlayingNow(routeContext);
   const onClick = async () => {
     if (busy) return;
     if (isCurrent) {
-      usePlayerStore.getState().toggle();
+      transport.toggle();
       return;
     }
     setBusy(true);
