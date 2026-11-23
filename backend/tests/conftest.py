@@ -4,6 +4,7 @@ import tempfile
 _TMP = tempfile.mkdtemp(prefix="bootleg-test-")
 os.environ["BOOTLEG_DATA_DIR"] = _TMP
 os.environ["BOOTLEG_FRONTEND_DIST"] = os.path.join(_TMP, "no-dist")
+os.environ["BOOTLEG_NO_ENV_FILE"] = "1"  # never read the owner's backend/.env in tests
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

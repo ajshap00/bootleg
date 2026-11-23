@@ -63,6 +63,8 @@ All optional. Set them before starting the server.
 
 Example: `BOOTLEG_DATA_DIR=/srv/bootleg-data uvicorn app.main:app --host 0.0.0.0 --port 8000`
 
+You can also put settings in `backend/.env`, one `NAME=value` per line (for example `BOOTLEG_WIKI_CONTACT=you@example.com`). That file is not tracked by git, and real environment variables take priority.
+
 Note: `uvicorn` itself takes `--host` and `--port` on the command line. `BOOTLEG_HOST` and `BOOTLEG_PORT` are only read by the Docker command.
 
 ## Docker
