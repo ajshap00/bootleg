@@ -9,7 +9,9 @@ import { Button } from '../../ui/Button';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
-import { TrackList } from '../tracks';
+import { cn } from '../../ui/cn';
+import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD, TOOLBAR_PAD } from '../../ui/collectionLayout';
+import { TrackList, useTrackColumns } from '../tracks';
 import { SortButton } from '../sort/SortButton';
 import { sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
@@ -52,6 +54,8 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     [sortable, page.tracks, sort],
   );
   const numbered = page.kind === 'album' || page.kind === 'single' || page.kind === 'ep';
+  // A release's rows all share its album, so only YouTube playlists get the Album column.
+  const columns = useTrackColumns(!numbered);
   const context: PlaybackContext = {
     kind: numbered ? 'album' : 'playlist',
     label: page.title,
@@ -92,7 +96,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   );
 
   const actions = (
-    <div className="mt-2 flex items-center justify-center gap-3 lg:justify-start">
+    <div className="mt-2 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
       <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
         Play
       </Button>
@@ -120,13 +124,13 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     <div>
       {desktop ? (
         <header
-          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          className={COLLECTION_HEADER}
           style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
         >
-          <Artwork src={page.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <Artwork src={page.artworkUrl} alt="" shape="lg" priority className={COLLECTION_COVER} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">{KIND_LABEL[page.kind]}</p>
-            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">
+            <h1 className={cn(COLLECTION_TITLE, 'mt-1 font-extrabold text-balance text-fg')}>
               {page.title}
               {explicit && <ExplicitBadge explicit size="md" className="ml-3 align-middle" />}
             </h1>
@@ -172,17 +176,18 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
 
       {/* Mounted after the header so the shared-element morph is not blocked by the rows. */}
       {sortable && !empty && (
-        <div className="flex justify-end px-3 lg:px-7">
+        <div className={cn('flex justify-end', TOOLBAR_PAD)}>
           <SortButton sort={sort} onChange={setSort} keys={PLAYLIST_SORT_KEYS} />
         </div>
       )}
-        <TrackList
-          tracks={tracks}
-          context={context}
-          numbered={numbered}
-          hideLabels={numbered ? OFFICIAL_ONLY : undefined}
-          className="px-1 lg:px-5"
-        />
+      <TrackList
+        tracks={tracks}
+        context={context}
+        numbered={numbered}
+        hideLabels={numbered ? OFFICIAL_ONLY : undefined}
+        className={LIST_PAD}
+        columns={columns}
+      />
       <MoreSheet page={page} open={more} onClose={() => setMore(false)} />
     </div>
   );

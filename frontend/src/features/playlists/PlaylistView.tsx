@@ -27,6 +27,10 @@ import { Mosaic } from './Mosaic';
 import { mosaicFrom } from './mosaicFrom';
 import { NameForm } from './NameForm';
 import { TrackFilter } from '../tracks/TrackFilter';
+import { TrackTableHeader } from '../tracks/TrackTable';
+import { useTrackColumns } from '../tracks/useTrackColumns';
+import { cn } from '../../ui/cn';
+import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD, TOOLBAR_PAD } from '../../ui/collectionLayout';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { matchesTrack, queryWords } from '../tracks/filter';
 import { useArtworkTint } from '../album/useArtworkTint';
@@ -51,6 +55,7 @@ export interface PlaylistViewProps {
 export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
+  const columns = useTrackColumns(true);
   const rename = useRenamePlaylist();
   const deletePlaylist = useDeletePlaylist();
   const upload = useUploadCover();
@@ -165,7 +170,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   ];
 
   const actions = (
-    <div className="mt-2 flex items-center justify-center gap-3 lg:justify-start">
+    <div className="mt-2 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
       <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={empty}>
         Play
       </Button>
@@ -217,10 +222,10 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
 
       {desktop ? (
         <header
-          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          className={COLLECTION_HEADER}
           style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
         >
-          <Mosaic urls={urls} shape="lg" className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={56} />
+          <Mosaic urls={urls} shape="lg" className={COLLECTION_COVER} iconSize={56} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Playlist</p>
             {inlineName ? (
@@ -232,12 +237,12 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
                 }}
               />
             ) : (
-              <h1 className="mt-1 min-h-[38px]">
+              <h1 className="mt-1">
                 <button
                   type="button"
                   onClick={() => setInlineName(true)}
                   title="Rename"
-                  className="block max-w-full truncate rounded-sm text-left text-display font-extrabold text-fg hover:bg-white/5"
+                  className={cn(COLLECTION_TITLE, 'block max-w-full truncate rounded-sm text-left font-extrabold text-fg hover:bg-white/5')}
                 >
                   {name}
                 </button>
@@ -279,7 +284,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         />
       ) : (
         <>
-          <div className="flex items-center justify-end gap-2 px-3 lg:px-7">
+          <div className={cn('flex items-center justify-end gap-2', TOOLBAR_PAD)}>
             <TrackFilter
               open={filterOpen}
               query={query}
@@ -307,24 +312,29 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
               description={`Nothing matches “${query.trim()}”.`}
               action={
                 <Button variant="accent" icon="search" onClick={() => void navigate(`/search?q=${encodeURIComponent(query.trim())}`)}>
-                  Search all of Bootleg
+                  Search all of BOOTLEG
                 </Button>
               }
             />
           ) : (
-            <VirtualList
-              items={shownRows ?? entries.map((entry, i) => ({ entry, i }))}
-              estimateSize={64}
-              className="px-1 lg:px-5"
-              getKey={(r) => r.entry.entryId}
-              renderItem={(r) => (
-                <PlaylistTrackRow
-                  entry={r.entry}
-                  onPlay={() => usePlayerStore.getState().play(tracks, r.i, context)}
-                  onRemove={() => removeEntry.mutate(id, r.entry.entryId)}
-                />
-              )}
-            />
+            <>
+              {columns && <TrackTableHeader columns={columns} className={LIST_PAD} />}
+              <VirtualList
+                items={shownRows ?? entries.map((entry, i) => ({ entry, i }))}
+                estimateSize={64}
+                className={LIST_PAD}
+                getKey={(r) => r.entry.entryId}
+                renderItem={(r) => (
+                  <PlaylistTrackRow
+                    entry={r.entry}
+                    columns={columns}
+                    number={r.i + 1}
+                    onPlay={() => usePlayerStore.getState().play(tracks, r.i, context)}
+                    onRemove={() => removeEntry.mutate(id, r.entry.entryId)}
+                  />
+                )}
+              />
+            </>
           )}
         </>
       )}
@@ -387,7 +397,7 @@ function InlineName({ initial, onDone }: { initial: string; onDone: (name: strin
         if (e.key === 'Enter') finish(true);
         if (e.key === 'Escape') finish(false);
       }}
-      className="mt-1 block h-[38px] w-full rounded-sm bg-white/10 px-0 text-display font-extrabold text-fg outline-none"
+      className={cn(COLLECTION_TITLE, 'mt-1 block w-full rounded-sm bg-white/10 px-0 font-extrabold text-fg outline-none')}
     />
   );
 }

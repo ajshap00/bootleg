@@ -79,7 +79,7 @@ function DevicePicker({ onClose }: { onClose: () => void }) {
           onSelect={() => choose(() => d.id !== activeId && transferTo(d.id))}
         />
       ))}
-      {others.length === 0 && <li className="px-4 py-3 text-caption text-fg-2">Open Bootleg on another device to play there.</li>}
+      {others.length === 0 && <li className="px-4 py-3 text-caption text-fg-2">Open BOOTLEG on another device to play there.</li>}
     </ul>
   );
 }

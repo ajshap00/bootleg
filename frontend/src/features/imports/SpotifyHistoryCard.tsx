@@ -188,7 +188,7 @@ export function SpotifyHistoryCard() {
       <Sheet open={confirmUndo} onClose={() => setConfirmUndo(false)} title="Undo history import?">
         <div className="flex flex-col gap-3 px-5 pb-2">
           <p className="text-body text-fg-2">
-            Every play imported from Spotify is removed from your stats and history. Plays from Bootleg stay.
+            Every play imported from Spotify is removed from your stats and history. Plays from BOOTLEG stay.
           </p>
           <Button variant="danger" className="w-full" onClick={runUndo}>
             Remove imported plays

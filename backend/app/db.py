@@ -62,7 +62,10 @@ def init_db() -> None:
 
 
 # Columns added after the first release: create_all never alters an existing table.
-_ADDED_COLUMNS = {"history": {"source": "VARCHAR", "seconds": "FLOAT"}}
+_ADDED_COLUMNS = {
+    "history": {"source": "VARCHAR", "seconds": "FLOAT"},
+    "track_overrides": {"track_number": "INTEGER", "artwork_url": "VARCHAR", "created_at": "DATETIME"},
+}
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_history_user_played ON history (user_id, played_at)",
     # Covers the stats queries (GROUP BY track_id / day over a played_at range) without table reads.
@@ -78,11 +81,16 @@ def migrate(engine: Engine) -> None:
     with engine.begin() as conn:
         for table, columns in _ADDED_COLUMNS.items():
             have = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if not have:  # no such table yet: create_all makes it complete
+                continue
             for name, sql_type in columns.items():
                 if name not in have:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
         for sql in _INDEXES:
             conn.exec_driver_sql(sql)
+        # Overrides from before `created_at` existed: their last edit is the best known first edit.
+        if conn.exec_driver_sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='track_overrides'").first():
+            conn.exec_driver_sql("UPDATE track_overrides SET created_at = updated_at WHERE created_at IS NULL")
 
 
 def get_session() -> Iterator[Session]:

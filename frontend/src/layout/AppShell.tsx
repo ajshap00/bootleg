@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { AmbientWash } from '../player/ArtworkBackdrop';
 import { ToastHost } from '../ui/ToastHost';
+import { cn } from '../ui/cn';
 import { PageTransition } from './PageTransition';
 import { PAGE_SCROLL_ID } from './pageScroll';
 import { watchSizes } from './panelSizes';
@@ -96,8 +97,9 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
         }}
       >
         {/* 1px taller than the scroller, so short pages still scroll here and never chain to the document. */}
+        {/* Desktop: a size container, so pages scale with the main column as the side panels are dragged. */}
         <div
-          className="mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]"
+          className={cn('mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]', desktop && '@container')}
           style={{
             paddingBottom: 'var(--chrome-bottom)',
             paddingLeft: desktop ? 0 : 'var(--safe-left)',

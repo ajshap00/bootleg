@@ -154,6 +154,11 @@ export function useSuggest(q: string) {
   });
 }
 
+/** The artist page only if it is already cached (never fetches); follows the cache as it fills. */
+export function useCachedArtist(id: string | null | undefined) {
+  return useQuery({ queryKey: qk.artist(id ?? ''), queryFn: () => fetchers.artist(id as string), enabled: false });
+}
+
 export function useArtist(id: string | undefined) {
   return useQuery({
     queryKey: qk.artist(id ?? ''),

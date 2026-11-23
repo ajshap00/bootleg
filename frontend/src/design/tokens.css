@@ -391,6 +391,26 @@
   }
 }
 
+/*
+ * Home first-load reveal: each section rises in once per session, staggered by --i (HomePage).
+ * Content is in its final place whenever the animation does not run.
+ */
+@keyframes home-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+}
+.home-reveal {
+  animation: home-rise 440ms var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-reveal {
+    animation: none;
+  }
+}
+
 @keyframes shimmer {
   0% {
     transform: translateX(-100%);

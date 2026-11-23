@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { prefetchAlbum, prefetchArtist, prefetchYtPlaylist } from '../../api/queries';
@@ -49,7 +49,18 @@ function useLinkProps(item: HomeItem) {
  * Play/pause for a whole collection. Shows pause while this collection is the one playing,
  * a spinner while its tracks load, and presses down like the player controls.
  */
-function PlayButton({ item, size = 'md', className }: { item: HomeItem; size?: 'sm' | 'md'; className?: string }) {
+export function PlayButton({
+  item,
+  size = 'md',
+  label,
+  className,
+}: {
+  item: HomeItem;
+  size?: 'sm' | 'md' | 'lg';
+  /** Visible text: turns the disc into a pill (the home hero). */
+  label?: string;
+  className?: string;
+}) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const route = entityRoute(item);
@@ -68,7 +79,8 @@ function PlayButton({ item, size = 'md', className }: { item: HomeItem; size?: '
       setBusy(false);
     }
   };
-  const dim = size === 'sm' ? 'size-10' : 'size-11';
+  const dim = label ? 'h-12 gap-2 pl-4 pr-5' : size === 'sm' ? 'size-10' : size === 'lg' ? 'size-14' : 'size-11';
+  const icon = size === 'sm' ? 18 : size === 'lg' || label ? 22 : 20;
   return (
     <Pressable
       aria-label={playing ? `Pause ${item.title}` : `Play ${item.title}`}
@@ -77,7 +89,7 @@ function PlayButton({ item, size = 'md', className }: { item: HomeItem; size?: '
       pressScale={0.88}
       onClick={() => void onClick()}
       className={cn(
-        'fill-accent flex shrink-0 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105',
+        'fill-accent flex shrink-0 items-center justify-center rounded-full transition-transform duration-150 [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:hover:scale-105',
         dim,
         className,
       )}
@@ -86,8 +98,9 @@ function PlayButton({ item, size = 'md', className }: { item: HomeItem; size?: '
         <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
       ) : (
         // The play triangle sits 1px right so it reads as optically centred.
-        <Icon name={playing ? 'pause' : 'play'} size={size === 'sm' ? 18 : 20} className={playing ? '' : 'translate-x-px'} />
+        <Icon name={playing ? 'pause' : 'play'} size={icon} className={playing ? '' : 'translate-x-px'} />
       )}
+      {label && <span className="text-body font-bold">{playing ? 'Pause' : label}</span>}
     </Pressable>
   );
 }
@@ -104,8 +117,16 @@ function Art({ item, size }: { item: HomeItem; size?: number }) {
   return <Artwork src={item.artworkUrl} alt="" shape={shape} size={size} className={size ? 'size-14 shrink-0' : 'w-full'} />;
 }
 
-/** Shelf card: tap opens the collection, the accent button plays all of it. */
-export function CollectionCard({ item }: { item: HomeItem }) {
+// Desktop hover: the art rises a little and its shadow deepens. Touch and reduced motion: no lift.
+const RISE =
+  'transition-[translate,box-shadow] duration-300 ease-[var(--ease-out)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:group-hover/card:-translate-y-1';
+const LIFT = `${RISE} [@media(hover:hover)]:group-hover/card:shadow-[0_18px_30px_-14px_rgb(0_0_0/0.8)]`;
+
+/**
+ * Shelf card: tap opens the collection, the accent button plays all of it.
+ * `meta` replaces the kind/artist line; `badge` sits on the art's top-left corner.
+ */
+export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: string; badge?: ReactNode }) {
   const round = item.kind === 'artist';
   return (
     <div className="group/card relative w-full min-w-0">
@@ -113,29 +134,33 @@ export function CollectionCard({ item }: { item: HomeItem }) {
         {...useLinkProps(item)}
         className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md', round ? 'items-center text-center' : 'text-left')}
       >
-        <Art item={item} />
+        <div className={cn('relative w-full', round ? 'rounded-full' : 'rounded-md', LIFT)}>
+          <Art item={item} />
+          {badge && <div className="absolute top-2 left-2">{badge}</div>}
+        </div>
         <div className="flex w-full min-w-0 flex-col gap-0.5">
           <span className="truncate text-body font-semibold text-fg">{item.title}</span>
-          <span className="truncate text-caption text-fg-2">{subtitle(item)}</span>
+          <span className="truncate text-caption text-fg-2">{meta ?? subtitle(item)}</span>
         </div>
       </PressableLink>
       {/* Touch: always shown. Mouse: rises in on card hover or focus, and stays while this collection plays. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5">
+      <div className={cn('pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5', RISE)}>
         <PlayButton
           item={item}
-          className="pointer-events-auto shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate,scale] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100"
+          className="pointer-events-auto shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate,scale] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100"
         />
       </div>
     </div>
   );
 }
 
-const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm bg-surface-high pr-3 lg:pr-1 text-left transition-colors duration-150 hover:bg-surface-hover';
+const TILE =
+  'fill-glass flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm pr-3 text-left lg:min-h-16 lg:pr-1';
 
 /** Compact top-grid tile. */
-export function QuickTile({ item }: { item: HomeItem }) {
+export function QuickTile({ item, className }: { item: HomeItem; className?: string }) {
   return (
-    <div className={cn('group/tile', TILE)}>
+    <div className={cn('group/tile', TILE, className)}>
       <PressableLink {...useLinkProps(item)} pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3">
         <Art item={item} size={56} />
         <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{item.title}</span>

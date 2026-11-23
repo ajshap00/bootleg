@@ -6,7 +6,16 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 /** Files from public/ the app shell needs offline (the build bundle lists everything else). */
-const PUBLIC_SHELL = ['/index.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+const PUBLIC_SHELL = [
+  '/index.html',
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/icon-16.png',
+  '/icon-32.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+];
 
 /**
  * Emit /sw.js: sw/range.js + sw/sw.js with the build's file list and a version prepended.

@@ -18,6 +18,8 @@ import { DownloadedMark } from '../downloads/DownloadedMark';
 import { Pressable } from '../../ui/Pressable';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { cn } from '../../ui/cn';
+import { TrackTableRow } from './TrackTable';
+import type { TrackColumns } from './useTrackColumns';
 
 /** Optional overrides. Like, Add to Playlist and Share default to the library handlers. */
 export type TrackRowActions = Pick<TrackMenuOptions, 'onLike' | 'liked' | 'onAddToPlaylist' | 'onShare'>;
@@ -38,6 +40,8 @@ export interface TrackRowProps extends TrackRowActions {
   trailing?: React.ReactNode;
   /** Opaque row background for the swipe layer. */
   className?: string;
+  /** Desktop column layout (# | Title | Album | duration); omit for the compact row. */
+  columns?: TrackColumns;
 }
 
 /** Mouse hover this long before a click starts the stream resolve early. */
@@ -60,6 +64,7 @@ function TrackRowImpl({
   liked,
   onAddToPlaylist,
   onShare,
+  columns,
 }: TrackRowProps) {
   const hoverTimer = useRef<number | undefined>(undefined);
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
@@ -69,60 +74,80 @@ function TrackRowImpl({
   const likedNow = useIsLiked(track.id);
   const isLiked = liked ?? likedNow;
 
+  const press = {
+    onClick: onPlayAt ? () => onPlayAt(index) : onPlay,
+    // Resolve the stream while the finger or mouse is still on the row, so the tap
+    // finds it ready. Hover only for a real mouse: touch scrolling must not fire bursts.
+    onPointerDown: () => prepareStream(track.videoId),
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
+    },
+    onPointerLeave: () => window.clearTimeout(hoverTimer.current),
+    'aria-label': `Play ${track.title} by ${track.artist}`,
+  };
+  const shownLabels = track.labels.filter((l) => !hideLabels.includes(l));
+
   return (
     <SwipeRow actionLabel="Queue" actionIcon="queue" className={className} onCommit={() => addToQueueWithUndo(track)}>
       <TrackMenu track={track} onLike={onLike} liked={liked} onAddToPlaylist={onAddToPlaylist} onShare={onShare}>
-        <div className="flex items-center rounded-sm pr-1 transition-colors hover:bg-white/5">
-          <Pressable
-            pressScale={0.985}
-            onClick={onPlayAt ? () => onPlayAt(index) : onPlay}
-            // Resolve the stream while the finger or mouse is still on the row, so the tap
-            // finds it ready. Hover only for a real mouse: touch scrolling must not fire bursts.
-            onPointerDown={() => prepareStream(track.videoId)}
-            onPointerEnter={(e) => {
-              if (e.pointerType !== 'mouse') return;
-              window.clearTimeout(hoverTimer.current);
-              hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
-            }}
-            onPointerLeave={() => window.clearTimeout(hoverTimer.current)}
-            aria-label={`Play ${track.title} by ${track.artist}`}
-            className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 rounded-sm py-2 pl-3 text-left"
-          >
-            {number !== undefined && (
-              <span className="flex w-6 shrink-0 justify-center text-caption font-medium text-fg-3">
-                {active ? <PlayingIndicator playing={playing} /> : <span className="tabular">{number}</span>}
+        {columns ? (
+          <TrackTableRow
+            track={track}
+            columns={columns}
+            number={number ?? index + 1}
+            active={active}
+            playing={playing}
+            showArtwork={!hideArtwork && number === undefined}
+            labels={shownLabels}
+            liked={isLiked}
+            downloaded={downloaded}
+            press={press}
+          />
+        ) : (
+          <div className="flex items-center rounded-sm pr-1 transition-colors hover:bg-white/5">
+            <Pressable
+              pressScale={0.985}
+              {...press}
+              className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 rounded-sm py-2 pl-3 text-left"
+            >
+              {number !== undefined && (
+                <span className="flex w-6 shrink-0 justify-center text-caption font-medium text-fg-3">
+                  {active ? <PlayingIndicator playing={playing} /> : <span className="tabular">{number}</span>}
+                </span>
+              )}
+              {!hideArtwork && number === undefined && (
+                <span className="relative shrink-0">
+                  <Artwork src={track.artworkUrl} shape="sm" size={44} />
+                  {active && (
+                    <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
+                      <PlayingIndicator playing={playing} />
+                    </span>
+                  )}
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
+                  <ExplicitBadge explicit={track.explicit} />
+                </span>
+                <span className="flex items-center gap-1.5">
+                  {shownLabels.slice(0, 2).map((l) => (
+                    <LabelChip key={l} label={l} />
+                  ))}
+                  <DownloadedMark track={track} />
+                  <span className="truncate text-caption text-fg-2">{track.artist}</span>
+                </span>
               </span>
-            )}
-            {!hideArtwork && number === undefined && (
-              <span className="relative shrink-0">
-                <Artwork src={track.artworkUrl} shape="sm" size={44} />
-                {active && (
-                  <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
-                    <PlayingIndicator playing={playing} />
-                  </span>
-                )}
-              </span>
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
-                <ExplicitBadge explicit={track.explicit} />
-              </span>
-              <span className="flex items-center gap-1.5">
-                {track.labels.filter((l) => !hideLabels.includes(l)).slice(0, 2).map((l) => (
-                  <LabelChip key={l} label={l} />
-                ))}
-                <DownloadedMark track={track} />
-                <span className="truncate text-caption text-fg-2">{track.artist}</span>
-              </span>
-            </span>
-            {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
-            {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
-            <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
-            {trailing}
-          </Pressable>
-          <ContextMenuTrigger label={`More options for ${track.title}`} />
-        </div>
+              {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
+              {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
+              <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+              {trailing}
+            </Pressable>
+            <ContextMenuTrigger label={`More options for ${track.title}`} />
+          </div>
+        )}
       </TrackMenu>
     </SwipeRow>
   );

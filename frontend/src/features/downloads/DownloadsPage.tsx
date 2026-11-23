@@ -35,7 +35,7 @@ export function DownloadsPage() {
     <div className="px-4 pt-[calc(var(--safe-top)+12px)] pb-8 lg:px-8 lg:pt-8">
       <PageHeader title="Downloads" />
       {!downloadsSupported() ? (
-        <EmptyState icon="download" title="Downloads unavailable" description="Open Bootleg over HTTPS (your Tailscale address) to download music." />
+        <EmptyState icon="download" title="Downloads unavailable" description="Open BOOTLEG over HTTPS (your Tailscale address) to download music." />
       ) : items.length === 0 ? (
         <EmptyState
           icon="download"

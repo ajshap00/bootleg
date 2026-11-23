@@ -213,3 +213,21 @@ export function preferUnseen(list: HomeItem[], seen: ReadonlySet<string>, min = 
   const fresh = list.filter((i) => !seen.has(i.key));
   return fresh.length >= Math.min(min, list.length) ? fresh : list;
 }
+
+const RECENT_HERO_MS = 2 * DAY;
+
+/**
+ * The one collection the home hero features: what was just played or opened (last two days),
+ * else the best-scored collection, else the top artist. Null for an account with no signals.
+ */
+export function pickHero(items: HomeItem[], now = Date.now()): HomeItem | null {
+  const collections = items.filter((i) => COLLECTION.has(i.kind));
+  const latest = recentCollections(collections)[0];
+  if (latest && now - latest.lastAt < RECENT_HERO_MS) return latest;
+  return [...collections].sort(byScore)[0] ?? [...items].sort(byScore)[0] ?? null;
+}
+
+/** A HomeItem for an entity that comes from outside the scored feed (releases, rediscover). */
+export function asItem(e: Entity, lastAt = 0, plays = 0): HomeItem {
+  return { ...e, key: entityRoute(e), score: 0, lastAt, plays };
+}

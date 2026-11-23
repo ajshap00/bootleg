@@ -19,7 +19,7 @@ from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
+from .routers import catalog, connect, history, home, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -119,7 +119,7 @@ def create_app() -> FastAPI:
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
-              history.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
+              history.router, home.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
               track_overrides.router,
               connect.router):
         app.include_router(r)

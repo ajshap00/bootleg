@@ -124,6 +124,7 @@ class ArtistPage(Camel):
     singles: list[AlbumSummary] = []
     from_youtube: list[Track] = []
     unreleased: list[Track] = []  # always empty: see UnreleasedResults (GET /api/artist/{id}/unreleased)
+    custom_albums: list[AlbumSummary] = []  # albums users named in track overrides (`custom:` ids)
 
 
 class UnreleasedResults(Camel):
@@ -439,6 +440,14 @@ class TrackOverrideBody(Camel):
     album: str | None = Field(default=None, max_length=300)
     album_id: str | None = Field(default=None, max_length=100)
     explicit: bool | None = None
+    track_number: int | None = Field(default=None, ge=1, le=999)
+    artwork_url: str | None = Field(default=None, max_length=2000)
+
+
+class TrackOverrideBulkBody(TrackOverrideBody):
+    """PATCH /api/track-overrides: the same partial change on every listed (stored) track."""
+
+    track_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=1, max_length=500)
 
 
 class TrackOverride(Camel):
@@ -450,7 +459,89 @@ class TrackOverride(Camel):
     album: str | None = None
     album_id: str | None = None
     explicit: bool | None = None
+    track_number: int | None = None
+    artwork_url: str | None = None
     updated_by: str | None = None  # username
     updated_at: str | None = None
     original: Track | None = None  # the stored track without the override
     track: Track | None = None  # what every response serves now
+
+
+AlbumSuggestionSource = Literal["custom", "artist", "library"]
+
+
+class AlbumSuggestion(Camel):
+    album_id: str  # `custom:…` for your custom albums, `unofficial:<id>` for an unofficial tape
+    title: str
+    artist: str = ""
+    artist_id: str | None = None
+    year: str | None = None
+    artwork_url: str | None = None
+    kind: AlbumKind = "album"
+    source: AlbumSuggestionSource
+    track_count: int | None = None  # custom: songs in it; library: your songs from it
+    match: int = 0  # 0 exact, 1 prefix, 2 word prefix, 3 substring, 4 words in any order
+
+
+class ArtworkSuggestion(Camel):
+    url: str  # served form (`/api/img…`)
+    label: str
+    source: Literal["original", "album", "spotify", "apple", "youtube", "artist", "track"]
+
+
+class AlbumOverrideBody(Camel):
+    artwork_url: str | None = Field(default=None, max_length=2000)
+
+
+class AlbumOverride(Camel):
+    album_id: str
+    edited: bool
+    artwork_url: str | None = None
+    original_artwork_url: str | None = None
+    updated_by: str | None = None  # username
+    updated_at: str | None = None
+
+
+class ArtworkUpload(Camel):
+    url: str  # `/api/img/cover/<file>`: send it as an artworkUrl
+
+
+class NewRelease(Camel):
+    browse_id: str
+    title: str
+    artist: str
+    artist_id: str | None = None
+    release_date: str
+    kind: AlbumKind
+    track_count: int = 0
+    artwork_url: str | None = None
+
+
+class HomeNewReleases(Camel):
+    items: list[NewRelease]
+    pending: bool
+    updated_at: str | None = None
+
+
+class RediscoverAlbum(Camel):
+    key: str
+    title: str
+    artist: str
+    album_id: str
+    artwork_url: str | None = None
+    streams: int
+    last_played_at: str
+
+
+class RediscoverArtist(Camel):
+    key: str
+    name: str
+    artist_id: str
+    artwork_url: str | None = None
+    streams: int
+    last_played_at: str
+
+
+class HomeRediscover(Camel):
+    albums: list[RediscoverAlbum]
+    artists: list[RediscoverArtist]

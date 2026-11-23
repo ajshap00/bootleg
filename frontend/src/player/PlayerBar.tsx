@@ -11,22 +11,14 @@ import { Elapsed, Remaining, Scrubber } from './Scrubber';
 import { SleepIndicator } from './SleepTimerControls';
 import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { VolumeControl } from './VolumeControl';
-import { useDisplayContext, useDisplayTrack } from './connect';
-import { usePlaylist } from '../api/queries';
-import { useRemoveFromPlaylist } from '../api/mutations';
+import { useDisplayTrack } from './connect';
+import { useContextPlaylistRemoval } from './useContextPlaylistRemoval';
 import { ConnectStatus, DevicesButton } from './ConnectUi';
 
 /** Desktop bottom bar: track info, transport, scrubber, volume, panel toggles. */
 export function PlayerBar() {
   const track = useDisplayTrack();
-  // Playing from one of your playlists: the song menu offers "Remove from This Playlist".
-  const context = useDisplayContext();
-  const playlistId = context?.route?.match(/^\/playlist\/(\d+)$/)?.[1];
-  const playlist = usePlaylist(playlistId ? Number(playlistId) : undefined);
-  const removeEntry = useRemoveFromPlaylist();
-  const entry = track && playlist.data?.entries.find((e) => e.track.id === track.id);
-  const onRemoveFromPlaylist =
-    entry && entry.entryId > 0 && playlistId ? () => removeEntry.mutate(Number(playlistId), entry.entryId) : undefined;
+  const onRemoveFromPlaylist = useContextPlaylistRemoval(track);
   const panel = useUiStore((s) => s.rightPanel);
   const toggle = useUiStore((s) => s.toggleRightPanel);
 
@@ -82,6 +74,7 @@ export function PlayerBar() {
 
       <div className="flex items-center justify-end gap-1">
         <SleepIndicator className="mr-1" />
+        <PlayerToggle icon="now-playing" label="Now Playing view" active={panel === 'now'} iconSize={20} onClick={() => toggle('now')} />
         <PlayerToggle icon="lyrics" label="Lyrics" active={panel === 'lyrics'} iconSize={20} onClick={() => toggle('lyrics')} />
         <PlayerToggle icon="queue" label="Queue" active={panel === 'queue'} iconSize={20} onClick={() => toggle('queue')} />
         <DevicesButton iconSize={20} />

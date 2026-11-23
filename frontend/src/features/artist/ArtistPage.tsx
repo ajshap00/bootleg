@@ -124,6 +124,14 @@ export function ArtistPage() {
           <UnofficialShelf releases={unofficial.data} storageKey={`${id}:unofficial`} />
         )
       )}
+      {artist.customAlbums && artist.customAlbums.length > 0 && (
+        <ReleaseShelf
+          title="Custom albums"
+          storageKey={`${id}:custom`}
+          items={artist.customAlbums}
+          renderItem={(a) => <AlbumCard key={a.browseId} album={a} />}
+        />
+      )}
       {fromYoutube.length > 0 && (
         <FromYouTube
           tracks={fromYoutube}

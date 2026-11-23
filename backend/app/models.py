@@ -134,5 +134,21 @@ class TrackOverride(SQLModel, table=True):
     album: str | None = None
     album_id: str | None = None
     explicit: bool | None = None
+    track_number: int | None = None  # order inside a custom album
+    artwork_url: str | None = None  # served form: "/api/img?u=…" or "/api/img/cover/<file>"
+    updated_by: int | None = None  # users.id
+    updated_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime | None = Field(default_factory=utcnow)  # first edit: custom album order
+
+
+class AlbumOverride(SQLModel, table=True):
+    """Album details a user corrected, keyed by album id (YT, `spotify:`, `itunes:`, `custom:`)."""
+
+    __tablename__ = "album_overrides"
+    album_id: str = Field(primary_key=True)
+    artwork_url: str | None = None
+    # The album's art before the override (when known): put back into never-stored tracks a
+    # client sends while the override is on, so `tracks` keeps originals.
+    original_artwork_url: str | None = None
     updated_by: int | None = None  # users.id
     updated_at: datetime = Field(default_factory=utcnow)

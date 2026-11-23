@@ -365,6 +365,52 @@ edit or reset it (the last editor is recorded).
 - The table is small and kept in memory, reloaded on every write; cached catalog responses stay
   original and get the override per request.
 
+| Method | Path | Body | Response |
+|---|---|---|---|
+| PATCH | /api/track-overrides | `TrackOverrideInput` without `track`, plus `trackIds` (1–500 stored tracks) | `TrackOverride[]` |
+| GET | /api/track-overrides/albums?q=&artist_ids= | – | `AlbumSuggestion[]` |
+| GET | /api/track-overrides/artwork?track_id= or ?album_id= (&title=&artist=&artist_ids=) | – | `ArtworkSuggestion[]` |
+| POST | /api/track-overrides/artwork/upload | multipart `file` (jpg/png/webp, ≤ 5 MB; else 415/413) | `{url: "/api/img/cover/art-<hex>.<ext>"}` |
+| GET / PUT / DELETE | /api/track-overrides/album-art/{albumId} | PUT `{artworkUrl}` (null/"" = reset) | `AlbumOverride` |
+
+- More `TrackOverrideInput` fields: `albumId` (a picked album: the song links to that page),
+  `trackNumber` (1–999, order inside a custom album) and `artworkUrl` (the song's own art).
+- **Custom albums** (`backend/app/custom_albums.py`): an override with an `album` name and no
+  `albumId` is served with a derived `albumId` `custom:<slug>-<hash>` of (primary artist, name with
+  case and spacing ignored). Primary artist = `artistIds[0]`, else the track's own `artistId`, else its
+  artist name. Sending a `custom:` id stores no id (it stays derived), so renaming one song moves only
+  that song. `GET /api/album/custom:…` answers an `AlbumPage` built per request (never cached): songs by
+  `trackNumber` (unnumbered last), then by the date the override was first saved; title as the first
+  song added spells it; artwork = the album artwork override, else the first song's. `ArtistPage.customAlbums`
+  lists the custom albums whose songs link that artist, minus any that only repeat one of the artist's real
+  releases (title equal after dropping edition brackets). Overrides with a real `albumId` never form one.
+- PATCH (bulk, one transaction): same field rules as PUT on every listed track (404 when one was never
+  stored). A custom album renamed for all its songs moves its album artwork override and saved-album
+  entries to the new id.
+- `AlbumSuggestion = {albumId, title, artist, artistId, year, artworkUrl, kind, source: custom|artist|library,
+  trackCount, match}`. Sources: your custom albums (`trackCount` songs); the linked `artist_ids`' releases from
+  the in-memory artist page cache and the last unofficial list served for that artist (`albumId`
+  `unofficial:<id>`, `kind: mixtape`); your library (saved albums, and albums of stored tracks in your likes,
+  playlists and history). No network. `match`: 0 exact, 1 prefix, 2 word prefix, 3 substring, 4 every typed word
+  starts a title word (case, accents, punctuation ignored); sorted by match, then source, 12 per source, 30 max;
+  an empty `q` lists the linked artists' custom albums and releases. A custom album that repeats a real release
+  of the linked artist is dropped. The client adds the search API's albums itself (400 ms debounce, 3+ chars).
+- `GET /api/album/unofficial:<id>` answers the unofficial tape as an `AlbumPage` (`kind: mixtape`); the app
+  routes such song album links to `/unofficial/<id>`.
+- **Artwork.** `artworkUrl` (song or album) must be an uploaded `/api/img/cover/art-…` file, a `/api/img?u=…`
+  URL, or a plain URL, the last two only on the image proxy's host allow-list; stored and served as
+  `/api/img…` (422 otherwise). An uploaded file is deleted once no override uses it.
+- Album artwork overrides (`album_overrides`: albumId, artworkUrl, originalArtworkUrl) apply to every
+  served model with that `browseId`/`albumId` and an `artworkUrl` (album pages, album cards in search,
+  artist pages, saved albums; not the home feed, which does not apply overrides) and to that album's songs
+  whose own art is not overridden. `originalArtworkUrl` (the cached page's art at the first PUT) goes back
+  into a never-stored song a client saves while the override is on.
+- `ArtworkSuggestion = {url, label, source: original|album|spotify|apple|youtube|artist|track}`. Song: its
+  stored art, its album's art, YouTube thumbnails derived from the video id (maxres/hq/sd; no YouTube call),
+  one Spotify search (song art) and one Apple search (1000 px), each cached 30 days in `external_cache`
+  (`artsuggest:`), and the linked artists' releases from the artist page cache. Album: original art, its
+  songs' art, Spotify and Apple album searches. Failed catalogs only drop their tiles.
+
 ### Unofficial releases (mixtapes not on streaming)
 | Method | Path | Response |
 |---|---|---|
@@ -612,6 +658,16 @@ drill-down lists are complete (genre tracks: top 100).
   covering index `ix_history_stats (user_id, played_at, track_id, seconds)`; track JSON is parsed
   in Python once per distinct track. 100k plays answer in about 0.5 s. Stats never trigger
   matching or network lookups on the request path.
+
+### Home (`backend/app/routers/home.py`)
+| Method | Path | Response |
+|---|---|---|
+| GET | /api/home/new-releases | `{items: NewRelease[], pending, updatedAt}`; `NewRelease = {browseId: "spotify:<id>", title, artist, artistId (YT artist browseId \| null), releaseDate: "YYYY-MM-DD", kind: album\|single\|ep, trackCount, artworkUrl}` |
+| GET | /api/home/rediscover | `{albums: [{key, title, artist, albumId, artworkUrl, streams, lastPlayedAt}], artists: [{key, name, artistId, artworkUrl, streams, lastPlayedAt}]}` |
+
+- New releases: needs Spotify (`spotify_catalog.enabled()`), else `{items: [], pending: false, updatedAt: null}`. The request never waits on Spotify. The per-user result is cached in `ExternalCache` (`home:new-releases:<userId>`): fresh for 6 h (30 min when some artist lookup failed). A stale or missing result starts one background refresh per user and the request returns the stale items (or `[]`) with `pending: true`; poll again later.
+- Refresh: the user's 10 most streamed artists of the last 90 days (topped up from all time), looked up one at a time with `spotify_catalog.artist_candidates` + `artist_recent` (first page of `album` and `single`, exact day dates only, cached 1 day). Kept: released within the last 90 days and not in the future, one row per release (`same_album`; an album or EP wins over a single of the same title), newest first, at most 24. Writes `catartist:spotify:<albumId>` so the catalog album page links back to the YT artist. If every artist lookup fails nothing is written and, for 10 minutes, the endpoint answers `pending: false` without starting another refresh (no retry storm while Spotify rate-limits).
+- Rediscover: DB only. Albums (>= 6 streams) and artists (>= 10 streams) whose last play, all time, is more than 60 days ago and that have an `albumId` / `artistId`; most streamed first, 12 each.
 
 ### Imports
 | Method | Path | Body | Response |

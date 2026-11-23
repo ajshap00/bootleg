@@ -107,6 +107,8 @@ export interface ArtistPage {
   fromYoutube: Track[];
   /** fan uploads attributed to this artist, not on streaming; most viewed first */
   unreleased: Track[];
+  /** albums users named in Edit Details and linked to this artist (`custom:` ids) */
+  customAlbums?: AlbumSummary[];
 }
 
 /** A mixtape not on streaming services (MusicBrainz release group). GET /api/artist/{id}/unofficial */
@@ -131,6 +133,10 @@ export interface TrackOverride {
   album: string | null;
   albumId: string | null;
   explicit: boolean | null;
+  /** order inside a custom album */
+  trackNumber?: number | null;
+  /** served form: `/api/img?u=…` or `/api/img/cover/<file>` */
+  artworkUrl?: string | null;
   /** username of the last editor */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -147,7 +153,45 @@ export interface TrackOverrideInput {
   artist?: string | null;
   artistIds?: string[] | null;
   album?: string | null;
+  /** a picked album (real id); `custom:…` or "" keeps the typed name a custom album */
+  albumId?: string | null;
   explicit?: boolean | null;
+  trackNumber?: number | null;
+  /** an allowed image URL, a proxied `/api/img?u=…` or an uploaded `/api/img/cover/…` */
+  artworkUrl?: string | null;
+}
+
+/** GET /api/track-overrides/albums: album suggestions for the Edit Details sheet. */
+export interface AlbumSuggestion {
+  /** `custom:…` for a custom album, `unofficial:<id>` for an unofficial tape */
+  albumId: string;
+  title: string;
+  artist: string;
+  artistId?: string | null;
+  year?: string | null;
+  artworkUrl?: string | null;
+  kind: AlbumSummary['kind'];
+  source: 'custom' | 'artist' | 'library';
+  trackCount?: number | null;
+  /** 0 exact, 1 prefix, 2 word prefix, 3 substring, 4 words in any order */
+  match: number;
+}
+
+/** GET /api/track-overrides/artwork */
+export interface ArtworkSuggestion {
+  url: string;
+  label: string;
+  source: 'original' | 'album' | 'spotify' | 'apple' | 'youtube' | 'artist' | 'track';
+}
+
+/** /api/track-overrides/album-art/{albumId} */
+export interface AlbumOverride {
+  albumId: string;
+  edited: boolean;
+  artworkUrl: string | null;
+  originalArtworkUrl: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
 }
 
 /** GET /api/artist/{id}/unreleased: fan uploads credited to the artist, most viewed first. */

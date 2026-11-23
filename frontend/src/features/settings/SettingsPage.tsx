@@ -121,7 +121,7 @@ export function SettingsPage() {
       </Section>
 
       <Section title="About">
-        <Row label="Bootleg">
+        <Row label="BOOTLEG">
           <span className="tabular-nums text-body text-fg-2">v{pkg.version}</span>
         </Row>
         <p className={`px-4 py-3 text-caption text-fg-3 ${INSET_DIVIDER}`}>

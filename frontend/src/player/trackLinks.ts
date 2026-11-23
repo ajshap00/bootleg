@@ -10,6 +10,7 @@ const SOURCE_KINDS: ReadonlySet<PlaybackContext['kind']> = new Set(['mixtape', '
 export function titleRoute(track: Track, context: PlaybackContext | null): string | null {
   const at = track.id.indexOf('@');
   if (at > 0) return `/mixtape/${encodeURIComponent(track.id.slice(0, at))}`;
+  if (track.albumId?.startsWith('unofficial:')) return `/unofficial/${encodeURIComponent(track.albumId.slice(11))}`;
   if (track.albumId) return `/album/${encodeURIComponent(track.albumId)}`;
   if (context?.route && SOURCE_KINDS.has(context.kind)) return context.route;
   return null;

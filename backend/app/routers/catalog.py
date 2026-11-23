@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel import Session
 
 from .. import catalog_merge as cm
+from .. import custom_albums
 from .. import overrides as ov
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
@@ -38,6 +39,9 @@ soundcloud_search_cache: TTLCache[s.SoundCloudResults] = TTLCache(TEN_MIN)
 artist_cache: TTLCache[s.ArtistPage] = TTLCache(TEN_MIN)
 unreleased_cache: TTLCache[s.UnreleasedResults] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
+# The last artist page served per id, kept past the cache TTL: Edit Details suggestions read the
+# artist's releases from it and never trigger a YT call.
+last_artist_pages: dict[str, s.ArtistPage] = {}
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
 # Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
@@ -173,6 +177,8 @@ async def artist_page(browse_id: str) -> s.ArtistPage:
             cached = merged or cached
             degraded = not done
         artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded else None)
+        if cached.albums or cached.singles or browse_id not in last_artist_pages:
+            last_artist_pages[browse_id] = cached
     return cached
 
 
@@ -183,8 +189,16 @@ async def artist(browse_id: str) -> s.ArtistPage:
         yt_id = await ss.youtube_artist_id(browse_id) if spc.parse_id(browse_id) else None
         if not yt_id:
             raise not_found("artist")
-        return await ov.apply_overrides(await artist_page(yt_id))
-    return await ov.apply_overrides(await artist_page(browse_id))
+        return await _with_custom_albums(await ov.apply_overrides(await artist_page(yt_id)))
+    return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id)))
+
+
+async def _with_custom_albums(page: s.ArtistPage) -> s.ArtistPage:
+    """The artist page plus the custom albums users linked to this artist (never cached: they
+    change with every override)."""
+    real = [a.title for a in page.albums + page.singles]
+    mine = await run_db(custom_albums.for_artist_session, page.browse_id, real)
+    return page.model_copy(update={"custom_albums": mine}) if mine else page
 
 
 @router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)
@@ -221,8 +235,27 @@ def _stored_tracks(ids: list[str]) -> dict[str, s.Track]:
 
 
 @router.get("/album/{browse_id}", response_model=s.AlbumPage)
-async def album(browse_id: str) -> s.AlbumPage:
+async def album(browse_id: str, request: Request) -> s.AlbumPage:
+    if browse_id.startswith(ov.CUSTOM_PREFIX):  # built per request: overrides change it any time
+        page = await run_db(custom_albums.page_session, browse_id)
+        if page is None:
+            raise not_found("album")
+        return await ov.apply_overrides(page)
+    if browse_id.startswith(UNOFFICIAL_PREFIX):  # a song's album link to an unofficial tape
+        return await ov.apply_overrides(await _unofficial_album(request, browse_id[len(UNOFFICIAL_PREFIX):]))
     return await ov.apply_overrides(await _album(browse_id))
+
+
+UNOFFICIAL_PREFIX = "unofficial:"
+
+
+async def _unofficial_album(request: Request, tape_id: str) -> s.AlbumPage:
+    from ..routers.unofficial import unofficial_tape  # late: that router imports this one
+
+    tape = await unofficial_tape(tape_id, request)
+    return s.AlbumPage(browse_id=UNOFFICIAL_PREFIX + tape.id, kind="mixtape", title=tape.title, artist=tape.artist,
+                       year=tape.year, artwork_url=tape.artwork_url, track_count=len(tape.tracks),
+                       duration=sum(t.duration for t in tape.tracks), tracks=tape.tracks)
 
 
 async def _album(browse_id: str) -> s.AlbumPage:

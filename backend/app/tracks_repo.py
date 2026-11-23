@@ -18,9 +18,8 @@ def iso(dt: datetime) -> str:
 
 def upsert_track(session: Session, track: s.Track) -> None:
     row = session.get(TrackRow, track.id)
-    ov = overrides.current(session).get(track.id)
-    if ov is not None and row is not None:
-        track = overrides.keep_original(row_to_track(row), track, ov)
+    track = overrides.keep_original(row_to_track(row) if row is not None else None, track,
+                                    overrides.current(session).get(track.id), overrides.album_arts(session))
     payload = track.model_dump_json(by_alias=True)
     if row is None:
         session.add(TrackRow(id=track.id, data=payload))
@@ -45,8 +44,10 @@ def load_tracks(session: Session, ids: Iterable[str], raw: bool = False) -> dict
     if not ids:
         return {}
     rows = session.exec(select(TrackRow).where(TrackRow.id.in_(ids))).all()  # type: ignore[attr-defined]
-    ovs = {} if raw else overrides.current(session)
-    return {r.id: overrides.apply_track(row_to_track(r), ovs) for r in rows}
+    if raw:
+        return {r.id: row_to_track(r) for r in rows}
+    ovs, arts = overrides.current(session), overrides.album_arts(session)
+    return {r.id: overrides.apply_track(row_to_track(r), ovs, arts) for r in rows}
 
 
 def playlist_summary(session: Session, pl: Playlist) -> s.PlaylistSummary:

@@ -6,6 +6,7 @@ import type { IconName } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { Sheet } from '../../ui/Sheet';
 import { toast } from '../../ui/toast';
+import { albumArtStore } from '../tracks/editDetails';
 
 interface Item {
   label: string;
@@ -35,6 +36,9 @@ export function MoreSheet({ page, open, onClose }: { page: AlbumPage; open: bool
   ];
   if (page.artistId) {
     items.push({ label: 'Go to artist', icon: 'library', run: () => void navigate(`/artist/${page.artistId}`) });
+  }
+  if (page.kind !== 'playlist') {
+    items.push({ label: 'Edit album artwork', icon: 'edit', run: () => albumArtStore.getState().open(page) });
   }
   return (
     <Sheet open={open} onClose={onClose} title={page.title}>

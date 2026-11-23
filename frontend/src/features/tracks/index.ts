@@ -6,3 +6,6 @@ export { matchesTrack, queryWords } from './filter';
 export type { TrackListProps } from './TrackList';
 export { LikeButton } from './LikeButton';
 export type { LikeButtonProps } from './LikeButton';
+export { TrackTableHeader } from './TrackTable';
+export { useTrackColumns } from './useTrackColumns';
+export type { TrackColumns } from './useTrackColumns';

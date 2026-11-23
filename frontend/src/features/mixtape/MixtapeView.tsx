@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router';
 import { useCreatePlaylist } from '../../api/mutations';
 import type { Mixtape, MixtapeEntry } from '../../api/types';
 import { useIsDesktop } from '../../layout/useMediaQuery';
+import { cn } from '../../ui/cn';
+import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD } from '../../ui/collectionLayout';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
@@ -14,7 +16,7 @@ import { IconButton } from '../../ui/IconButton';
 import { toast } from '../../ui/toast';
 import { formatTotalDuration } from '../album/format';
 import { useArtworkTint } from '../album/useArtworkTint';
-import { TrackList } from '../tracks';
+import { TrackList, useTrackColumns } from '../tracks';
 import { DownloadButton } from '../downloads';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
@@ -65,6 +67,8 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
   const none = mixtape.source === 'none' || mixtape.tracks.length === 0;
   const tracks = none ? [wholeTrack(mixtape)] : mixtape.tracks;
   const explicit = tracks.some((t) => t.explicit === true);
+  // Segments rarely carry an album; show the column only when some do.
+  const columns = useTrackColumns(tracks.some((t) => !!t.album));
   const context: PlaybackContext = { kind: 'mixtape', label: mixtape.title, route };
   const subtitle = [
     none ? 'Mixtape' : `Mixtape · ${tracks.length} tracks`,
@@ -124,13 +128,13 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
     <div className="pb-8">
       {desktop ? (
         <header
-          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          className={COLLECTION_HEADER}
           style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
         >
-          <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority className={COLLECTION_COVER} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
-            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">
+            <h1 className={cn(COLLECTION_TITLE, 'mt-1 font-extrabold text-balance text-fg')}>
               {mixtape.title}
               {explicit && <ExplicitBadge explicit size="md" className="ml-3 align-middle" />}
             </h1>
@@ -175,7 +179,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
           }
         />
       ) : (
-          <TrackList tracks={tracks} context={context} numbered className="px-1 lg:px-5" />
+        <TrackList tracks={tracks} context={context} numbered className={LIST_PAD} columns={columns} />
       )}
 
       <TracklistEditor

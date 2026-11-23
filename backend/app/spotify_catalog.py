@@ -206,6 +206,25 @@ async def artist_albums(artist_id: str) -> list[dict[str, Any]]:
     return await _cached(f"spcat:artist-albums:{artist_id}", ARTIST_ALBUMS_TTL, make)
 
 
+async def artist_recent(artist_id: str) -> list[dict[str, Any]]:
+    """The artist's newest albums and singles with exact dates (`"date"`: YYYY-MM-DD), cached 1 day.
+    First page of each group only: Spotify lists a group newest first. Rows without a day-precision
+    release date are dropped."""
+    async def make() -> list[dict[str, Any]]:
+        pages = await asyncio.gather(*(
+            _get(f"artists/{artist_id}/albums", {"include_groups": group, "limit": PAGE, "offset": 0})
+            for group in ("album", "single")
+        ))
+        return [
+            {**_album_row(a), "date": a["release_date"]}
+            for page in pages for a in page.get("items") or []
+            if a.get("id") and a.get("album_type") != "compilation"
+            and a.get("release_date_precision") == "day" and a.get("release_date")
+        ]
+
+    return await _cached(f"spcat:artist-recent:{artist_id}", ARTIST_ALBUMS_TTL, make)
+
+
 async def album(album_id: str) -> dict[str, Any] | None:
     """{"album": row, "tracks": [row, ...] in disc/track order} or None (cached 30 days). Each
     track's metadata is cached too, for resolve-on-play."""

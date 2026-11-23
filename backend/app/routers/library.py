@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlmodel import select
 
+from .. import overrides
 from .. import schemas as s
 from ..attribution import attribute_one
 from ..auth import CurrentUser, DbSession, current_user
@@ -56,7 +57,8 @@ def get_albums(user: CurrentUser, session: DbSession) -> list[s.AlbumSummary]:
     rows = session.exec(
         select(SavedAlbum).where(SavedAlbum.user_id == user.id).order_by(SavedAlbum.created_at.desc())  # type: ignore[attr-defined]
     ).all()
-    return [s.AlbumSummary.model_validate_json(r.data) for r in rows]
+    albums = [s.AlbumSummary.model_validate_json(r.data) for r in rows]
+    return overrides.apply(albums, overrides.current(session), overrides.album_arts(session))
 
 
 @router.put("/albums")

@@ -23,6 +23,7 @@ export type IconName =
   | 'close'
   | 'volume'
   | 'lyrics'
+  | 'now-playing'
   | 'drag-handle'
   | 'check'
   | 'share'
@@ -190,6 +191,14 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
         <path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9.5L5 20v-4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
         <path d="M8 8.5h8" />
         <path d="M8 12h5" />
+      </>
+    ),
+  },
+  'now-playing': {
+    node: (
+      <>
+        <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
+        <path d="M10 9.2v5.6l4.6-2.8L10 9.2Z" />
       </>
     ),
   },

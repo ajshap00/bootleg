@@ -6,6 +6,8 @@ import type { PlaybackContext } from '../../player/store';
 import { VirtualList } from '../../ui/VirtualList';
 import { TrackRow } from './TrackRow';
 import type { TrackRowActions } from './TrackRow';
+import { TrackTableHeader } from './TrackTable';
+import type { TrackColumns } from './useTrackColumns';
 
 export interface TrackListProps {
   tracks: readonly Track[];
@@ -23,6 +25,8 @@ export interface TrackListProps {
   className?: string;
   /** Opaque row background; default matches the page. */
   rowClassName?: string;
+  /** Desktop column layout with a sticky header (see useTrackColumns); omit for compact rows. */
+  columns?: TrackColumns;
 }
 
 /** Virtualized list of TrackRow. Tapping row i plays the whole list from i. */
@@ -36,6 +40,7 @@ export function TrackList({
   scrollParent,
   className,
   rowClassName,
+  columns,
 }: TrackListProps) {
   const latest = useRef({ tracks, playTracks, context });
   useEffect(() => {
@@ -57,23 +62,27 @@ export function TrackList({
     });
   }, [tracks]);
   return (
-    <VirtualList
-      items={tracks}
-      estimateSize={64}
-      scrollParent={scrollParent}
-      className={className}
-      getKey={(_, i) => keys[i] as string}
-      renderItem={(track, i) => (
-        <TrackRow
-          track={track}
-          number={numbered ? i + 1 : undefined}
-          hideLabels={hideLabels}
-          className={rowClassName}
-          index={i}
-          onPlayAt={playFrom}
-          {...actionsFor?.(track, i)}
-        />
-      )}
-    />
+    <>
+      {columns && <TrackTableHeader columns={columns} className={className} />}
+      <VirtualList
+        items={tracks}
+        estimateSize={64}
+        scrollParent={scrollParent}
+        className={className}
+        getKey={(_, i) => keys[i] as string}
+        renderItem={(track, i) => (
+          <TrackRow
+            track={track}
+            number={numbered ? i + 1 : undefined}
+            hideLabels={hideLabels}
+            className={rowClassName}
+            index={i}
+            onPlayAt={playFrom}
+            columns={columns}
+            {...actionsFor?.(track, i)}
+          />
+        )}
+      />
+    </>
   );
 }

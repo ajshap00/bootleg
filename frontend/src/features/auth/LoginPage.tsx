@@ -6,6 +6,7 @@ import { fade, springs, useIsReducedMotion } from '../../design/motion';
 import { isApiError } from '../../api/client';
 import { Button } from '../../ui/Button';
 import { cn } from '../../ui/cn';
+import { LogoMark, Wordmark } from '../../ui/Logo';
 import { useLogin } from './useAuthMutations';
 import { useMe } from './useMe';
 
@@ -60,10 +61,13 @@ export function LoginPage() {
         animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
         transition={reduce ? fade : springs.smooth}
       >
-        <h1 className="mb-1 text-center text-display font-extrabold text-fg">
-          Bootleg<span className="text-accent">.</span>
+        <div className="mb-6 flex justify-center">
+          <LogoMark size={72} />
+        </div>
+        <h1 className="mb-3 flex justify-center text-fg">
+          <Wordmark height={26} />
         </h1>
-        <p className="mb-8 text-center text-body text-fg-3">Sign in to your library</p>
+        <p className="mb-9 text-center text-body text-fg-2">Sign in to your library</p>
 
         <motion.form
           key={shakes}

@@ -26,10 +26,12 @@ export interface ShelfProps {
   gutter?: string;
   /** Show children as a wrapping grid instead of a scroller. */
   expanded?: boolean;
+  /** Scroller item width classes, for shelves with larger cards. */
+  itemWidth?: string;
 }
 
 /** Titled horizontal scroller: snap, momentum, hover arrows on desktop. */
-export function Shelf({ title, seeAll, children, className, gutter = 'px-4', expanded = false }: ShelfProps) {
+export function Shelf({ title, seeAll, children, className, gutter = 'px-4', expanded = false, itemWidth = ITEM_WIDTH }: ShelfProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const reduce = useIsReducedMotion();
@@ -102,10 +104,10 @@ export function Shelf({ title, seeAll, children, className, gutter = 'px-4', exp
         <div
           ref={scroller}
           onScroll={measure}
-          className={cn('no-scrollbar flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4', gutter, gutter.includes('lg:px-8') && 'lg:scroll-px-8')}
+          className={cn('no-scrollbar -mt-2 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain pt-2 pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4', gutter, gutter.includes('lg:px-8') && 'lg:scroll-px-8')}
         >
           {Children.map(children, (child) => (
-            <div className={cn('shrink-0 snap-start', ITEM_WIDTH)}>{child}</div>
+            <div className={cn('shrink-0 snap-start', itemWidth)}>{child}</div>
           ))}
         </div>
       </div>

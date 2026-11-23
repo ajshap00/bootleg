@@ -6,6 +6,7 @@ import { IconButton } from '../ui/IconButton';
 import { Icon } from '../ui/Icons';
 import { PressableLink } from '../ui/Pressable';
 import { cn } from '../ui/cn';
+import { LogoMark, Wordmark } from '../ui/Logo';
 import { preloadRoute } from './lazyRoutes';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS, isNavActive } from './nav';
 import { ResizeHandle } from './ResizeHandle';
@@ -17,13 +18,11 @@ export interface SidebarProps {
   onCreatePlaylist?: () => void;
 }
 
-function Wordmark({ collapsed }: { collapsed: boolean }) {
+function Brand({ collapsed }: { collapsed: boolean }) {
   return (
-    <div className={cn('flex items-center gap-2.5 pt-6 pb-5', collapsed ? 'justify-center' : 'px-3')}>
-      <div className="fill-accent flex size-8 shrink-0 items-center justify-center rounded-[10px]">
-        <Icon name="play" size={16} />
-      </div>
-      {collapsed ? <span className="sr-only">Bootleg</span> : <span className="text-heading font-extrabold text-fg">Bootleg</span>}
+    <div className={cn('flex items-center gap-3 pt-6 pb-5', collapsed ? 'justify-center' : 'px-3')}>
+      <LogoMark size={32} />
+      {collapsed ? <span className="sr-only">BOOTLEG</span> : <Wordmark height={15} className="text-fg" />}
     </div>
   );
 }
@@ -44,7 +43,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
       )}
     >
       <ResizeHandle target="sidebar" label="Resize sidebar" edge="right" />
-      <Wordmark collapsed={collapsed} />
+      <Brand collapsed={collapsed} />
       <nav aria-label="Primary">
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {[...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((item) => {

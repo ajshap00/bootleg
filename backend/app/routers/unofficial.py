@@ -17,13 +17,17 @@ from .catalog import artist_page
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 _GENIUS_ID = re.compile(r"genius:\d{1,12}")  # a Genius project (no MusicBrainz group)
+# The last list served per artist page: album suggestions read it and never trigger the lookups.
+listed: dict[str, list[s.UnofficialRelease]] = {}
 
 
 @router.get("/artist/{browse_id}/unofficial", response_model=list[s.UnofficialRelease])
 async def artist_unofficial(browse_id: str, request: Request) -> list[s.UnofficialRelease]:
     page = await artist_page(browse_id)
     official = [a.title for a in page.albums + page.singles]
-    return await unofficial.list_releases(request.app.state.http, page.name, official)
+    releases = await unofficial.list_releases(request.app.state.http, page.name, official)
+    listed[browse_id] = releases
+    return releases
 
 
 @router.get("/unofficial/{release_group_id}", response_model=s.UnofficialTape)

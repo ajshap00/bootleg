@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { useMe } from './useMe';
 import { ErrorState } from '../../ui/ErrorState';
+import { LogoMark, Wordmark } from '../../ui/Logo';
 
 function Splash() {
   return (
@@ -10,8 +11,9 @@ function Splash() {
       aria-label="Loading"
       className="fixed inset-0 flex items-center justify-center bg-bg"
     >
-      <span className="text-title font-extrabold text-fg">
-        Bootleg<span className="text-accent">.</span>
+      <span className="flex flex-col items-center gap-5">
+        <LogoMark size={64} />
+        <Wordmark height={20} title={null} className="text-fg" />
       </span>
     </div>
   );

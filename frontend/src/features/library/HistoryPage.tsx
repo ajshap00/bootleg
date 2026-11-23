@@ -9,7 +9,9 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { SkeletonTrackRow } from '../../ui/Skeleton';
 import { VirtualList } from '../../ui/VirtualList';
-import { TrackRow } from '../tracks';
+import { TrackRow, TrackTableHeader, useTrackColumns } from '../tracks';
+import { cn } from '../../ui/cn';
+import { LIST_PAD } from '../../ui/collectionLayout';
 import { PageHeader } from './PageHeader';
 import { dayLabel } from './format';
 
@@ -37,6 +39,7 @@ function buildRows(entries: HistoryEntry[]): Row[] {
 /** /library/history */
 export function HistoryPage() {
   const navigate = useNavigate();
+  const columns = useTrackColumns(true);
   const q = useHistory(LIMIT);
   const entries = q.data;
   const rows = useMemo(() => (entries ? buildRows(entries) : []), [entries]);
@@ -63,21 +66,29 @@ export function HistoryPage() {
           action={<Button variant="primary" icon="search" onClick={() => void navigate('/search')}>Find music</Button>}
         />
       ) : (
-        <VirtualList
-          items={rows}
-          estimateSize={64}
-          getKey={(r) => r.key}
-          renderItem={(r) =>
-            r.type === 'day' ? (
-              <h2 className="flex min-h-11 items-end px-4 pt-3 pb-1 text-heading font-bold text-fg lg:px-8">{r.label}</h2>
-            ) : (
-              <TrackRow
-                track={r.entry.track}
-                onPlay={() => usePlayerStore.getState().play(tracks.slice(), r.index, CONTEXT)}
-              />
-            )
-          }
-        />
+        <>
+          {columns && <TrackTableHeader columns={columns} className={LIST_PAD} />}
+          <VirtualList
+            items={rows}
+            estimateSize={64}
+            className={columns ? LIST_PAD : undefined}
+            getKey={(r) => r.key}
+            renderItem={(r) =>
+              r.type === 'day' ? (
+                <h2 className={cn('flex min-h-11 items-end pt-3 pb-1 text-heading font-bold text-fg', columns ? 'px-3' : 'px-4 lg:px-8')}>
+                  {r.label}
+                </h2>
+              ) : (
+                <TrackRow
+                  track={r.entry.track}
+                  index={r.index}
+                  columns={columns}
+                  onPlay={() => usePlayerStore.getState().play(tracks.slice(), r.index, CONTEXT)}
+                />
+              )
+            }
+          />
+        </>
       )}
     </div>
   );

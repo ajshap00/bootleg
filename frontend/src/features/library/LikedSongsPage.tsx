@@ -5,13 +5,15 @@ import { useLikes } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { useIsDesktop } from '../../layout/useMediaQuery';
+import { cn } from '../../ui/cn';
+import { COLLECTION_COVER, COLLECTION_HEADER, COLLECTION_TITLE, LIST_PAD, TOOLBAR_PAD } from '../../ui/collectionLayout';
 import { Button } from '../../ui/Button';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
-import { TrackFilter, TrackList, matchesTrack, queryWords } from '../tracks';
+import { TrackFilter, TrackList, matchesTrack, queryWords, useTrackColumns } from '../tracks';
 import { SortButton } from '../sort/SortButton';
 import { sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
@@ -29,6 +31,7 @@ const CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '
 export function LikedSongsPage() {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
+  const columns = useTrackColumns(true);
   const q = useLikes();
   const [sort, setSort] = useSort('liked');
   const data = q.data;
@@ -50,7 +53,7 @@ export function LikedSongsPage() {
   };
 
   const actions = empty ? null : (
-    <div className="mt-4 flex items-center justify-center gap-3 lg:justify-start">
+    <div className="mt-4 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
       <Button variant="primary" size="lg" icon="play" onClick={playAll} disabled={!tracks?.length}>
         Play
       </Button>
@@ -75,7 +78,7 @@ export function LikedSongsPage() {
     />
   ) : (
     <>
-      <div className="flex items-center justify-end gap-2 px-3 lg:px-7">
+      <div className={cn('flex items-center justify-end gap-2', TOOLBAR_PAD)}>
         <TrackFilter
           open={filterOpen}
           query={query}
@@ -94,12 +97,12 @@ export function LikedSongsPage() {
           description={`Nothing matches “${query.trim()}”.`}
           action={
             <Button variant="accent" icon="search" onClick={() => void navigate(`/search?q=${encodeURIComponent(query.trim())}`)}>
-              Search all of Bootleg
+              Search all of BOOTLEG
             </Button>
           }
         />
       ) : (
-        <TrackList tracks={shown ?? tracks} playTracks={tracks} context={CONTEXT} />
+        <TrackList tracks={shown ?? tracks} playTracks={tracks} context={CONTEXT} columns={columns} className={columns ? LIST_PAD : undefined} />
       )}
     </>
   );
@@ -108,13 +111,13 @@ export function LikedSongsPage() {
     return (
       <div className="pb-8" style={LIKED_TINT}>
         <header
-          className="flex items-end gap-8 px-8 pt-12 pb-8"
+          className={COLLECTION_HEADER}
           style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
         >
-          <LikedArt className="w-56 rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={72} />
+          <LikedArt className={cn(COLLECTION_COVER, 'rounded-lg')} iconSize={72} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Playlist</p>
-            <h1 className="mt-1 text-display font-extrabold text-fg">Liked Songs</h1>
+            <h1 className={cn(COLLECTION_TITLE, 'mt-1 font-extrabold text-fg')}>Liked Songs</h1>
             <div className="mt-1 text-body text-fg-2">{subtitle ?? <Skeleton className="h-4 w-20" />}</div>
             {actions}
           </div>

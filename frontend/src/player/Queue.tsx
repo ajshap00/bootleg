@@ -13,9 +13,9 @@ import { ContextLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { DownloadedMark } from '../features/downloads/DownloadedMark';
 import { PlayingIndicator } from './PlayingIndicator';
-import { queueActions, useConnect, useDisplayPlaying, usePassive, useRemoteQueue } from './connect';
-import type { RemoteQueueView } from './connect';
+import { queueActions, useConnect, useDisplayPlaying, usePassive } from './connect';
 import { usePlayerStore } from './store';
+import { useQueueView } from './queueView';
 import type { QueueItem } from './store';
 
 /** Above this many upcoming tracks the context list is virtualized and loses drag-reorder. */
@@ -121,6 +121,7 @@ export interface QueueProps {
 
 type Section = 'nextUp' | 'rest';
 
+
 /**
  * Now playing, the user's Next Up list, then the rest of the source context. While another device
  * plays (Connect passive) it shows and edits that device's queue instead.
@@ -128,19 +129,12 @@ type Section = 'nextUp' | 'rest';
 export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const passive = usePassive();
-  const remote = useRemoteQueue();
-  const localCurrent = usePlayerStore((s) => s.current);
-  const localNextUp = usePlayerStore((s) => s.nextUp);
-  const queue = usePlayerStore((s) => s.queue);
-  const index = usePlayerStore((s) => s.index);
   const context = usePlayerStore((s) => s.context);
   const remoteContext = useConnect((c) => c.remote?.context ?? null);
   // A remote drag reorders a copy; the drop sends one move instead of one per swap.
   const [drag, setDrag] = useState<{ section: Section; items: QueueItem[] } | null>(null);
 
-  const view: RemoteQueueView = passive
-    ? remote
-    : { current: localCurrent, nextUp: localNextUp, rest: queue.slice(index + 1), more: 0, editable: true };
+  const view = useQueueView();
   const { current, editable } = view;
   const nextUp = drag?.section === 'nextUp' ? drag.items : view.nextUp;
   const upcoming = drag?.section === 'rest' ? drag.items : view.rest;

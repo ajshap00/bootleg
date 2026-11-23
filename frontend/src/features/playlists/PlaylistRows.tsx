@@ -17,8 +17,12 @@ import { Pressable } from '../../ui/Pressable';
 import { VirtualList } from '../../ui/VirtualList';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { cn } from '../../ui/cn';
+import { LIST_PAD } from '../../ui/collectionLayout';
 import { TrackMenu } from '../tracks/TrackMenu';
 import { addToQueueWithUndo } from '../tracks/trackMenuItems';
+import { TrackTableRow } from '../tracks/TrackTable';
+import type { TrackColumns } from '../tracks/useTrackColumns';
+import { useIsTrackDownloaded } from '../downloads/store';
 
 function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
   const { track } = entry;
@@ -43,51 +47,74 @@ export interface PlaylistTrackRowProps {
   entry: PlaylistEntry;
   onPlay: () => void;
   onRemove: () => void;
+  /** Desktop column layout; omit for the compact row. */
+  columns?: TrackColumns;
+  /** 1-based position for the # column. */
+  number?: number;
 }
 
 /** Row with swipe-right to queue and the song menu (incl. remove, once the server has confirmed the entry). */
 const HOVER_PREPARE_MS = 120;
 
-function PlaylistTrackRowImpl({ entry, onPlay, onRemove }: PlaylistTrackRowProps) {
+function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: PlaylistTrackRowProps) {
   const { track } = entry;
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
   const liked = useIsLiked(track.id);
   const confirmed = entry.entryId > 0;
   const hoverTimer = useRef<number | undefined>(undefined);
+  const downloaded = useIsTrackDownloaded(track);
+  const press = {
+    onClick: onPlay,
+    // Same as TrackRow: resolve while the finger or mouse is on the row; hover only for a real mouse.
+    onPointerDown: () => prepareStream(track.videoId),
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      window.clearTimeout(hoverTimer.current);
+      hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
+    },
+    onPointerLeave: () => window.clearTimeout(hoverTimer.current),
+    'aria-label': `Play ${track.title} by ${track.artist}`,
+  };
 
   return (
     <SwipeRow actionLabel="Queue" actionIcon="queue" onCommit={() => addToQueueWithUndo(track)}>
       <TrackMenu track={track} onRemoveFromPlaylist={confirmed ? onRemove : undefined}>
-        <div className="flex items-center rounded-sm pr-1 transition-colors hover:bg-white/5">
-          <Pressable
-            pressScale={0.985}
-            onClick={onPlay}
-            // Same as TrackRow: resolve while the finger or mouse is on the row; hover only for a real mouse.
-            onPointerDown={() => prepareStream(track.videoId)}
-            onPointerEnter={(e) => {
-              if (e.pointerType !== 'mouse') return;
-              window.clearTimeout(hoverTimer.current);
-              hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
-            }}
-            onPointerLeave={() => window.clearTimeout(hoverTimer.current)}
-            aria-label={`Play ${track.title} by ${track.artist}`}
-            className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 rounded-sm py-2 pl-3 text-left"
-          >
-            <span className="relative shrink-0">
-              <Artwork src={track.artworkUrl} shape="sm" size={44} />
-              {active && (
-                <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
-                  <PlayingIndicator playing={playing} />
-                </span>
-              )}
-            </span>
-            <Text entry={entry} active={active} />
-            {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
-            <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
-          </Pressable>
-          <ContextMenuTrigger label={`More options for ${track.title}`} />
-        </div>
+        {columns ? (
+          <TrackTableRow
+            track={track}
+            columns={columns}
+            number={number}
+            active={active}
+            playing={playing}
+            showArtwork
+            labels={track.labels}
+            liked={liked}
+            downloaded={downloaded}
+            press={press}
+          />
+        ) : (
+          <div className="flex items-center rounded-sm pr-1 transition-colors hover:bg-white/5">
+            <Pressable
+              pressScale={0.985}
+              {...press}
+              className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 rounded-sm py-2 pl-3 text-left"
+            >
+              <span className="relative shrink-0">
+                <Artwork src={track.artworkUrl} shape="sm" size={44} />
+                {active && (
+                  <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
+                    <PlayingIndicator playing={playing} />
+                  </span>
+                )}
+              </span>
+              <Text entry={entry} active={active} />
+              {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
+              <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+            </Pressable>
+            <ContextMenuTrigger label={`More options for ${track.title}`} />
+          </div>
+        )}
       </TrackMenu>
     </SwipeRow>
   );
@@ -207,7 +234,7 @@ export function ReorderList({ entries, onCommit, onRemove }: ReorderListProps) {
       <VirtualList
         items={shown}
         estimateSize={60}
-        className="px-1 lg:px-5"
+        className={LIST_PAD}
         getKey={(e) => e.entryId}
         renderItem={(e, i) => (
           <MoveRow entry={e} first={i === 0} last={i === shown.length - 1} onRemove={onRemove} onMove={onMove} />
@@ -217,7 +244,7 @@ export function ReorderList({ entries, onCommit, onRemove }: ReorderListProps) {
   }
 
   return (
-    <Reorder.Group as="div" axis="y" values={shown} onReorder={setDraft} className="flex flex-col px-1 lg:px-5">
+    <Reorder.Group as="div" axis="y" values={shown} onReorder={setDraft} className={cn('flex flex-col', LIST_PAD)}>
       {shown.map((e) => (
         <ReorderRow key={e.entryId} entry={e} onDragEnd={commit} onRemove={onRemove} onMove={onMove} />
       ))}
