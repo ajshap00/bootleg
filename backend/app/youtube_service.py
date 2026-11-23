@@ -18,9 +18,10 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import anyio.to_thread
+import httpx
 from anyio import CapacityLimiter
 from starlette.concurrency import run_in_threadpool
 
@@ -42,7 +43,13 @@ _FALLBACK_RESOLVE_ARGS = {"youtube": {"skip": ["hls", "dash", "translated_subs"]
 log = logging.getLogger("bootleg.youtube")
 SEARCH_CALL_SECONDS = 4.0  # each YT Music call of /api/search
 YOUTUBE_SEARCH_SECONDS = 6.0  # the yt-dlp search of /api/search/youtube
-FAST_RESOLVE_SECONDS = 3.0  # the visionos client before falling back to the default clients
+# Stream resolve race (`resolve_stream`). The direct /player call normally answers in 60-260 ms,
+# but YouTube sometimes holds a request for seconds; a second request then answers at once.
+DIRECT_HEDGE_SECONDS = 0.35  # no direct answer yet: start a second direct call alongside
+YTDLP_HEDGE_SECONDS = 0.9  # still none: also start yt-dlp's visionos client (~1 s)
+# yt-dlp's visionos client gets this long from its start before yt-dlp's default clients take
+# over, so they start by 2.9 s at the latest (the old single visionos time box was 3 s).
+FAST_RESOLVE_SECONDS = 2.0
 SUGGEST_SECONDS = 3.0  # /api/search/suggest
 LIBRARY_TIMEOUT = 10  # seconds per HTTP request inside ytmusicapi / yt-dlp search, so abandoned calls end
 # Library calls running at once, including ones a time box abandoned. Beyond it a call fails at
@@ -111,6 +118,8 @@ def update_ytdlp_blocking() -> dict[str, Any]:
     importlib.invalidate_caches()
     for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith("yt_dlp.") or m.startswith("yt_dlp_ejs")]:
         del sys.modules[name]
+    global _visionos
+    _visionos = None  # re-read the client table from the new yt-dlp
     return {
         "ok": proc.returncode == 0,
         "before": before,
@@ -872,16 +881,218 @@ def _stream_info(info: dict[str, Any] | None) -> StreamInfo:
     )
 
 
-async def resolve_stream(video_id: str) -> StreamInfo:
-    """Try the fast visionos client for FAST_RESOLVE_SECONDS, then yt-dlp's default clients.
+# ---------------------------------------------------------------- direct visionos resolve
+# yt-dlp's visionos client needs no player JS, signature, n-param or PO token, so one innertube
+# /player call returns playable URLs (~0.1 s). yt-dlp itself also downloads the ~1 MB watch page
+# first (~1 s). `resolve_stream` tries this call first and falls back to yt-dlp on any failure.
 
-    A timed-out visionos call keeps running in its worker thread; its result is discarded.
-    """
+_PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+_VISITOR_URL = "https://www.youtube.com/sw.js_data"
+_VISITOR_RE = re.compile(r'"(Cg[A-Za-z0-9_%-]{20,})"')
+VISITOR_TTL = 6 * 3600
+# Used only when yt-dlp's client table cannot be imported. Copied from yt-dlp 2026.10.26,
+# yt_dlp/extractor/youtube/_base.py INNERTUBE_CLIENTS["visionos"].
+_VISIONOS_FALLBACK = {
+    "context": {"client": {
+        "clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en",
+    }},
+    "name": 101,
+}
+# yt-dlp's audio quality order; a DRC (dynamic range compressed) stream ranks half a step lower.
+_AUDIO_QUALITIES = ("AUDIO_QUALITY_ULTRALOW", "AUDIO_QUALITY_LOW", "AUDIO_QUALITY_MEDIUM", "AUDIO_QUALITY_HIGH")
+
+_visionos: dict[str, Any] | None = None  # {} = the direct path is off (yt-dlp says visionos needs more now)
+_visitor: tuple[str, float] | None = None  # (visitor data, valid until)
+_direct_http: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+
+
+class DirectResolveError(Exception):
+    """The direct /player call gave no usable URL; yt-dlp takes over."""
+
+
+def _load_visionos() -> dict[str, Any]:
+    """The visionos client constants from the installed yt-dlp, so they follow yt-dlp upgrades."""
     try:
-        info = await asyncio.wait_for(
-            _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS), FAST_RESOLVE_SECONDS
-        )
-        return _stream_info(info)
+        from yt_dlp.extractor.youtube._base import INNERTUBE_CLIENTS
+    except Exception:  # noqa: BLE001 - yt-dlp moved its internals: use the copied constants
+        log.warning("yt-dlp client table not importable; using built-in visionos constants")
+        return _VISIONOS_FALLBACK
+    client = INNERTUBE_CLIENTS.get("visionos")
+    if not client:
+        return {}
+    gvs = {getattr(k, "value", k): v for k, v in (client.get("GVS_PO_TOKEN_POLICY") or {}).items()}
+    needs_more = (
+        client.get("REQUIRE_JS_PLAYER")
+        or client.get("REQUIRE_AUTH")
+        or getattr(client.get("PLAYER_PO_TOKEN_POLICY"), "required", False)
+        or getattr(gvs.get("https"), "required", False)
+    )
+    if needs_more:
+        return {}
+    return {"context": client["INNERTUBE_CONTEXT"], "name": client["INNERTUBE_CONTEXT_CLIENT_NAME"]}
+
+
+def _direct_client() -> httpx.AsyncClient:
+    """One keep-alive client per event loop (tests run several loops)."""
+    global _direct_http
+    loop = asyncio.get_running_loop()
+    if _direct_http is None or _direct_http[0] is not loop:
+        _direct_http = (loop, httpx.AsyncClient(
+            timeout=httpx.Timeout(3.0),
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=4, keepalive_expiry=60.0),
+        ))
+    return _direct_http[1]
+
+
+async def _visitor_data(http: httpx.AsyncClient, user_agent: str) -> str:
+    """A visitor ID; without one the player answers LOGIN_REQUIRED (bot check)."""
+    global _visitor
+    if _visitor and _visitor[1] > time.time():
+        return _visitor[0]
+    resp = await http.get(_VISITOR_URL, headers={"User-Agent": user_agent})
+    m = _VISITOR_RE.search(resp.text) if resp.status_code == 200 else None
+    if not m:
+        raise DirectResolveError(f"no visitor data (HTTP {resp.status_code})")
+    _visitor = (unquote(m.group(1)), time.time() + VISITOR_TTL)
+    return _visitor[0]
+
+
+def _audio_rank(fmt: dict[str, Any]) -> tuple[int, float, int]:
+    """yt-dlp's order: audio track language (original, then default), then quality, then bitrate."""
+    track = fmt.get("audioTrack") or {}
+    name = (track.get("displayName") or "").lower()
+    lang = -10 if "descriptive" in name else 10 if "original" in name else 5 if track.get("audioIsDefault") else -1
+    q = fmt.get("audioQuality")
+    quality = (_AUDIO_QUALITIES.index(q) if q in _AUDIO_QUALITIES else -1) - bool(fmt.get("isDrc")) / 2
+    return lang, quality, int(fmt.get("averageBitrate") or fmt.get("bitrate") or 0)
+
+
+def _pick_audio(data: dict[str, Any]) -> str:
+    """URL of the format YDL_FORMAT's first choice picks: the best audio-only m4a over https.
+
+    Only the m4a half is mirrored (Safari needs it); anything else is left to yt-dlp.
+    """
+    if (data.get("videoDetails") or {}).get("isLive"):
+        raise DirectResolveError("live stream")
+    audio = [
+        f for f in (data.get("streamingData") or {}).get("adaptiveFormats") or []
+        if str(f.get("mimeType", "")).startswith("audio/mp4") and not f.get("drmFamilies")
+    ]
+    if not audio:
+        raise DirectResolveError("no m4a audio format")
+    best = max(audio, key=_audio_rank)
+    url = best.get("url")
+    if not url:  # signatureCipher / cipher: needs the player JS
+        raise DirectResolveError("format needs a signature")
+    if "n" in parse_qs(urlparse(url).query):  # an unsolved n-param is throttled to a trickle
+        raise DirectResolveError("format needs the n-param solved")
+    return url
+
+
+async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
+    global _visitor
+    ctx = client["context"]
+    user_agent = ctx["client"]["userAgent"]
+    http = _direct_client()
+    visitor = await _visitor_data(http, user_agent)
+    resp = await http.post(
+        _PLAYER_URL,
+        json={"context": ctx, "videoId": video_id, "contentCheckOk": True, "racyCheckOk": True},
+        headers={
+            "User-Agent": user_agent,
+            "X-YouTube-Client-Name": str(client["name"]),
+            "X-YouTube-Client-Version": ctx["client"]["clientVersion"],
+            "X-Goog-Visitor-Id": visitor,
+            "Origin": "https://www.youtube.com",
+        },
+    )
+    if resp.status_code != 200:  # e.g. Google's "Sorry" 403 page (not JSON)
+        _visitor = None
+        raise DirectResolveError(f"player HTTP {resp.status_code}")
+    try:
+        data = resp.json()
+    except ValueError as exc:
+        raise DirectResolveError("player answer is not JSON") from exc
+    playability = data.get("playabilityStatus") or {}
+    if playability.get("status") != "OK":
+        if playability.get("status") == "LOGIN_REQUIRED":
+            _visitor = None  # maybe a stale visitor ID: fetch a new one next time
+        raise DirectResolveError(f"{playability.get('status')}: {playability.get('reason', '')}"[:200])
+    url = _pick_audio(data)
+    return StreamInfo(url=url, expires_at=_expiry(url), content_type="audio/mp4", headers={"User-Agent": user_agent})
+
+
+async def _direct_resolve(video_id: str) -> StreamInfo:
+    """One direct visionos call (no time box of its own: `_race_fast` cancels it)."""
+    global _visionos
+    if _visionos is None:
+        _visionos = await run_in_threadpool(_load_visionos)  # imports yt_dlp once (~0.1 s)
+    if not _visionos:
+        raise DirectResolveError("visionos client unavailable in this yt-dlp")
+    return await _direct_once(video_id, _visionos)
+
+
+async def _ytdlp_fast(video_id: str) -> StreamInfo:
+    return _stream_info(await _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS))
+
+
+async def _race_fast(video_id: str) -> StreamInfo:
+    """Hedged race of the visionos paths; the first valid result wins and the rest are cancelled.
+
+    t=0 direct call; DIRECT_HEDGE_SECONDS a second direct call; YTDLP_HEDGE_SECONDS yt-dlp's
+    visionos client, which gets FAST_RESOLVE_SECONDS. A failed direct call (403, LOGIN_REQUIRED,
+    signature, ...) starts yt-dlp at once, and a definite answer (DirectResolveError) also cancels
+    the second direct call. Raises when every started path failed or yt-dlp's time ran out.
+    """
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    hedge_at: float | None = now + DIRECT_HEDGE_SECONDS
+    ytdlp_at: float | None = now + YTDLP_HEDGE_SECONDS
+    deadline: float | None = None  # set when yt-dlp starts
+    running: dict[asyncio.Future[StreamInfo], str] = {}
+    error: BaseException = TimeoutError("visionos paths timed out")
+
+    def start(kind: str) -> None:
+        running[asyncio.ensure_future(_direct_resolve(video_id) if kind == "direct" else _ytdlp_fast(video_id))] = kind
+
+    start("direct")
+    try:
+        while True:
+            now = loop.time()
+            if hedge_at is not None and now >= hedge_at:
+                hedge_at = None
+                log.info("direct resolve of %s slow, starting a second call", video_id)
+                start("direct")
+            if ytdlp_at is not None and (now >= ytdlp_at or not running):
+                ytdlp_at, deadline = None, now + FAST_RESOLVE_SECONDS
+                start("ytdlp")
+            if deadline is not None and (now >= deadline or not running):
+                raise error
+            wake = min(t for t in (hedge_at, ytdlp_at, deadline) if t is not None)
+            done, _ = await asyncio.wait(running, timeout=max(wake - now, 0), return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                kind = running.pop(task)
+                exc = task.exception()
+                if exc is None:
+                    return task.result()
+                error = exc
+                log.info("%s resolve failed for %s: %s", kind, video_id, str(exc)[:200] or type(exc).__name__)
+                if kind == "direct":
+                    ytdlp_at = loop.time() if ytdlp_at is not None else None
+                    if isinstance(exc, DirectResolveError):
+                        hedge_at = None
+    finally:
+        for task in running:  # a cancelled yt-dlp call finishes in its thread; the result is dropped
+            task.cancel()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+
+async def resolve_stream(video_id: str) -> StreamInfo:
+    """The visionos race (`_race_fast`), then yt-dlp's default clients."""
+    try:
+        return await _race_fast(video_id)
     except Exception as exc:  # e.g. visionos offered no progressive audio, or hung
         log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200] or type(exc).__name__)
     return await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))

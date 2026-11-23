@@ -6,6 +6,7 @@ import dataclasses
 import logging
 import re
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
@@ -49,6 +50,11 @@ UPSTREAM_SPAN = 4 * 1024 * 1024
 _STREAM_KEY = "stream-url:"
 # Row age limit; the real bound is the URL's own `expire` (googlevideo URLs live ~6 h).
 _STREAM_ROW_TTL = timedelta(days=1)
+# /prepare also fetches the first HEAD_BYTES of a YouTube stream, so Safari's bytes=0-1 probe
+# and the start of playback are answered from memory. At most HEAD_CACHE_SIZE files (~7.5 MB).
+HEAD_BYTES = 256 * 1024
+HEAD_CACHE_SIZE = 30
+HEAD_WAIT = 2.0  # a request waits this long for a head fetch already in flight
 
 
 class StreamUrlCache:
@@ -105,6 +111,22 @@ url_cache = StreamUrlCache(persistent=True)
 _inflight: dict[str, asyncio.Future[StreamInfo]] = {}
 # Total audio size per video, learned from upstream Content-Range (StreamInfo is not ours to extend).
 _totals: dict[str, int] = {}
+
+
+@dataclasses.dataclass(frozen=True)
+class _Head:
+    url: str  # the upstream URL the bytes came from: a re-resolve may pick another file
+    total: int
+    data: bytes  # bytes 0..len(data)-1 of the file
+
+
+_heads: OrderedDict[str, _Head] = OrderedDict()
+_head_tasks: dict[str, asyncio.Task[None]] = {}
+
+
+def _forget(video_id: str) -> None:
+    _totals.pop(video_id, None)
+    _heads.pop(video_id, None)
 
 
 def _reap(fut: asyncio.Future[StreamInfo]) -> None:
@@ -198,7 +220,7 @@ async def _upstream_with_retry(
         newer = await url_cache.get(video_id)
         if newer is None or newer is info:  # else a concurrent request already re-resolved
             await url_cache.drop(video_id)
-            _totals.pop(video_id, None)
+            _forget(video_id)
             newer = await get_stream_info(video_id, force=True)
         info = newer
         upstream = await _open_with_warmup(client, info, range_header)
@@ -324,6 +346,9 @@ async def stream_audio(video_id: str, request: Request) -> Response:
     whole_file = resolved is None
     first_s, _, last_s = (resolved or "bytes=0-").removeprefix("bytes=").partition("-")
     first, want_last = int(first_s), int(last_s) if last_s else None
+    cached = await _cached_head(video_id) if first < HEAD_BYTES else None
+    if cached is not None and first < len(cached[0].data):
+        return _serve_head(request, video_id, *cached, first, want_last, whole_file)
     span_last = first + UPSTREAM_SPAN - 1
     if want_last is not None:
         span_last = min(span_last, want_last)
@@ -336,6 +361,7 @@ async def stream_audio(video_id: str, request: Request) -> Response:
     if status >= 400 and status != 416:
         await upstream.aclose()
         await url_cache.drop(video_id)
+        _heads.pop(video_id, None)
         raise ExtractionError(f"Upstream audio returned HTTP {status}")
 
     headers = {
@@ -375,13 +401,103 @@ def _check_id(video_id: str) -> None:
 
 
 @router.post("/stream/{video_id}/prepare")
-async def prepare(video_id: str) -> dict[str, bool]:
+async def prepare(video_id: str, request: Request) -> dict[str, bool]:
     _check_id(video_id)
     if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
         await sc_stream.prepare(video_id)
         return {"ok": True}
-    await get_stream_info(video_id)
+    info = await get_stream_info(video_id)
+    if not video_id.startswith("sc:"):
+        _start_head_fetch(_client(request), video_id, info)  # in the background: never delays this answer
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ stream head cache
+
+async def _fetch_head(client: httpx.AsyncClient, video_id: str, info: StreamInfo) -> None:
+    try:
+        upstream = await _open_upstream(client, info, f"bytes=0-{HEAD_BYTES - 1}")
+    except httpx.HTTPError:
+        return
+    try:
+        span = _span(upstream)
+        total = _learn_total(video_id, upstream)
+        if upstream.status_code != 206 or span is None or span[0] != 0 or total is None:
+            return
+        data = b"".join([chunk async for chunk in upstream.aiter_raw(CHUNK)])
+    except httpx.HTTPError:
+        return
+    finally:
+        await upstream.aclose()
+    if len(data) != span[1] + 1:
+        return
+    _heads[video_id] = _Head(info.url, total, data)
+    _heads.move_to_end(video_id)
+    while len(_heads) > HEAD_CACHE_SIZE:
+        _heads.popitem(last=False)
+
+
+def _start_head_fetch(client: httpx.AsyncClient, video_id: str, info: StreamInfo) -> None:
+    head = _heads.get(video_id)
+    if video_id in _head_tasks or (head is not None and head.url == info.url):
+        return
+    if info.available_at:  # a URL with an ad wait answers 403 for a while: leave it to the relay
+        return
+    task = asyncio.ensure_future(_fetch_head(client, video_id, info))
+    _head_tasks[video_id] = task  # also the strong reference that keeps the task alive
+    task.add_done_callback(lambda t, v=video_id: (_head_tasks.pop(v, None), t.cancelled() or t.exception()))
+
+
+async def _cached_head(video_id: str) -> tuple[_Head, StreamInfo] | None:
+    """The cached head of the current upstream URL, waiting briefly for a fetch in flight."""
+    task = _head_tasks.get(video_id)
+    if task is not None:
+        await asyncio.wait({task}, timeout=HEAD_WAIT)  # never raises; a slow fetch keeps running
+    head = _heads.get(video_id)
+    if head is None:
+        return None
+    current = await url_cache.get(video_id)
+    if current is None or current.url != head.url:
+        _heads.pop(video_id, None)
+        return None
+    _heads.move_to_end(video_id)
+    return head, current
+
+
+def _serve_head(
+    request: Request, video_id: str, head: _Head, info: StreamInfo, first: int, want_last: int | None, whole_file: bool
+) -> Response:
+    """Answer from the cached head; bytes past it come from upstream in UPSTREAM_SPAN pieces."""
+    last = head.total - 1 if want_last is None else min(want_last, head.total - 1)
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Type": info.content_type,
+        "Cache-Control": "private, max-age=3600",
+        "Content-Length": str(last - first + 1),
+    }
+    if not whole_file:
+        headers["Content-Range"] = f"bytes {first}-{last}/{head.total}"
+    status = 200 if whole_file else 206
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers)
+    chunk = head.data[first : last + 1]
+    return StreamingResponse(_head_then_rest(request, video_id, chunk, first + len(chunk), last), status_code=status, headers=headers)
+
+
+async def _head_then_rest(request: Request, video_id: str, chunk: bytes, pos: int, last: int) -> AsyncIterator[bytes]:
+    if pos > last:
+        yield chunk
+        return
+    end = min(pos + UPSTREAM_SPAN - 1, last)
+    nxt = asyncio.ensure_future(_open_span(request, video_id, pos, end))
+    try:
+        yield chunk
+    except BaseException:  # the client went away: drop the piece being fetched
+        await _discard(nxt)
+        raise
+    upstream = await nxt
+    async for piece in _relay_spans(request, video_id, upstream, end + 1, last):
+        yield piece
 
 
 # ------------------------------------------------------------------ images

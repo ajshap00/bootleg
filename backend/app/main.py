@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
     settings.covers_dir.mkdir(parents=True, exist_ok=True)
     app.state.http = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, read=60.0),
-        limits=httpx.Limits(max_connections=100, max_keepalive_connections=20),
+        limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=60.0),
         follow_redirects=False,
     )
     # Credit stored fan uploads (YouTube, SoundCloud) so old history merges in stats; low priority.

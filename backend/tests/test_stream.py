@@ -61,6 +61,8 @@ def upstream(login, client, monkeypatch):
     client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(up))
     stream.url_cache._items.clear()
     stream._totals.clear()
+    stream._heads.clear()
+    stream._head_tasks.clear()
     resolves = []
 
     async def fake_resolve(video_id):
@@ -296,6 +298,10 @@ def test_failed_shared_resolve_raises_for_all_and_clears(upstream, monkeypatch):
     assert all(isinstance(r, ExtractionError) for r in results) and not stream._inflight
 
 
+async def _no_direct(video_id):
+    raise youtube_service.DirectResolveError("off in this test")
+
+
 def test_resolve_prefers_fast_client_and_falls_back(monkeypatch):
     import time
 
@@ -310,6 +316,7 @@ def test_resolve_prefers_fast_client_and_falls_back(monkeypatch):
         return {"url": url, "ext": "m4a", "available_at": time.time() + 8 if len(calls) > 1 else int(time.time())}
 
     monkeypatch.setattr(youtube_service, "_extract_stream", extract)
+    monkeypatch.setattr(youtube_service, "_direct_resolve", _no_direct)
     fail_fast = False
     info = asyncio.run(youtube_service.resolve_stream(VID))
     assert calls == [["visionos"]] and info.available_at == 0 and info.expires_at == 1900000000.0
@@ -414,6 +421,7 @@ def test_hanging_fast_client_falls_back_after_time_box(monkeypatch):
         return {"url": "https://rr1.googlevideo.com/videoplayback?expire=1900000000", "ext": "m4a"}
 
     monkeypatch.setattr(youtube_service, "_extract_stream", extract)
+    monkeypatch.setattr(youtube_service, "_direct_resolve", _no_direct)
     monkeypatch.setattr(youtube_service, "FAST_RESOLVE_SECONDS", 0.2)
     try:
         t0 = time.monotonic()
@@ -529,3 +537,86 @@ def test_img_size_hint_fallback_and_allowlist(client, upstream):
     assert r.status_code == 200 and seen[-1].endswith("/sddefault.jpg") and len(seen) == 3
     assert client.get("/api/img", params={"u": "https://evil.com/a.jpg", "s": 1080}).status_code == 400
     assert len(seen) == 3
+
+
+# ------------------------------------------------------------------ head cache (/prepare)
+
+def _settle():
+    """Wait for background head fetches (they run on the TestClient's event loop thread)."""
+    import time
+
+    deadline = time.monotonic() + 5
+    while stream._head_tasks and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def _prepared(client, upstream):
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    _settle()
+    return len(upstream.calls)
+
+
+def test_prepare_caches_head_and_serves_probe_from_memory(client, upstream):
+    before = _prepared(client, upstream)
+    assert upstream.calls[-1][1] == f"bytes=0-{stream.HEAD_BYTES - 1}"
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.content == BLOB[:2]
+    assert r.headers["content-range"] == f"bytes 0-1/{SIZE}" and r.headers["content-length"] == "2"
+    assert r.headers["accept-ranges"] == "bytes" and r.headers["content-type"] == "audio/mp4"
+    assert len(upstream.calls) == before  # no upstream request for the probe
+
+
+@pytest.mark.parametrize(("rng", "start", "end", "status"), [
+    (None, 0, SIZE - 1, 200),
+    ("bytes=0-", 0, SIZE - 1, 206),
+    ("bytes=100-262143", 100, 262143, 206),
+    ("bytes=262143-262145", 262143, 262145, 206),
+    ("bytes=1000-300000", 1000, 300000, 206),
+    ("bytes=262144-", 262144, SIZE - 1, 206),
+    ("bytes=-500", SIZE - 500, SIZE - 1, 206),
+])
+def test_head_cache_bytes_match_upstream(client, upstream, monkeypatch, rng, start, end, status):
+    monkeypatch.setattr(stream, "UPSTREAM_SPAN", 1_000_000)
+    _prepared(client, upstream)
+    r = client.get(f"/api/stream/{VID}", headers={"Range": rng} if rng else {})
+    assert r.status_code == status and r.content == BLOB[start : end + 1]
+    assert r.headers["content-length"] == str(end - start + 1)
+    if status == 206:
+        assert r.headers["content-range"] == f"bytes {start}-{end}/{SIZE}"
+    else:
+        assert "content-range" not in r.headers
+    assert _bounded(upstream.calls)
+
+
+def test_head_cache_head_request_and_416(client, upstream):
+    before = _prepared(client, upstream)
+    r = client.head(f"/api/stream/{VID}", headers={"Range": "bytes=0-"})
+    assert r.status_code == 206 and r.content == b"" and r.headers["content-length"] == str(SIZE)
+    assert len(upstream.calls) == before
+    assert client.get(f"/api/stream/{VID}", headers={"Range": f"bytes={SIZE}-"}).status_code == 416
+
+
+def test_head_of_old_url_is_not_used_after_reresolve(client, upstream):
+    _prepared(client, upstream)
+    head = stream._heads[VID]
+    stream._heads[VID] = stream._Head("https://other.googlevideo.com/x", head.total, b"\0" * len(head.data))
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-9"})
+    assert r.content == BLOB[:10] and VID not in stream._heads
+
+
+def test_head_cache_is_bounded(client, upstream, monkeypatch):
+    monkeypatch.setattr(stream, "HEAD_CACHE_SIZE", 3)
+    for i in range(5):
+        client.post(f"/api/stream/vid{i:08d}/prepare")
+        _settle()
+    assert list(stream._heads) == [f"vid{i:08d}" for i in (2, 3, 4)]
+
+
+def test_failed_head_fetch_leaves_relay_working(client, upstream):
+    upstream.fail_with = 500
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    _settle()
+    assert VID not in stream._heads and not stream._head_tasks
+    upstream.fail_with = None
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.content == BLOB[:2]
