@@ -357,6 +357,25 @@ export function applyFrozen(frozen: readonly string[], ranked: readonly Hit[], p
   return out;
 }
 
+/**
+ * Spotify ordered the official songs (`data.spotify`): official rows keep the slots relevance gave
+ * them among unofficial rows, but fill those slots in the server's order.
+ */
+export function serverOrder(hits: readonly Hit[], order: readonly Track[]): Hit[] {
+  const index = new Map(order.map((t, i) => [t.id, i]));
+  const rank = (h: Hit) => index.get(h.key) ?? order.length;
+  const slots: number[] = [];
+  hits.forEach((h, i) => {
+    if (h.origin === 'ytm-song' && index.has(h.key)) slots.push(i);
+  });
+  const official = slots.map((i) => hits[i] as Hit).sort((a, b) => rank(a) - rank(b));
+  const out = hits.slice();
+  slots.forEach((slot, j) => {
+    out[slot] = official[j] as Hit;
+  });
+  return out;
+}
+
 // ------------------------------------------------------------------ inputs
 
 /** Tag every track with the list it came from, in priority order. */
@@ -403,7 +422,9 @@ export function pickTop(
   for (const playlist of [...playlists, ...sets]) consider({ type: 'playlist', playlist }, playlist.title, playlist.author ?? '');
   const song = songs[0];
   const found = best as { top: TopResult; score: number } | null;
-  if (found && (!song || found.score > song.score)) return { kind: 'result', top: found.top };
+  // Spotify results: an album whose title track is the best song is the bigger answer ("4 your eyez only").
+  const titleTrack = !!data.spotify && !!song && found?.top.type === 'album' && coreTitle(song.track.title) === coreTitle(found.top.album.title);
+  if (found && (!song || found.score > song.score || titleTrack)) return { kind: 'result', top: found.top };
   if (song) return { kind: 'song', hit: song };
   return data.top ? { kind: 'result', top: data.top } : null;
 }

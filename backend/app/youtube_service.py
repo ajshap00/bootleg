@@ -516,6 +516,21 @@ def _promote_loose_song(top: s.TopResult | None, query: str, youtube: list[s.Tra
     return top
 
 
+def smart_top(
+    top: s.TopResult | None, query: str, artists: list[s.ArtistSummary], youtube: list[s.Track],
+) -> s.TopResult | None:
+    """The top result from YT Music's pick: an artist-name query opens with that artist, a loose
+    song (only on YouTube) whose title is the query takes over. Also applied to Spotify-first results."""
+    # Searching an artist's name should open with that artist, whatever YT Music ranked first.
+    # Only when YT Music's own pick is not itself an exact title match ("halo" the song stays).
+    match = artists[0] if artists and _norm(artists[0].name) == _norm(query) else None
+    if match and not (top and (top.type == "artist" or _norm(_top_title(top)) == _norm(query))):
+        top = s.TopResult(type="artist", artist=match)
+    if top is None and artists and _norm(query) in _norm(artists[0].name):
+        top = s.TopResult(type="artist", artist=artists[0])
+    return _promote_loose_song(top, query, youtube)
+
+
 async def _boxed(seconds: float, what: str, fn, *args):
     """`_call` with a deadline: a slow upstream call fails like an erroring one."""
     try:
@@ -569,15 +584,7 @@ async def search_with_status(query: str) -> tuple[s.SearchResults, bool]:
         artists = _merge(filtered[:1], _merge(artists, filtered[1:], lambda a: a.browse_id), lambda a: a.browse_id)
     if not isinstance(albums_raw, Exception):
         albums = _merge(albums, [a for a in (_album_summary(i) for i in albums_raw) if a], lambda a: a.browse_id)
-    top = _top_result(mixed_items, songs)
-    # Searching an artist's name should open with that artist, whatever YT Music ranked first.
-    # Only when YT Music's own pick is not itself an exact title match ("halo" the song stays).
-    match = artists[0] if artists and _norm(artists[0].name) == _norm(query) else None
-    if match and not (top and (top.type == "artist" or _norm(_top_title(top)) == _norm(query))):
-        top = s.TopResult(type="artist", artist=match)
-    if top is None and artists and _norm(query) in _norm(artists[0].name):
-        top = s.TopResult(type="artist", artist=artists[0])
-    top = _promote_loose_song(top, query, youtube)
+    top = smart_top(_top_result(mixed_items, songs), query, artists, youtube)
     results = s.SearchResults(
         query=query,
         top=top,

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SearchResults, Track } from '../src/api/types.ts';
-import { applyFrozen, normalize, pickTop, rankSongs, sameSong, versionFlags } from '../src/features/search/rank.ts';
+import { applyFrozen, normalize, pickTop, rankSongs, sameSong, serverOrder, versionFlags } from '../src/features/search/rank.ts';
 import type { Hit, Origin } from '../src/features/search/rank.ts';
 
 let n = 0;
@@ -133,4 +133,26 @@ test('top result: artist pick stays, strong set match wins, else best song', () 
   const halo = rankSongs('halo', [item(t('Halo', 'Beyoncé'), 'ytm-song')]);
   const single = { ...empty, albums: [{ browseId: 'MP1', title: 'Halo', artist: 'Beyoncé', kind: 'single' as const }] };
   assert.equal(pickTop('halo', single, halo)?.kind, 'song');
+});
+
+test('Spotify-first: official rows keep relevance slots but follow the server order', () => {
+  const q = 'j cole';
+  const a = t('Neighbors', 'J. Cole', { id: 'a' });
+  const b = t('Love Yourz', 'J. Cole', { id: 'b' });
+  const leak = t('J. Cole - Leak Song', 'fan', { id: 'sc:1', title: 'Leak Song (J Cole)' });
+  const ranked = rankSongs(q, [item(a, 'ytm-song'), item(b, 'ytm-song'), item(leak, 'soundcloud')]);
+  const ordered = serverOrder(ranked, [b, a]);
+  const officialKeys = ordered.filter((h) => h.origin === 'ytm-song').map((h) => h.key);
+  assert.deepEqual(officialKeys, ['b', 'a']);
+  assert.equal(ordered.findIndex((h) => h.key === 'sc:1'), ranked.findIndex((h) => h.key === 'sc:1'));
+});
+
+test('Spotify-first: an album beats its own title track for the top card', () => {
+  const q = '4 your eyez only';
+  const song = rankSongs(q, [item(t('4 Your Eyez Only', 'J. Cole', { views: 90_000_000 }), 'ytm-song')]);
+  const album = { browseId: 'MPREb_4', title: '4 Your Eyez Only', artist: 'J. Cole', kind: 'album' as const };
+  const spotify: SearchResults = { ...empty, albums: [album], spotify: true };
+  const pick = pickTop(q, spotify, song);
+  assert.ok(pick?.kind === 'result' && pick.top.type === 'album' && pick.top.album.browseId === 'MPREb_4');
+  assert.equal(pickTop(q, { ...spotify, spotify: false }, song)?.kind, 'song'); // YT-only: unchanged
 });

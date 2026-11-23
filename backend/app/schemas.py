@@ -101,6 +101,8 @@ class SearchResults(Camel):
     youtube: list[Track] = []
     # True when an upstream call failed or timed out: clients should refetch soon.
     degraded: bool = False
+    # True when Spotify picked the official songs/albums/artists and their order (see API.md).
+    spotify: bool = False
 
 
 class SoundCloudResults(Camel):

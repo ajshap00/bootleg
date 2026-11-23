@@ -249,3 +249,29 @@ def parse_id(value: str) -> str | None:
         return None
     rest = value[len(PREFIX):]
     return rest if ID_RE.fullmatch(rest) else None
+
+
+async def search(query: str) -> dict[str, list[dict[str, Any]]]:
+    """One `search` call for tracks, albums and artists (10 each, the development-mode cap), in
+    Spotify's order: {"tracks": [track row + "art" + "artistNames"], "albums": [album row],
+    "artists": [{"id", "name", "art"}]}. Not cached here (the caller caches briefly)."""
+    d = await _get("search", {"q": query, "type": "track,album,artist", "limit": PAGE})
+    tracks = []
+    for t in (d.get("tracks") or {}).get("items") or []:
+        if not t or not t.get("id"):
+            continue
+        album_obj = t.get("album") or {}
+        row = _track_row(t, album_obj)
+        row["art"] = _art(album_obj.get("images"))
+        row["artistNames"] = [a.get("name") or "" for a in t.get("artists") or []]
+        tracks.append(row)
+    albums = [_album_row(a) for a in (d.get("albums") or {}).get("items") or [] if a and a.get("id")]
+    artists = [{"id": a["id"], "name": a.get("name") or "", "art": _art(a.get("images"))}
+               for a in (d.get("artists") or {}).get("items") or [] if a and a.get("id")]
+    return {"tracks": tracks, "albums": albums, "artists": artists}
+
+
+async def artist_name(artist_id: str) -> str | None:
+    """The artist's name (`GET /v1/artists/{id}`), or None when Spotify has no such artist."""
+    d = await _get(f"artists/{artist_id}")
+    return d.get("name") or None

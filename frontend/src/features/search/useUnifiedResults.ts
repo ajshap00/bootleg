@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AlbumSummary, SearchResults, SoundCloudResults, Track, YtPlaylistSummary } from '../../api/types';
-import { applyFrozen, collectSongs, pickTop, rankList, rankSongs } from './rank';
+import { applyFrozen, collectSongs, pickTop, rankList, rankSongs, serverOrder } from './rank';
 import type { Hit, TopPick } from './rank';
 
 /** Longest the late sources may hold the single re-rank. */
@@ -47,6 +47,9 @@ interface Frozen {
 
 const isMixtapeAlbum = (a: AlbumSummary) => a.kind === 'mixtape';
 
+/** Spotify-first results keep Spotify's order among the official songs. */
+const officialOrder = (data: SearchResults, songs: Hit[]) => (data.spotify ? serverOrder(songs, data.songs) : songs);
+
 /**
  * Merge the three search requests into one ranked view without rows jumping around.
  * YT Music renders first in its own ranked order. The merged order is computed once, when both
@@ -77,7 +80,7 @@ export function useUnifiedResults(
   // The single re-rank: capture the merged order once per query (render-phase update, no effect).
   const freezeNow = !!data && holdOver && frozen?.query !== query;
   if (freezeNow && data) {
-    const songs = rankSongs(query, all);
+    const songs = officialOrder(data, rankSongs(query, all));
     setFrozen({
       query,
       songs: songs.map((h) => h.key),
@@ -99,7 +102,7 @@ export function useUnifiedResults(
     } else {
       // Holding: YT Music only (songs + its videos), ranked on their own.
       const early = all.filter((i) => i.origin === 'ytm-song' || i.origin === 'ytm-video');
-      songs = rankSongs(query, early);
+      songs = officialOrder(data, rankSongs(query, early));
       yt = rankList(query, ytItems.filter((i) => i.origin === 'ytm-video'));
       top = pickTop(query, data, songs);
     }

@@ -189,7 +189,7 @@ def pick_playable(row: sm.CsvRow, candidates: list[s.Track], threshold: float) -
     return min(ok, key=lambda p: (extra_words(row, p[0]), -p[1]))[0]
 
 
-def _summary(row: dict[str, Any]) -> s.AlbumSummary:
+def album_summary(row: dict[str, Any]) -> s.AlbumSummary:
     return s.AlbumSummary(
         browse_id=row["id"], title=row["title"], artist=row["artist"], year=row.get("year"),
         artwork_url=s.proxy_url(row.get("art")), kind=row.get("kind") or "album", explicit=bool(row.get("explicit")),
@@ -208,7 +208,7 @@ def missing_albums(rows: list[dict[str, Any]], shown_titles: list[str]) -> list[
     for r in albums:
         if not any(same_album(r["title"], o["title"]) for o in out):
             out.append(r)
-    return [_summary(r) for r in out]
+    return [album_summary(r) for r in out]
 
 
 # ---------------------------------------------------------------- provider calls

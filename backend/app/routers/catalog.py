@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable
 from typing import TypeVar
 
@@ -12,6 +13,8 @@ from .. import catalog_merge as cm
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
 from .. import soundcloud_service as sc
+from .. import spotify_catalog as spc
+from .. import spotify_search as ss
 from .. import unreleased as unreleased_mod
 from .. import youtube_service as yt
 from ..auth import current_user
@@ -40,6 +43,9 @@ ALBUM_CATALOG_WAIT = 0.3
 # YT says the album has more tracks than it lists (region blocks): worth waiting for the catalog.
 ALBUM_INCOMPLETE_WAIT = 3.0
 ARTIST_CATALOG_WAIT = 1.5
+# Spotify-first search: Spotify may answer until YT Music does, or this long after the request
+# started if that is later. A slower or failed Spotify serves today's YT-only results (cached briefly).
+SPOTIFY_SEARCH_BUDGET = 0.6
 _background: set[asyncio.Task] = set()
 
 
@@ -70,9 +76,38 @@ async def search(q: str = Query("")) -> s.SearchResults:
         return s.SearchResults(query="")
     cached = search_cache.get(q.lower())
     if cached is None:
-        cached, degraded = await yt.search_with_status(q)
+        cached, degraded = await _search_spotify_first(q)
         search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
     return cached
+
+
+async def _search_spotify_first(q: str) -> tuple[s.SearchResults, bool]:
+    """YT Music search with Spotify's official part merged in (`spotify_search`); (results, degraded).
+    Missing, slow or failing Spotify: the YT-only results, degraded so they are cached briefly."""
+    start = time.monotonic()
+    sp_task = _task(ss.spotify_search(q)) if spc.enabled() else None
+    sp_done: list[float] = []
+    if sp_task is not None:
+        sp_task.add_done_callback(lambda _t: sp_done.append(time.monotonic()))
+    try:
+        results, degraded = await yt.search_with_status(q)
+    except BaseException:
+        if sp_task is not None:
+            await _within(0, sp_task)  # finishes in the background (fills the Spotify cache)
+        raise
+    yt_ms = (time.monotonic() - start) * 1000
+    if sp_task is None:
+        return results, degraded
+    done, sp = await _within(max(0.0, start + SPOTIFY_SEARCH_BUDGET - time.monotonic()), sp_task)
+    if not sp or not any(sp.values()):
+        log.info("search %r: YT %.0f ms, Spotify %s: YT-only", q, yt_ms, "failed" if done else "too slow")
+        return results, True
+    sp_ms = (sp_done[0] - start) * 1000 if sp_done else -1
+    results = await ss.merge(q, results, sp)
+    paired, resolve = ss.counts(results, sp)
+    log.info("search %r: YT %.0f ms, Spotify %.0f ms, total %.0f ms, Spotify songs paired %d, resolve-on-tap %d",
+             q, yt_ms, sp_ms, (time.monotonic() - start) * 1000, paired, resolve)
+    return results, degraded
 
 
 @router.get("/search/youtube", response_model=list[s.Track])
@@ -139,6 +174,12 @@ async def artist_page(browse_id: str) -> s.ArtistPage:
 
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
 async def artist(browse_id: str) -> s.ArtistPage:
+    if browse_id.startswith(spc.PREFIX):
+        # A Spotify artist from search: the YT artist page of that name (never a Spotify-only page).
+        yt_id = await ss.youtube_artist_id(browse_id) if spc.parse_id(browse_id) else None
+        if not yt_id:
+            raise not_found("artist")
+        return await artist_page(yt_id)
     return await artist_page(browse_id)
 
 

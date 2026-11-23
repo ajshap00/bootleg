@@ -29,6 +29,7 @@ parallel builders never edit the same file.
 | `spotify_catalog.py` | **only** module calling the Spotify Web API (client credentials, `market=US`, 429 backoff, `ExternalCache`) | official albums/tracks, ISRCs; skipped without credentials |
 | `itunes.py` | **only** module calling the Apple iTunes Search/Lookup API (token bucket, `ExternalCache`) | catalog fallback |
 | `catalog_merge.py` | catalog rows merged into YT album/artist pages; catalog-only album pages | rules unit tested |
+| `spotify_search.py` | Spotify-first `/api/search`: Spotify songs/albums/artists paired with the same YT Music search (paired rows keep YT ids), `spotify:<artistId>` -> YT artist | falls back to YT-only results |
 | `wikipedia.py` | **only** module calling Wikipedia/Wikidata; runs only when `BOOTLEG_WIKI_CONTACT` is set; `ExternalCache` 7 days | mixtape titles from the artist's discography article (cross-reference for unofficial releases) |
 | `unofficial_match.py` | pure matching rules for unofficial tapes (full video, per track, official-title filter) | unit tested |
 | `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |

@@ -1,6 +1,8 @@
+import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { Button } from "../../ui/Button";
-import { useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
+import { qk, useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
 import { Skeleton } from "../../ui/Skeleton";
 import { usePlayerStore } from "../../player/store";
 import type { PlaybackContext } from "../../player/store";
@@ -15,12 +17,23 @@ import { useRecordVisit } from "../home/visits";
 export function ArtistPage() {
   const { id } = useParams<{ id: string }>();
   const q = useArtist(id);
-  const unofficial = useArtistUnofficial(id);
-  const unreleasedQ = useArtistUnreleased(id);
+  // A Spotify artist from search (`spotify:<id>`): the server answers with the YT artist page of
+  // that name, and the route moves to its YT id. The YT-only sections wait for that id.
+  const fromSpotify = !!id?.startsWith("spotify:");
+  const pageId = fromSpotify ? undefined : id;
+  const unofficial = useArtistUnofficial(pageId);
+  const unreleasedQ = useArtistUnreleased(pageId);
   const unreleased = unreleasedQ.data?.tracks ?? [];
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
-  useRecordVisit(id && q.data && !q.isPlaceholderData ? { kind: "artist", id, title: q.data.name, artworkUrl: q.data.artworkUrl } : null);
+  const qc = useQueryClient();
+  const resolved = fromSpotify && !q.isPlaceholderData ? q.data : undefined;
+  useEffect(() => {
+    if (!resolved || resolved.browseId === id) return;
+    qc.setQueryData(qk.artist(resolved.browseId), resolved);
+    void navigate(`/artist/${encodeURIComponent(resolved.browseId)}`, { replace: true, state: { art } });
+  }, [resolved, id, art, navigate, qc]);
+  useRecordVisit(pageId && q.data && !q.isPlaceholderData ? { kind: "artist", id: pageId, title: q.data.name, artworkUrl: q.data.artworkUrl } : null);
 
   if (q.isError)
     return (
@@ -36,7 +49,7 @@ export function ArtistPage() {
       </div>
     );
   // keepPreviousData would otherwise show the previous artist under a new id.
-  if (!q.data || q.isPlaceholderData) return <ArtistSkeleton browseId={id} artworkUrl={art} />;
+  if (!q.data || q.isPlaceholderData || fromSpotify) return <ArtistSkeleton browseId={id} artworkUrl={art} />;
 
   const artist = q.data;
   const route = `/artist/${id ?? ""}`;

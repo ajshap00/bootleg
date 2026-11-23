@@ -89,6 +89,7 @@ Search runs YT Music (`ytmusicapi.search`: mixed, `songs`, `albums`, `artists`, 
 filters) concurrently; plain YouTube (`yt-dlp` `ytsearch20:`) is the separate `/api/search/youtube`.
 - `albums`/`artists` = mixed results first, then the filtered searches, deduped by browseId.
   The Top-result artist card carries its id only in `artists[0].id`.
+- Spotify picks the official songs, albums and artists when configured: see "Spotify-first search".
 - `top`: YT Music's top result, except when the query normalizes equal to `artists[0].name`
   and YT's top is not itself an exact title match: then that artist.
 - `youtube` = YT Music `videos` results, excluding videoIds in `songs`. Loose-song promotion: when `top` is null or a track whose
@@ -147,9 +148,48 @@ configured or has no match. Audio still comes from YouTube / SoundCloud.
 - Edition twins on YT artist pages: two bracketed editions of one title and year ("Take Care (Deluxe)"
   and "Take Care (Deluxe Version)") show once (the explicit one when YT says which).
 
+### Spotify-first search (`backend/app/spotify_search.py`, 2026-11-23)
+`GET /api/search?q=` keeps the `SearchResults` shape; Spotify picks its official part. One Spotify
+`search` call (`type=track,album,artist`, `limit=10`: the development-mode cap, 20 answers 400) runs
+alongside the YT Music calls below. Audio still comes from YouTube / SoundCloud.
+- Budget: Spotify may answer until YT Music has answered, or until 0.6 s after the request started
+  if that is later, so search is never slower. Spotify not configured: today's YT-only results.
+  Spotify slow, failing or rate limited: the YT-only results too, cached 30 s (the Spotify call
+  finishes in the background and fills its own cache). Raw Spotify answers are cached in memory 10 min.
+- `spotify: true` on the response when Spotify was merged (absent/false otherwise).
+- `songs`: Spotify's tracks in Spotify's order (editions of one recording collapsed, explicit
+  first), then YT Music songs Spotify did not list. A Spotify track is paired, one to one, with a YT
+  Music song from the same search (same cleaned title, overlapping artists, duration within 3 s, same
+  version flags, same explicit flag: YT lists clean editions as separate songs), else with a YT Music
+  video by the same rules minus the explicit flag (videos have none; YT region-blocks some songs,
+  e.g. J. Cole's "Neighbors", but keeps their official audio upload). A paired video leaves `youtube`.
+  The pair is that YT `Track` (ids, source, `artistId`, `albumId` (else the paired album), labels,
+  views, duration) with Spotify's title, artist, album name, artwork and explicit flag, so it plays at once. Unpaired: a catalog track `spotify:<trackId>`
+  (resolve on play; its row, with ISRC, is cached so `/api/resolve` needs no Spotify lookup;
+  `albumId` is the paired YT album when there is one, `artistId` the YT artist of that name from this
+  search, else none).
+- The client ranks songs by relevance as before (SoundCloud and YouTube rows interleave by score),
+  then puts the official rows (`songs` ids) into their slots in the server's order.
+- `albums`: Spotify's albums (explicit/clean twins collapsed), then YT albums not paired. A Spotify
+  album paired with a YT album of this search (`same_album` title, artist, year ±1) is the YT summary
+  (its `browseId`, kind) with Spotify's title, artwork and year, and the `catmap:` mapping is written
+  so the merged YT album page opens at once. Unpaired: `browseId` `spotify:<albumId>` (catalog-only
+  album page; `catartist:` link written when the artist is on this search's YT artists).
+- `artists`: Spotify's artists, then YT artists not paired. Paired by exact normalized name with a
+  YT artist of this search (YT summary, Spotify artwork). Unpaired: `browseId` `spotify:<artistId>`.
+  `GET /api/artist/spotify:<artistId>` answers the YT artist page of that name (YT `artists` search,
+  exact normalized name; mapping cached 30 days; 404 when YT has none); the client then replaces the
+  route with the YT id. There is no Spotify-only artist page.
+- `top`: YT's pick mapped to its merged row, then the same artist-name and loose-song rules (with
+  Spotify's artist order). Client top card (Spotify results only): an album whose title track is the
+  best song takes the card.
+- Logged per search (`bootleg.catalog`, INFO): YT ms, Spotify ms, total ms, Spotify songs paired vs
+  left resolve-on-tap. The client never prefetches a `spotify:` artist (it costs a YT artist search).
+
 ### Speed contract (2026-11-22)
-- `GET /api/search?q=` answers from YT Music only (mixed, songs, albums, artists, videos), each
-  call time-boxed to 4 s; a call that fails or times out yields an empty section. `youtube` holds
+- `GET /api/search?q=` answers from YT Music (mixed, songs, albums, artists, videos), each
+  call time-boxed to 4 s; a call that fails or times out yields an empty section. Spotify's official
+  part is merged in within the same time (see "Spotify-first search"). `youtube` holds
   the YT Music `videos` results (attributed cache-only). Fully successful responses are cached
   10 min; responses with any failed/timed-out call are cached 30 s only.
 - `GET /api/search/youtube?q=` → `Track[]`: the plain-YouTube (yt-dlp) results, time-boxed 6 s,

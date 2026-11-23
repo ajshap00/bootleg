@@ -372,6 +372,8 @@ export function useShares() {
 }
 
 export function prefetchArtist(qc: QueryClient, id: string): Promise<void> {
+  // A Spotify artist from search costs a YT artist search on the server: only on tap, never on view.
+  if (id.startsWith('spotify:')) return Promise.resolve();
   return qc.prefetchQuery({ queryKey: qk.artist(id), queryFn: () => fetchers.artist(id), staleTime: TEN_MIN });
 }
 
