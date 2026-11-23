@@ -1,5 +1,6 @@
 import { cn } from '../ui/cn';
 import { Artwork } from '../ui/Artwork';
+import { TrackMenu } from '../features/tracks/TrackMenu';
 import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { LikeButton } from '../features/tracks/LikeButton';
@@ -24,19 +25,24 @@ export function PlayerBar() {
       <div className="flex min-w-0 items-center gap-3">
         {track ? (
           <>
-            <Pressable
-              aria-label="Open Now Playing"
-              pressScale={0.97}
-              onClick={() => useNowPlayingUi.getState().setOpen(true)}
-              className="shrink-0"
-            >
-              <Artwork src={track.artworkUrl} shape="sm" size={56} priority />
-            </Pressable>
-            <div className="flex min-w-0 flex-col items-start">
-              <TrackTitleLink track={track} closeOverlay className="text-body font-semibold text-fg" />
-              <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />
-              <ConnectStatus className="mt-0.5" />
-            </div>
+            {/* Right-click the artwork or title for the song menu (add to playlist, queue, share...). */}
+            <TrackMenu track={track} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-3">
+                <Pressable
+                  aria-label="Open Now Playing"
+                  pressScale={0.97}
+                  onClick={() => useNowPlayingUi.getState().setOpen(true)}
+                  className="shrink-0"
+                >
+                  <Artwork src={track.artworkUrl} shape="sm" size={56} priority />
+                </Pressable>
+                <div className="flex min-w-0 flex-col items-start">
+                  <TrackTitleLink track={track} closeOverlay className="text-body font-semibold text-fg" />
+                  <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />
+                  <ConnectStatus className="mt-0.5" />
+                </div>
+              </div>
+            </TrackMenu>
             <LikeButton track={track} size={20} />
           </>
         ) : (

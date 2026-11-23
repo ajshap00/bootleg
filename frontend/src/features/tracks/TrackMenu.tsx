@@ -26,10 +26,15 @@ function TrackMenuHeader({ track }: { track: Track }) {
  * Wraps a song row: long-press (touch) and right-click (desktop) open the song menu, and a
  * ContextMenuTrigger placed in the children opens it from a visible button.
  */
-export function TrackMenu({ track, children, ...opts }: TrackMenuOptions & { track: Track; children: ReactNode }) {
+export function TrackMenu({
+  track,
+  children,
+  className,
+  ...opts
+}: TrackMenuOptions & { track: Track; children: ReactNode; className?: string }) {
   const items = useTrackMenuItems(track, opts);
   return (
-    <ContextMenu items={items} header={<TrackMenuHeader track={track} />}>
+    <ContextMenu items={items} header={<TrackMenuHeader track={track} />} className={className}>
       {children}
     </ContextMenu>
   );
