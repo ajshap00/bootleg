@@ -49,13 +49,14 @@ export function DownloadButton({ collection, disabled, className }: DownloadButt
   const key = collectionKey(input.kind, input.id);
   const { status, done, total } = useCollectionState(key);
   const failed = useFailedCount(key);
-  const stored = useDownloads((s) => s.collections[key]?.videoIds.join(' ') ?? null);
-  const current = [...new Set(input.tracks.map((t) => t.videoId))].join(' ');
+  // Compared as sorted sets: re-sorting the page reorders tracks but changes nothing to download.
+  const stored = useDownloads((s) => (s.collections[key] ? [...s.collections[key].videoIds].sort().join(' ') : null));
+  const current = [...new Set(input.tracks.map((t) => t.videoId))].sort().join(' ');
 
   // A downloaded playlist that gained or lost songs: bring the download up to date.
   useEffect(() => {
     if (stored === null || stored === current || isOffline() || current === '') return;
-    void downloadCollection(collection());
+    void downloadCollection(collection(), { quiet: true });
     // `collection` is a fresh closure every render; `current` captures what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored, current]);

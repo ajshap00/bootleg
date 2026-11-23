@@ -54,7 +54,8 @@ function settleCollections(): void {
     const failed = states.filter((st) => st === 'error').length;
     next[c.key] = failed ? { ...c, status: 'error', error: `${failed} ${failed === 1 ? 'song' : 'songs'} failed` } : { ...c, status: 'done', error: undefined };
     changed = true;
-    toast(failed ? `Couldn't download ${failed} of ${c.videoIds.length} songs in ${c.title}` : `Downloaded ${c.title}`);
+    const quiet = quietKeys.delete(c.key);
+    if (failed || !quiet) toast(failed ? `Couldn't download ${failed} of ${c.videoIds.length} songs in ${c.title}` : `Downloaded ${c.title}`);
   }
   if (changed) useDownloads.setState({ collections: next });
 }
@@ -191,7 +192,10 @@ async function keepArtwork(urls: string[]): Promise<void> {
 }
 
 /** Start downloading a collection: its JSON, artwork and every distinct audio file. */
-export async function downloadCollection(input: CollectionInput): Promise<void> {
+/** Collections being brought up to date in the background: no "Downloaded" toast when they settle. */
+const quietKeys = new Set<string>();
+
+export async function downloadCollection(input: CollectionInput, opts: { quiet?: boolean } = {}): Promise<void> {
   if (!downloadsSupported()) {
     toast('Downloads need the app opened over HTTPS.');
     return;
@@ -205,6 +209,8 @@ export async function downloadCollection(input: CollectionInput): Promise<void> 
     ...new Set([input.artworkUrl, ...input.tracks.map((t) => t.artworkUrl), ...(input.artwork ?? [])].filter((u): u is string => !!u && u.startsWith('/api/'))),
   ];
   const key = collectionKey(input.kind, input.id);
+  if (opts.quiet) quietKeys.add(key);
+  else quietKeys.delete(key);
   try {
     await keepJson(input.apiPath);
     // The sign-in check must answer offline too, or the app stops at an error screen.
