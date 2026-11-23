@@ -31,7 +31,12 @@ def test_spotify_import_endpoint(login, client, monkeypatch):
     async def fake_search(q):
         return [mk("A Milli", "Lil Wayne", 221)]
 
+    async def nothing(*_):
+        return []
+
     monkeypatch.setattr(youtube_service, "search_songs", fake_search)
+    monkeypatch.setattr(youtube_service, "search_videos", nothing)
+    monkeypatch.setattr(youtube_service, "search_youtube", nothing)
     csv = b"Track Name,Artist Name(s),Duration (ms)\nA Milli,Lil Wayne,221000\nNo Match Song,Nobody,100000\n"
     r = client.post("/api/import/spotify", files={"file": ("My Likes.csv", csv, "text/csv")})
     assert r.status_code == 200

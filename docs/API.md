@@ -225,14 +225,44 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 ### Imports
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST | /api/import/youtube | `{url}` (YT or YT Music playlist URL) | `Playlist` (created for the user) |
+| POST | /api/import/youtube | `{url}` (YT or YT Music playlist URL) | `YoutubeImport` (the created `Playlist` plus `report`) |
 | POST | /api/import/spotify | multipart `file` (Exportify CSV) | `SpotifyImportPreview` |
 | POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
 
-Spotify matching: for each CSV row search YT Music songs with `"<track> <first artist>"`;
-confidence 0–1 from normalized title similarity, artist match and duration delta
-(±3 s full credit, > 20 s heavy penalty). `confidence < 0.7` means it needs review. Run
-at most 4 searches concurrently.
+Matching (`backend/app/spotify_match.py` scores, `routers/imports.py` runs the cascade). Each
+source song goes through these searches in order and stops at the first one whose best candidate
+scores ≥ 0.85: (a) the ISRC (Spotify rows that have one; a hit counts only when title, artist and
+length agree), (b) YT Music songs `"<clean title> <primary artist> <featured artists>"`, (c) songs
+with all credited artists (or the title alone for a single artist), (d) YT Music videos, (e) plain
+YouTube via yt-dlp (failures such as 403 are tolerated). A failed or empty songs search is retried
+once after 1 s. Candidates from every strategy that ran are ranked together; the best is the
+match and the next four are `alternatives`.
+
+Scoring 0–1: title similarity on cleaned titles (" - 2011 Remaster", "(Remastered)", "- Radio Edit",
+"(feat. X)", "(with X)" removed; accents stripped, non-Latin letters kept; alternate-language halves
+such as "紅蓮華 - Gurenge" also compared) 0.5, artist 0.3 (any credited artist appearing as whole words
+in the source credits, featured artists included; Exportify separates artists with a bare ",", so
+"Tyler, The Creator" stays one name), duration 0.2 (±3 s full, ±10 s 0.7, falling to 0.2 at 30 s,
+> 30 s also ×0.6). Penalties: live/remix/sped up/slowed/cover/karaoke/instrumental/acoustic/demo
+versions the source title does not have ×0.65, a source version missing from the candidate ×0.8,
+cover-act artists ×0.6, UGC uploads ×0.95. A title similarity under 0.8 caps the score at
+0.3 + 0.6 × similarity; an artist mismatch caps it at 0.65. Same album +0.05. `confidence < 0.7` means
+it needs review. Results are cached in `ExternalCache` for 30 days (key: mode, normalized title,
+artist, 5 s duration bucket, ISRC); "no match" and results after a failed search are not cached. At most 4 rows run at once.
+
+YouTube imports fetch the whole playlist (no length cap) and keep its order:
+- YT Music songs (`MUSIC_VIDEO_TYPE_ATV`) and items whose title marks their own version (live,
+  remix, sped up, slowed, cover, mixtape, leak, ...) are kept as-is without a search.
+- Other videos (official music videos, lyric videos, uploads) run the songs strategies (b)-(c). The
+  video becomes the official song when title and artist agree and the lengths are within ±5 s, or
+  the video is up to 90 s longer (intro/outro) with a near-exact title. Otherwise it is kept.
+- Unavailable entries (no `videoId` / `isAvailable: false`; YT Music still returns their title and
+  uploader) run the full cascade; a match with confidence ≥ 0.7 replaces them, else they are missing.
+- A failed search keeps the original video (or counts the entry as missing); it never fails the import.
+
+`YoutubeImport.report`: `{kept, upgraded, replaced, missing, upgrades: ImportChange[],
+replacements: ImportChange[], missingTitles: string[]}`, where
+`ImportChange = {originalTitle, original: Track | null, replacement: Track}`.
 
 ### Sharing
 | Method | Path | Body | Response |

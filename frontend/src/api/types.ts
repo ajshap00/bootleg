@@ -210,6 +210,27 @@ export interface SpotifyMatch {
   needsReview: boolean; // confidence < 0.7
 }
 
+/** A YouTube playlist entry swapped for a better listing; `original` is null when the video was gone. */
+export interface ImportChange {
+  originalTitle: string;
+  original?: Track | null;
+  replacement: Track;
+}
+
+export interface YoutubeImportReport {
+  kept: number; // imported as-is
+  upgraded: number; // video swapped for the official YT Music song
+  replaced: number; // unavailable video replaced by a search match
+  missing: number; // unavailable video with no confident match (left out)
+  upgrades: ImportChange[];
+  replacements: ImportChange[];
+  missingTitles: string[];
+}
+
+export interface YoutubeImport extends Playlist {
+  report: YoutubeImportReport;
+}
+
 export interface SpotifyImportPreview {
   name: string; // from CSV filename
   matches: SpotifyMatch[];

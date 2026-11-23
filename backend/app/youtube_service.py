@@ -859,9 +859,52 @@ async def resolve_stream(video_id: str) -> StreamInfo:
 
 
 async def search_songs(query: str) -> list[s.Track]:
-    """YT Music song results only (used by the Spotify importer)."""
+    """YT Music song results only (playlist importer; also used for ISRC lookups)."""
     raw = await _call("YT Music song search failed", _ytm_search_blocking, query, "songs")
     return [t for t in (track_from_ytm(i, is_song=True) for i in raw) if t]
+
+
+async def search_videos(query: str) -> list[s.Track]:
+    """YT Music video results (official videos and uploads; playlist importer fallback)."""
+    raw = await _call("YT Music video search failed", _ytm_search_blocking, query, "videos")
+    return [t for t in (track_from_ytm(i, is_song=False) for i in raw) if t]
+
+
+@dataclass(frozen=True)
+class ImportItem:
+    """One entry of a YouTube playlist being imported. `track` is None when the video is gone."""
+
+    track: s.Track | None
+    title: str
+    artist: str
+    duration: float | None
+    official_song: bool  # a YT Music song (ATV): imported as-is
+    loose_artist: bool  # `artist` is only the uploader's channel name
+
+
+def _import_item(item: dict[str, Any], thumbs: list[dict[str, Any]] | None) -> ImportItem:
+    available = bool(item.get("videoId")) and item.get("isAvailable") is not False
+    track = track_from_ytm(item, fallback_thumbs=thumbs) if available else None
+    vtype = item.get("videoType")
+    arts = _artists(item)
+    channel = arts[0]["name"] if arts else ""
+    raw = item.get("title") or ""
+    if vtype == "MUSIC_VIDEO_TYPE_ATV" and track:
+        return ImportItem(track, track.title, track.artist, track.duration or None, True, False)
+    title, artist = clean_title(raw, channel)
+    split = bool(raw) and attribution.norm(artist) != attribution.norm(clean_channel(channel))
+    loose = not split and vtype not in _OFFICIAL_TYPES
+    duration = parse_duration(item.get("duration_seconds") or item.get("duration")) or None
+    return ImportItem(track, title, artist, duration, False, loose)
+
+
+async def playlist_items(playlist_id: str) -> tuple[str, list[ImportItem]]:
+    """Every entry of a playlist (no length cap), unavailable ones included, in order."""
+    pid = playlist_id[2:] if playlist_id.startswith("VL") else playlist_id
+    raw = await _call("Playlist lookup failed", lambda: _ytmusic().get_playlist(pid, limit=None))
+    thumbs = raw.get("thumbnails")
+    items = [_import_item(i, thumbs) for i in raw.get("tracks") or [] if i.get("videoId") or i.get("title")]
+    return raw.get("title") or "", items
 
 
 # ---------------------------------------------------------------- unofficial releases

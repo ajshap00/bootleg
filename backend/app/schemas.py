@@ -224,6 +224,28 @@ class SpotifyImportPreview(Camel):
     matches: list[SpotifyMatch] = []
 
 
+class ImportChange(Camel):
+    """A YouTube playlist entry swapped for a better listing (`original` is None when the video was gone)."""
+
+    original_title: str
+    original: Track | None = None
+    replacement: Track
+
+
+class YoutubeImportReport(Camel):
+    kept: int = 0  # imported as-is
+    upgraded: int = 0  # a video swapped for the official YT Music song
+    replaced: int = 0  # an unavailable video replaced by a search match
+    missing: int = 0  # an unavailable video with no confident match (left out)
+    upgrades: list[ImportChange] = []
+    replacements: list[ImportChange] = []
+    missing_titles: list[str] = []
+
+
+class YoutubeImport(Playlist):
+    report: YoutubeImportReport
+
+
 class Share(Camel):
     id: int
     from_: User

@@ -2,12 +2,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { qk } from '../../api/queries';
 import { useImportStore } from './importStore';
-import type { Playlist, SpotifyImportPreview, Track } from '../../api/types';
+import type { Playlist, SpotifyImportPreview, Track, YoutubeImport } from '../../api/types';
 
 export function useImportYoutube() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (url: string) => api.post<Playlist>('/api/import/youtube', { url }),
+    mutationFn: (url: string) => api.post<YoutubeImport>('/api/import/youtube', { url }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.playlists }),
   });
 }

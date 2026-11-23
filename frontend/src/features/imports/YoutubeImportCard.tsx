@@ -4,7 +4,7 @@ import { Button } from '../../ui/Button';
 import { toast } from '../../ui/toast';
 import { useImportYoutube } from './api';
 import { ProgressBar } from './ProgressBar';
-import { validatePlaylistUrl } from './utils';
+import { validatePlaylistUrl, youtubeImportSummary } from './utils';
 
 export function YoutubeImportCard() {
   const navigate = useNavigate();
@@ -20,7 +20,7 @@ export function YoutubeImportCard() {
     if (!ready || imp.isPending) return;
     imp.mutate(url.trim(), {
       onSuccess: (p) => {
-        toast(`Imported ${p.name} (${p.trackCount} songs)`);
+        toast(youtubeImportSummary(p.name, p.trackCount, p.report), p.report.missing ? { duration: 8000 } : {});
         void navigate(`/playlist/${p.id}`);
       },
     });

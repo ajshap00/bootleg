@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import PurePath
 from urllib.parse import parse_qs, urlparse
 
@@ -14,6 +18,7 @@ from .. import spotify_match as sm
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
 from ..errors import ApiError
+from ..external_cache import read_cache, write_cache
 from ..models import Playlist
 from ..tracks_repo import playlist_full
 from .playlists import insert_tracks
@@ -21,6 +26,10 @@ from .playlists import insert_tracks
 router = APIRouter(prefix="/api/import", dependencies=[Depends(current_user)])
 MAX_CSV = 5 * 1024 * 1024
 MAX_ROWS = 1000
+CONCURRENCY = 4
+CACHE_TTL = timedelta(days=30)
+RETRY_SECONDS = 1.0
+log = logging.getLogger("bootleg.imports")
 
 
 class UrlBody(s.Camel):
@@ -54,15 +63,163 @@ def _create(session, user_id: int | None, name: str, tracks: list[s.Track]) -> s
     return playlist_full(session, pl)
 
 
-@router.post("/youtube", response_model=s.Playlist)
-async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+# ---------------------------------------------------------------- matching cascade
+
+
+@dataclass
+class MatchResult:
+    match: s.Track | None = None
+    confidence: float = 0.0
+    alternatives: list[s.Track] = field(default_factory=list)
+
+
+Strategy = tuple[str, Callable[[], Awaitable[list[s.Track]]]]
+
+
+def strategies(row: sm.CsvRow, mode: str) -> list[Strategy]:
+    """Searches to try in order. mode "full" (Spotify rows, gone videos) or "songs" (official-song upgrade)."""
+    query = sm.query_for(row)
+    out: list[Strategy] = []
+    if mode == "full" and row.isrc:
+        out.append(("isrc", lambda: yt.search_songs(row.isrc or "")))
+    out.append(("songs", lambda: yt.search_songs(query)))
+    multi = len(sm.credited_artists(row.artist)) > 1
+    alt = sm.query_for(row, all_artists=True) if multi else sm.clean_title(row.title)
+    if alt != query:
+        out.append(("songs_alt", lambda: yt.search_songs(alt)))
+    if mode == "full":
+        out.append(("videos", lambda: yt.search_videos(query)))
+        out.append(("youtube", lambda: yt.search_youtube(query, 10)))
+    return out
+
+
+def _isrc_verified(row: sm.CsvRow, track: s.Track) -> bool:
+    """ISRC searches return unrelated songs too: keep only ones that agree on title, artist and length."""
+    title, artist, delta = sm.score_parts(row, track)
+    return title >= 0.8 and artist >= 0.9 and (delta is None or delta <= 5)
+
+
+async def _run(name: str, fn: Callable[[], Awaitable[list[s.Track]]]) -> list[s.Track]:
+    """One strategy with a single retry: YT Music fails or answers empty now and then under load."""
+    for attempt in (0, 1):
+        try:
+            found = await fn()
+        except yt.ExtractionError:
+            if name == "youtube" or attempt:  # yt-dlp search is often throttled (403): no retry
+                raise
+        else:
+            if found or name != "songs" or attempt:
+                return found
+        await asyncio.sleep(RETRY_SECONDS)
+    return []
+
+
+async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
+    """Try strategies until one yields a confident match; rank every candidate seen. Returns (result, any_failed)."""
+    pool: list[s.Track] = []
+    failed = False
+    for name, fn in strategies(row, mode):
+        try:
+            found = await _run(name, fn)
+        except Exception as exc:  # noqa: BLE001 - one failed strategy must not sink the row
+            log.info("import search %s failed for %r: %s", name, row.title, exc)
+            failed = True
+            continue
+        if name == "isrc":
+            found = [t for t in found if _isrc_verified(row, t)]
+        seen = {t.video_id for t in pool}
+        pool += [t for t in found if t.video_id not in seen and not seen.add(t.video_id)]
+        ranked = sm.rank(row, pool)
+        if ranked and ranked[0][1] >= sm.STOP_THRESHOLD:
+            break
+    ranked = sm.rank(row, pool)
+    if not ranked:
+        return MatchResult(), failed
+    (best, conf), rest = ranked[0], ranked[1:5]
+    return MatchResult(best, conf, [t for t, _ in rest]), failed
+
+
+async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
+    """Cached cascade: a match is reused for 30 days. "No match" and results after a failed search are not
+    cached: YT Music answers empty under load, and that must not stick."""
+    key = sm.cache_key(row, mode)
+    cached = read_cache(key, CACHE_TTL)
+    if cached is not None:
+        return MatchResult(
+            s.Track.model_validate(cached["match"]) if cached["match"] else None,
+            cached["confidence"],
+            [s.Track.model_validate(t) for t in cached["alternatives"]],
+        )
+    result, failed = await cascade(row, mode)
+    if result.match and not failed:
+        write_cache(key, {
+            "match": result.match.model_dump(mode="json") if result.match else None,
+            "confidence": result.confidence,
+            "alternatives": [t.model_dump(mode="json") for t in result.alternatives],
+        })
+    return result
+
+
+# ---------------------------------------------------------------- YouTube
+
+
+async def resolve_item(item: yt.ImportItem) -> tuple[str, s.Track | None]:
+    """("kept" | "upgraded" | "replaced" | "missing", track to import)."""
+    if item.official_song or (item.track and sm.has_own_version(item.track.original_title)):
+        return "kept", item.track
+    row = sm.CsvRow(item.title, item.artist, None, item.duration, loose_artist=item.loose_artist)
+    try:
+        result = await match_row(row, "songs" if item.track else "full")
+    except Exception as exc:  # noqa: BLE001 - a lookup failure keeps the original / reports it missing
+        log.info("import lookup failed for %r: %s", item.title, exc)
+        result = MatchResult()
+    if item.track:
+        songs = [t for t in [result.match, *result.alternatives] if t and t.source == "ytmusic"]
+        best = max(songs, key=lambda t: sm.upgrade_confidence(row, t), default=None)
+        if best and sm.upgrade_confidence(row, best) >= sm.UPGRADE_THRESHOLD:
+            return "upgraded", best
+        return "kept", item.track
+    if result.match and result.confidence >= sm.REVIEW_THRESHOLD:
+        return "replaced", result.match
+    return "missing", None
+
+
+@router.post("/youtube", response_model=s.YoutubeImport)
+async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -> s.YoutubeImport:
     pid = playlist_id_from_url(body.url)
     if not pid:
         raise ApiError(400, "that does not look like a YouTube or YouTube Music playlist URL")
-    page = await yt.playlist(pid, limit=1000)
-    if not page.tracks:
+    title, items = await yt.playlist_items(pid)
+    if not items:
         raise ApiError(404, "playlist is empty or private")
-    return _create(session, user.id, page.title, page.tracks)
+    gate = asyncio.Semaphore(CONCURRENCY)
+
+    async def one(item: yt.ImportItem) -> tuple[str, s.Track | None]:
+        if item.official_song:
+            return "kept", item.track
+        async with gate:
+            return await resolve_item(item)
+
+    outcomes = await asyncio.gather(*(one(i) for i in items))
+    report = s.YoutubeImportReport()
+    tracks: list[s.Track] = []
+    for item, (outcome, track) in zip(items, outcomes):
+        setattr(report, outcome, getattr(report, outcome) + 1)
+        if track:
+            tracks.append(track)
+        if outcome == "upgraded" and track:
+            report.upgrades.append(s.ImportChange(original_title=item.title, original=item.track, replacement=track))
+        elif outcome == "replaced" and track:
+            report.replacements.append(s.ImportChange(original_title=item.title, replacement=track))
+        elif outcome == "missing":
+            report.missing_titles.append(f"{item.artist} - {item.title}" if item.artist and not item.loose_artist else item.title)
+    if not tracks:
+        raise ApiError(404, "none of the playlist's videos are available")
+    playlist = _create(session, user.id, title, tracks)
+    return s.YoutubeImport(**playlist.model_dump(), report=report)
+
+
+# ---------------------------------------------------------------- Spotify
 
 
 @router.post("/spotify", response_model=s.SpotifyImportPreview)
@@ -75,22 +232,15 @@ async def import_spotify(user: CurrentUser, file: UploadFile = File(...)) -> s.S
         raise ApiError(400, "no tracks found: expected an Exportify CSV with a 'Track Name' column")
     if len(rows) > MAX_ROWS:
         raise ApiError(400, f"too many rows (max {MAX_ROWS})")
-    gate = asyncio.Semaphore(4)
+    gate = asyncio.Semaphore(CONCURRENCY)
 
     async def match(i: int, row: sm.CsvRow) -> s.SpotifyMatch:
         query = s.SpotifyQuery(title=row.title, artist=row.artist, album=row.album, duration=row.duration)
         async with gate:
-            try:
-                found = await yt.search_songs(f"{row.title} {sm.first_artist(row.artist)}".strip())
-            except yt.ExtractionError:
-                found = []
-        ranked = sm.rank(row, found)
-        if not ranked:
-            return s.SpotifyMatch(row=i, query=query, match=None, alternatives=[], confidence=0.0, needs_review=True)
-        (best, conf), rest = ranked[0], ranked[1:5]
+            found = await match_row(row)
         return s.SpotifyMatch(
-            row=i, query=query, match=best, alternatives=[t for t, _ in rest],
-            confidence=conf, needs_review=conf < sm.REVIEW_THRESHOLD,
+            row=i, query=query, match=found.match, alternatives=found.alternatives,
+            confidence=found.confidence, needs_review=found.match is None or found.confidence < sm.REVIEW_THRESHOLD,
         )
 
     matches = await asyncio.gather(*(match(i, r) for i, r in enumerate(rows)))
