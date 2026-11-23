@@ -366,3 +366,10 @@ def test_resolve_prefers_clean_upload_over_dance_video():
              up("J. Cole - Change (Official Audio)", "J. Cole", 332), up("J.Cole - Change (432hz)", "J.Cole", 333)]
     assert cm.pick_playable(row, cands, 0.7).original_title == "J. Cole - Change (Official Audio)"
     assert cm.pick_playable(row, [up("Changed", "Geoffrey Golden", 351)], 0.7) is None
+
+
+def test_album_summary_maps_unknown_catalog_kinds_to_album():
+    from app import catalog_merge as cm
+
+    row = {"id": "spotify:x", "title": "Best Of", "artist": "A", "kind": "compilation"}
+    assert cm.album_summary(row).kind == "album"

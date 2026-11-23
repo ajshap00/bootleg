@@ -189,10 +189,15 @@ def pick_playable(row: sm.CsvRow, candidates: list[s.Track], threshold: float) -
     return min(ok, key=lambda p: (extra_words(row, p[0]), -p[1]))[0]
 
 
+_SUMMARY_KINDS = {"album", "single", "ep", "playlist", "mixtape"}
+
+
 def album_summary(row: dict[str, Any]) -> s.AlbumSummary:
+    # Catalogs have kinds AlbumSummary doesn't (Spotify "compilation"): show those as albums.
+    kind = row.get("kind") if row.get("kind") in _SUMMARY_KINDS else "album"
     return s.AlbumSummary(
         browse_id=row["id"], title=row["title"], artist=row["artist"], year=row.get("year"),
-        artwork_url=s.proxy_url(row.get("art")), kind=row.get("kind") or "album", explicit=bool(row.get("explicit")),
+        artwork_url=s.proxy_url(row.get("art")), kind=kind, explicit=bool(row.get("explicit")),
     )
 
 
