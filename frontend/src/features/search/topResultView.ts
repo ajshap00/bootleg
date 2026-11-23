@@ -1,4 +1,5 @@
 import type { TopResult } from '../../api/types';
+import type { RecentEntity } from './recentStore';
 import { originSource } from './rank';
 import type { SourceKind, TopPick } from './rank';
 
@@ -43,4 +44,17 @@ export function describe(top: TopResult): View {
 export function unpack(pick: TopPick): { top: TopResult; source?: SourceKind } {
   if (pick.kind === 'result') return { top: pick.top };
   return { top: { type: 'track', track: pick.hit.track }, source: originSource(pick.hit.origin) };
+}
+
+/** What a recent-search row remembers for this result: opens it, or plays it for a song. */
+export function entityOf(top: TopResult): RecentEntity {
+  const v = describe(top);
+  return {
+    title: v.title,
+    subtitle: v.subtitle,
+    artworkUrl: v.art,
+    round: v.round,
+    to: v.to,
+    track: top.type === 'track' ? top.track : undefined,
+  };
 }

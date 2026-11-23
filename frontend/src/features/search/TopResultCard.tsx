@@ -8,7 +8,8 @@ import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { LabelChip } from '../../ui/LabelChip';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
-import { describe, unpack } from './topResultView';
+import { describe, entityOf, unpack } from './topResultView';
+import type { RecentEntity } from './recentStore';
 import type { TopPick } from './rank';
 import { SourceIcon } from './SourceIcon';
 import { TrackMenu } from '../tracks/TrackMenu';
@@ -20,13 +21,13 @@ import { TrackMenu } from '../tracks/TrackMenu';
  * Large card for the best match. Track: play (the whole song list from it when `queue` is given).
  * Everything else: navigate.
  */
-export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopPick; queue?: readonly Track[]; context: PlaybackContext; onInteract: () => void }) {
+export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopPick; queue?: readonly Track[]; context: PlaybackContext; onInteract: (entity?: RecentEntity) => void }) {
   const navigate = useNavigate();
   const { top, source: rowSource } = unpack(pick);
   const v = describe(top);
   const source = rowSource ?? v.source;
   const activate = () => {
-    onInteract();
+    onInteract(entityOf(top));
     if (top.type === 'track') {
       const at = queue ? queue.findIndex((t) => t.id === top.track.id) : -1;
       if (queue && at >= 0) usePlayerStore.getState().play(queue.slice(), at, context);

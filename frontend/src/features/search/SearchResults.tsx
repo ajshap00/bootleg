@@ -1,7 +1,9 @@
 import { useNavigate } from 'react-router';
-import type { AlbumSummary, Track, YtPlaylistSummary } from '../../api/types';
+import type { AlbumSummary, ArtistSummary, Track, YtPlaylistSummary } from '../../api/types';
 import { AlbumCard, ArtistCard, PlaylistCard, Shelf, ShelfSkeleton } from '../cards';
 import { TrackRow } from '../tracks/TrackRow';
+import { entityOf } from './topResultView';
+import type { RecentEntity } from './recentStore';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { IconButton } from '../../ui/IconButton';
@@ -49,7 +51,7 @@ function MoreLoading({ show }: { show: boolean }) {
  * Song rows from any source with a source mark, keyed by track id so rows keep their DOM when
  * late results slot in. Long uploads get an "open as mixtape" button.
  */
-function SongRows({ hits, context, onInteract }: { hits: readonly Hit[]; context: PlaybackContext; onInteract: () => void }) {
+function SongRows({ hits, context, onInteract }: { hits: readonly Hit[]; context: PlaybackContext; onInteract: (entity?: RecentEntity) => void }) {
   const navigate = useNavigate();
   return (
     <div className="-mx-3">
@@ -59,7 +61,7 @@ function SongRows({ hits, context, onInteract }: { hits: readonly Hit[]; context
             <TrackRow
               track={h.track}
               onPlay={() => {
-                onInteract();
+                onInteract(entityOf({ type: 'track', track: h.track }));
                 usePlayerStore.getState().play(hits.map((x) => x.track), i, context);
               }}
               trailing={<SourceIcon source={originSource(h.origin)} className="shrink-0 text-fg-3" />}
@@ -93,26 +95,40 @@ function PendingRows({ show }: { show: boolean }) {
   );
 }
 
-function ShelfRow({ title, onInteract, children }: { title: string; onInteract: () => void; children: React.ReactNode[] }) {
+function ShelfRow({ title, onInteract, children }: { title: string; onInteract: (entity?: RecentEntity) => void; children: React.ReactNode[] }) {
   if (children.length === 0) return null;
   return (
-    <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
+    <div className="-mx-4 lg:-mx-8" onClickCapture={() => onInteract()}>
       <Shelf title={title} gutter="px-4 lg:px-8">{children}</Shelf>
     </div>
   );
 }
 
-function Grid({ title, onInteract, children }: { title: string; onInteract: () => void; children: React.ReactNode[] }) {
+function Grid({ title, onInteract, children }: { title: string; onInteract: (entity?: RecentEntity) => void; children: React.ReactNode[] }) {
   return (
-    <section aria-label={title} onClickCapture={onInteract}>
+    <section aria-label={title} onClickCapture={() => onInteract()}>
       <h2 className="sr-only">{title}</h2>
       <div className="grid grid-cols-2 gap-x-3 gap-y-5 pt-2 sm:grid-cols-3 lg:grid-cols-5 lg:gap-x-4">{children}</div>
     </section>
   );
 }
 
-const setCard = (s: YtPlaylistSummary | AlbumSummary) =>
-  isAlbum(s) ? <AlbumCard key={s.browseId} album={s} /> : <PlaylistCard key={s.playlistId} playlist={s} />;
+/** Wraps a card so tapping it remembers that result for the recent-search row. */
+function Remember({ entity, onInteract, children }: { entity: RecentEntity; onInteract: (e?: RecentEntity) => void; children: React.ReactNode }) {
+  return <div className="min-w-0" onClickCapture={() => onInteract(entity)}>{children}</div>;
+}
+
+const artistCard = (a: ArtistSummary, on: (e?: RecentEntity) => void) => (
+  <Remember key={a.browseId} entity={entityOf({ type: 'artist', artist: a })} onInteract={on}><ArtistCard artist={a} /></Remember>
+);
+const albumCard = (a: AlbumSummary, on: (e?: RecentEntity) => void) => (
+  <Remember key={a.browseId} entity={entityOf({ type: 'album', album: a })} onInteract={on}><AlbumCard album={a} /></Remember>
+);
+const playlistCard = (p: YtPlaylistSummary, on: (e?: RecentEntity) => void) => (
+  <Remember key={p.playlistId} entity={entityOf({ type: 'playlist', playlist: p })} onInteract={on}><PlaylistCard playlist={p} /></Remember>
+);
+const setCard = (on: (e?: RecentEntity) => void) => (s: YtPlaylistSummary | AlbumSummary) =>
+  isAlbum(s) ? albumCard(s, on) : playlistCard(s, on);
 
 /**
  * Search results for one filter chip. "All": top result, the first songs, then shelves. Every other
@@ -127,7 +143,7 @@ export function SearchResultsView({
   results: UnifiedResults;
   chip: Chip;
   onChip: (c: Chip) => void;
-  onInteract: () => void;
+  onInteract: (entity?: RecentEntity) => void;
 }) {
   const context: PlaybackContext = { kind: 'search', label: `Search: ${r.query}`, route: `/search?q=${encodeURIComponent(r.query)}` };
   const songTracks = r.songs.map((h) => h.track);
@@ -165,13 +181,13 @@ export function SearchResultsView({
         </section>
       );
     case 'artists':
-      return <Grid title="Artists" onInteract={onInteract}>{r.artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</Grid>;
+      return <Grid title="Artists" onInteract={onInteract}>{r.artists.map((a) => artistCard(a, onInteract))}</Grid>;
     case 'albums':
-      return <Grid title="Albums" onInteract={onInteract}>{r.albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</Grid>;
+      return <Grid title="Albums" onInteract={onInteract}>{r.albums.map((a) => albumCard(a, onInteract))}</Grid>;
     case 'sets':
-      return <Grid title="Sets and mixtapes" onInteract={onInteract}>{r.sets.map(setCard)}</Grid>;
+      return <Grid title="Sets and mixtapes" onInteract={onInteract}>{r.sets.map(setCard(onInteract))}</Grid>;
     case 'playlists':
-      return <Grid title="Playlists" onInteract={onInteract}>{r.playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Grid>;
+      return <Grid title="Playlists" onInteract={onInteract}>{r.playlists.map((p) => playlistCard(p, onInteract))}</Grid>;
     case 'all': {
       // The top card already plays its song; the short list starts after it.
       const topKey = r.top?.kind === 'song' ? r.top.hit.key : null;
@@ -202,10 +218,10 @@ export function SearchResultsView({
               )}
             </section>
           )}
-          <ShelfRow title="Artists" onInteract={onInteract}>{artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</ShelfRow>
-          <ShelfRow title="Albums" onInteract={onInteract}>{albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</ShelfRow>
-          <ShelfRow title="Sets and mixtapes" onInteract={onInteract}>{sets.map(setCard)}</ShelfRow>
-          <ShelfRow title="Playlists" onInteract={onInteract}>{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</ShelfRow>
+          <ShelfRow title="Artists" onInteract={onInteract}>{artists.map((a) => artistCard(a, onInteract))}</ShelfRow>
+          <ShelfRow title="Albums" onInteract={onInteract}>{albums.map((a) => albumCard(a, onInteract))}</ShelfRow>
+          <ShelfRow title="Sets and mixtapes" onInteract={onInteract}>{sets.map(setCard(onInteract))}</ShelfRow>
+          <ShelfRow title="Playlists" onInteract={onInteract}>{playlists.map((p) => playlistCard(p, onInteract))}</ShelfRow>
         </div>
       );
     }

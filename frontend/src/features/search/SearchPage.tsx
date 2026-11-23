@@ -75,7 +75,11 @@ export function SearchPage() {
     const main = who.split(/,| & | x /i)[0] ?? '';
     const want = norm(q);
     const names = [v.title, `${v.title} ${main}`, `${main} ${v.title}`, `${v.title} ${who}`, `${who} ${v.title}`].map(norm);
-    if (!names.includes(want)) return;
+    // A tapped result already decided this row; the automatic guess never overrides it.
+    if (useRecentSearches.getState().entities[q.trim().toLowerCase()]) return;
+    // Artists also match on a leading part of the name ("kendrick" -> Kendrick Lamar).
+    const artistPrefix = top.type === 'artist' && want.length >= 3 && norm(v.title).startsWith(want);
+    if (!names.includes(want) && !artistPrefix) return;
     setRecentEntity(q, {
       title: v.title,
       subtitle: v.subtitle,
@@ -214,8 +218,10 @@ export function SearchPage() {
                 results={results}
                 chip={chip}
                 onChip={pickChip}
-                onInteract={() => {
+                onInteract={(entity) => {
                   addRecent(q);
+                  // The result you actually opened or played is what this search's recent row links to.
+                  if (entity) setRecentEntity(q, entity);
                 }} />
             </div>
           ) : null}
