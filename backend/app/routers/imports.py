@@ -18,6 +18,7 @@ from .. import soundcloud_service as sc
 from .. import spotify_match as sm
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
+from ..db import run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
 from ..models import Playlist
@@ -158,7 +159,7 @@ async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
     if row.local and not sm.local_usable(row):
         return MatchResult()
     key = sm.cache_key(row, mode)
-    cached = read_cache(key, CACHE_TTL)
+    cached = await run_db(read_cache, key, CACHE_TTL)
     if cached is not None:
         return MatchResult(
             s.Track.model_validate(cached["match"]) if cached["match"] else None,
@@ -167,7 +168,7 @@ async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
         )
     result, failed = await cascade(row, mode)
     if result.match and not failed:
-        write_cache(key, {
+        await run_db(write_cache, key, {
             "match": result.match.model_dump(mode="json") if result.match else None,
             "confidence": result.confidence,
             "alternatives": [t.model_dump(mode="json") for t in result.alternatives],

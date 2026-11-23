@@ -24,6 +24,7 @@ import httpx
 from . import attribution
 from . import schemas as s
 from .cache import TTLCache
+from .db import run_db
 from .external_cache import read_cache, write_cache
 from .titles import clean_title, detect_labels
 from .unofficial_match import Candidate
@@ -135,7 +136,7 @@ async def client_id(refresh: bool = False, stale: str | None = None) -> str:
         if refresh and _client_id and time.monotonic() - _last_refresh < CLIENT_ID_REFRESH_SECONDS:
             return _client_id
         if not refresh:
-            _client_id = _client_id or _seed_client_id()
+            _client_id = _client_id or await run_db(_seed_client_id)
             if _client_id:
                 return _client_id
         _last_refresh = time.monotonic()
@@ -144,7 +145,7 @@ async def client_id(refresh: bool = False, stale: str | None = None) -> str:
         except httpx.HTTPError as exc:
             raise SoundCloudError("SoundCloud client_id refresh failed", exc) from exc
         _client_id = fresh
-        write_cache(_CLIENT_ID_KEY, fresh)
+        await run_db(write_cache, _CLIENT_ID_KEY, fresh)
         return fresh
 
 

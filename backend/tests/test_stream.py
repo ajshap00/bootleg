@@ -170,10 +170,10 @@ def test_prepare_resolves_and_caches(client, upstream):
 def test_cache_expiry_uses_margin():
     cache = stream.StreamUrlCache()
     import time
-    cache.put("a", StreamInfo(url="u", expires_at=time.time() + 200))  # inside the 5 minute margin
-    assert cache.get("a") is None
-    cache.put("b", StreamInfo(url="u", expires_at=time.time() + 1000))
-    assert cache.get("b") is not None
+    asyncio.run(cache.put("a", StreamInfo(url="u", expires_at=time.time() + 200)))  # inside the 5 minute margin
+    assert asyncio.run(cache.get("a")) is None
+    asyncio.run(cache.put("b", StreamInfo(url="u", expires_at=time.time() + 1000)))
+    assert asyncio.run(cache.get("b")) is not None
 
 
 def test_expiry_parsed_from_url():
@@ -439,17 +439,17 @@ def test_persisted_url_respects_expiry_margin(client):
     cache = stream.StreamUrlCache(persistent=True)
     write_cache("stream-url:soon", {"url": "u", "expires_at": time.time() + 200})
     write_cache("stream-url:later", {"url": "u", "expires_at": time.time() + 1000, "content_type": "audio/webm"})
-    assert cache.get("soon") is None
-    later = cache.get("later")
+    assert asyncio.run(cache.get("soon")) is None
+    later = asyncio.run(cache.get("later"))
     assert later is not None and later.content_type == "audio/webm"
 
 
 def test_dropped_url_is_gone_from_both_tiers(client):
     cache = stream.StreamUrlCache(persistent=True)
-    cache.put("v", StreamInfo(url="u", expires_at=9999999999.0))
-    cache.drop("v")
+    asyncio.run(cache.put("v", StreamInfo(url="u", expires_at=9999999999.0)))
+    asyncio.run(cache.drop("v"))
     cache._items.clear()
-    assert cache.get("v") is None
+    assert asyncio.run(cache.get("v")) is None
 
 
 def test_stream_and_img_never_gzipped_but_json_is(client, upstream, monkeypatch):
@@ -463,7 +463,7 @@ def test_stream_and_img_never_gzipped_but_json_is(client, upstream, monkeypatch)
                           expires_at=9999999999.0, content_type="application/octet-stream")
 
     monkeypatch.setattr(youtube_service, "resolve_stream", octet)
-    stream.url_cache.drop(VID)
+    asyncio.run(stream.url_cache.drop(VID))
     whole = client.get(f"/api/stream/{VID}", headers=gz)
     assert whole.status_code == 200 and "content-encoding" not in whole.headers and len(whole.content) == SIZE
     jpeg = b"\xff\xd8" + b"\x00" * 5000

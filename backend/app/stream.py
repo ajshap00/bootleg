@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from . import artwork, sc_stream, youtube_service
 from . import soundcloud_service as sc
 from .auth import current_user
+from .db import run_db
 from .config import settings
 from .external_cache import delete_cache, read_cache, write_cache
 from .youtube_service import ExtractionError, StreamInfo
@@ -69,32 +70,33 @@ class StreamUrlCache:
     def _persist(self, video_id: str) -> bool:
         return self.persistent and not video_id.startswith("sc:")
 
-    def get(self, video_id: str) -> StreamInfo | None:
+    async def get(self, video_id: str) -> StreamInfo | None:
+        """Memory first, then the SQLite row (read on a DB thread; `_items` stays loop-only)."""
         info = self._items.get(video_id)
         if info is None and self._persist(video_id):
-            stored = read_cache(_STREAM_KEY + video_id, _STREAM_ROW_TTL)
+            stored = await run_db(read_cache, _STREAM_KEY + video_id, _STREAM_ROW_TTL)
             info = StreamInfo(**stored) if stored else None
             if info is not None and self._fresh(info):
                 self._items[video_id] = info
         if info is None:
             return None
         if not self._fresh(info, video_id):
-            self.drop(video_id)
+            await self.drop(video_id)
             return None
         return info
 
-    def put(self, video_id: str, info: StreamInfo) -> None:
+    async def put(self, video_id: str, info: StreamInfo) -> None:
         if len(self._items) > 256:
             for k in [k for k, v in self._items.items() if not self._fresh(v, k)]:
                 del self._items[k]
         self._items[video_id] = info
         if self._persist(video_id):
-            write_cache(_STREAM_KEY + video_id, dataclasses.asdict(info))
+            await run_db(write_cache, _STREAM_KEY + video_id, dataclasses.asdict(info))
 
-    def drop(self, video_id: str) -> None:
+    async def drop(self, video_id: str) -> None:
         self._items.pop(video_id, None)
         if self._persist(video_id):
-            delete_cache(_STREAM_KEY + video_id)
+            await run_db(delete_cache, _STREAM_KEY + video_id)
 
 
 url_cache = StreamUrlCache(persistent=True)
@@ -115,14 +117,14 @@ async def _resolve_and_cache(video_id: str) -> StreamInfo:
         info = await sc_stream.progressive_info(video_id)
     else:
         info = await youtube_service.resolve_stream(video_id)
-    url_cache.put(video_id, info)
+    await url_cache.put(video_id, info)
     return info
 
 
 async def get_stream_info(video_id: str, force: bool = False) -> StreamInfo:
     """Resolve (or fetch cached) stream info; concurrent resolves of one id share one future."""
     if not force:
-        cached = url_cache.get(video_id)
+        cached = await url_cache.get(video_id)
         if cached:
             return cached
     fut = _inflight.get(video_id)
@@ -193,9 +195,9 @@ async def _upstream_with_retry(
     if upstream is None or upstream.status_code in (403, 410):
         if upstream is not None:
             await upstream.aclose()
-        newer = url_cache.get(video_id)
+        newer = await url_cache.get(video_id)
         if newer is None or newer is info:  # else a concurrent request already re-resolved
-            url_cache.drop(video_id)
+            await url_cache.drop(video_id)
             _totals.pop(video_id, None)
             newer = await get_stream_info(video_id, force=True)
         info = newer
@@ -333,7 +335,7 @@ async def stream_audio(video_id: str, request: Request) -> Response:
         status = 200
     if status >= 400 and status != 416:
         await upstream.aclose()
-        url_cache.drop(video_id)
+        await url_cache.drop(video_id)
         raise ExtractionError(f"Upstream audio returned HTTP {status}")
 
     headers = {

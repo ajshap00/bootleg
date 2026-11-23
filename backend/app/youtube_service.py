@@ -13,11 +13,15 @@ import logging
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import anyio.to_thread
+from anyio import CapacityLimiter
 from starlette.concurrency import run_in_threadpool
 
 from . import attribution
@@ -40,6 +44,13 @@ UNRELEASED_SEARCH_SECONDS = 3.0
 SEARCH_CALL_SECONDS = 4.0  # each YT Music call of /api/search
 YOUTUBE_SEARCH_SECONDS = 6.0  # the yt-dlp search of /api/search/youtube
 FAST_RESOLVE_SECONDS = 3.0  # the visionos client before falling back to the default clients
+SUGGEST_SECONDS = 3.0  # /api/search/suggest
+LIBRARY_TIMEOUT = 10  # seconds per HTTP request inside ytmusicapi / yt-dlp search, so abandoned calls end
+# Library calls running at once, including ones a time box abandoned. Beyond it a call fails at
+# once: when YouTube is this slow, queueing more threads only delays every answer. Keystroke
+# searches have a pool of their own, so typing can never take the threads playback and pages need.
+UPSTREAM_THREADS = 48
+SEARCH_THREADS = 96  # about 9 keystrokes in flight (11 calls each) while YouTube throttles
 _OFFICIAL_TYPES = {"MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}
 
 
@@ -60,9 +71,12 @@ _ytm = None
 def _ytmusic():
     global _ytm
     if _ytm is None:
+        import requests
         from ytmusicapi import YTMusic
 
-        _ytm = YTMusic()
+        session = requests.Session()
+        session.request = partial(session.request, timeout=LIBRARY_TIMEOUT)  # type: ignore[method-assign]
+        _ytm = YTMusic(requests_session=session)
     return _ytm
 
 
@@ -337,20 +351,72 @@ def _playlist_summary(item: dict[str, Any]) -> s.YtPlaylistSummary | None:
     )
 
 
-async def _call(what: str, fn, *args, **kwargs):
-    """Run a blocking library call in the threadpool; map failures to ExtractionError."""
+_slots = threading.BoundedSemaphore(UPSTREAM_THREADS)
+_search_slots = threading.BoundedSemaphore(SEARCH_THREADS)
+_limiter: tuple[asyncio.AbstractEventLoop, CapacityLimiter] | None = None
+
+
+class _Slot:
+    """One of UPSTREAM_THREADS, released exactly once: by the thread when it finishes, or by the
+    caller when it gave up before the thread started (anyio then never runs the function)."""
+
+    def __init__(self, pool: threading.BoundedSemaphore) -> None:
+        self._pool = pool
+        self._lock = threading.Lock()
+        self._state = "queued"  # -> "running" (thread releases) | "released"
+
+    def run(self, fn):  # noqa: ANN001, ANN202 - in the worker thread
+        with self._lock:
+            if self._state == "released":
+                return None
+            self._state = "running"
+        try:
+            return fn()
+        finally:
+            self._pool.release()
+
+    def abandon(self) -> None:
+        with self._lock:
+            if self._state == "queued":
+                self._state = "released"
+                self._pool.release()
+
+
+def _upstream_limiter() -> CapacityLimiter:
+    """Threads of their own (one limiter per event loop: tests run several), so slow YouTube
+    calls never hold the default pool that sync dependencies (auth) and endpoints need."""
+    global _limiter
+    loop = asyncio.get_running_loop()
+    if _limiter is None or _limiter[0] is not loop:
+        _limiter = (loop, CapacityLimiter(UPSTREAM_THREADS + SEARCH_THREADS))
+    return _limiter[1]
+
+
+async def _call(what: str, fn, *args, _pool: threading.BoundedSemaphore = _slots, **kwargs):
+    """Run a blocking library call in a worker thread; map failures to ExtractionError.
+
+    Cancellable: a time box (`asyncio.wait_for`) or a dropped request returns at once and the
+    thread finishes on its own (LIBRARY_TIMEOUT bounds it), still holding its slot.
+    """
+    if not _pool.acquire(blocking=False):
+        log.warning("%s: too many YouTube calls in flight", what)
+        raise ExtractionError(what, "too many YouTube calls in flight")
+    slot = _Slot(_pool)
     try:
-        return await run_in_threadpool(fn, *args, **kwargs)
-    except (ExtractionError, ApiError):
-        raise
-    except Exception as exc:  # library errors are heterogeneous
+        return await anyio.to_thread.run_sync(
+            slot.run, partial(fn, *args, **kwargs), abandon_on_cancel=True, limiter=_upstream_limiter()
+        )
+    except BaseException as exc:
+        slot.abandon()
+        if isinstance(exc, (ExtractionError, ApiError)) or not isinstance(exc, Exception):
+            raise
         raise ExtractionError(what, exc) from exc
 
 
 # ---------------------------------------------------------------- search
 
 def _ytdlp_search_blocking(query: str, count: int = 20) -> list[dict[str, Any]]:
-    with _ydl({"extract_flat": True}) as ydl:
+    with _ydl({"extract_flat": True, "socket_timeout": LIBRARY_TIMEOUT}) as ydl:
         info = ydl.extract_info(f"ytsearch{count}:{query}", download=False)
     return [e for e in (info or {}).get("entries", []) if e]
 
@@ -417,7 +483,7 @@ def _promote_loose_song(top: s.TopResult | None, query: str, youtube: list[s.Tra
 async def _boxed(seconds: float, what: str, fn, *args):
     """`_call` with a deadline: a slow upstream call fails like an erroring one."""
     try:
-        return await asyncio.wait_for(_call(what, fn, *args), seconds)
+        return await asyncio.wait_for(_call(what, fn, *args, _pool=_search_slots), seconds)
     except TimeoutError as exc:
         raise ExtractionError(what, "timed out") from exc
 
@@ -511,7 +577,7 @@ async def search_artists(query: str) -> list[s.ArtistSummary]:
 
 
 async def suggest(query: str) -> list[str]:
-    return await _call("Suggestions failed", lambda: _ytmusic().get_search_suggestions(query))
+    return await _boxed(SUGGEST_SECONDS, "Suggestions failed", lambda: _ytmusic().get_search_suggestions(query))
 
 
 # ---------------------------------------------------------------- artist / album / playlist
@@ -861,7 +927,7 @@ async def resolve_stream(video_id: str) -> StreamInfo:
     """
     try:
         info = await asyncio.wait_for(
-            run_in_threadpool(_extract_stream, video_id, _FAST_RESOLVE_ARGS), FAST_RESOLVE_SECONDS
+            _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS), FAST_RESOLVE_SECONDS
         )
         return _stream_info(info)
     except Exception as exc:  # e.g. visionos offered no progressive audio, or hung

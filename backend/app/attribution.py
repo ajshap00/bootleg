@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 from . import schemas as s
+from .db import run_db
 from .external_cache import read_cache, write_cache
 from .titles import clean_channel, primary_artist
 from .unofficial_match import norm
@@ -23,6 +24,8 @@ log = logging.getLogger("bootleg.attribution")
 
 TTL = timedelta(days=30)
 CONCURRENCY = 4
+MAX_PENDING = 64  # queued lookups; more are dropped (the next request schedules them again)
+LOOKUP_SECONDS = 10.0  # one YT Music artist search
 MAX_CANDIDATE_LEN = 40
 
 # Not a song by the named artist: production beats in their style, reaction videos.
@@ -158,30 +161,32 @@ def _cached(key: str) -> Any:
     return (v["name"], v["id"]) if v else None
 
 
+def _cached_many(keys: list[str]) -> dict[str, Any]:
+    return {k: _cached(k) for k in keys}
+
+
 async def _confirm(name: str) -> Match | None:
     """Cached exact-name artist lookup. Raises when YT Music fails (nothing cached then)."""
     key = f"attr:artist:{norm(name)}"
-    hit = _cached(key)
+    hit = await run_db(_cached, key)
     if hit is not _MISSING:
         return hit
     async with _sem():
         try:
-            results = await _search_artists(name)
+            results = await asyncio.wait_for(_search_artists(name), LOOKUP_SECONDS)
         except Exception as exc:
-            log.warning("artist lookup for %r failed: %s", name, str(exc)[:200])
+            log.warning("artist lookup for %r failed: %s", name, str(exc)[:200] or type(exc).__name__)
             raise
     match = next((a for a in results if norm(a.name) == norm(name)), None)
-    write_cache(key, {"v": {"name": match.name, "id": match.browse_id} if match else None})
+    await run_db(write_cache, key, {"v": {"name": match.name, "id": match.browse_id} if match else None})
     return (match.name, match.browse_id) if match else None
 
 
-def _lookup(key: str, name: str) -> asyncio.Task[Match | None]:
-    task = _inflight.get(key)
-    if task is None:
+def _lookup(key: str, name: str) -> None:
+    if key not in _inflight and len(_inflight) < MAX_PENDING:
         task = asyncio.create_task(_confirm(name))
         _inflight[key] = task
         task.add_done_callback(lambda t: (_inflight.pop(key, None), t.cancelled() or t.exception()))
-    return task
 
 
 def _evidence_candidates(t: s.Track, ev: Evidence | None) -> list[str]:
@@ -225,16 +230,20 @@ async def attribute(
     evidence = evidence or {}
     try:
         resolved: dict[str, Any] = dict(known or {})
-        out: list[s.Track] = []
+        cands_by_track: list[list[str]] = []
         for t in tracks:
             ev = evidence.get(t.video_id) or _remembered.get(t.video_id)
-            cands = _evidence_candidates(t, ev) if t.source in _UPLOADS else []
+            cands_by_track.append(_evidence_candidates(t, ev) if t.source in _UPLOADS else [])
+        todo = list({norm(n) for cands in cands_by_track for n in cands} - resolved.keys())
+        if todo:  # one thread hop for the whole page, never a database read on the event loop
+            cached = await run_db(_cached_many, [f"attr:artist:{k}" for k in todo])
+            resolved.update({k: cached[f"attr:artist:{k}"] for k in todo})
+        out: list[s.Track] = []
+        for t, cands in zip(tracks, cands_by_track):
             match = None
             for name in cands:
                 key = norm(name)
-                r = resolved.get(key, _MISSING)
-                if r is _MISSING:
-                    r = resolved[key] = _cached(f"attr:artist:{key}")
+                r = resolved[key]
                 if r is _MISSING:
                     _lookup(key, name)
                     break
@@ -276,18 +285,30 @@ async def backfill(delay: float = BACKFILL_DELAY, pause: float = BACKFILL_PAUSE)
     from .db import get_engine
     from .models import TrackRow
 
-    await asyncio.sleep(delay)
-    updated = lookups = 0
-    try:
+    def stored_uploads() -> list[tuple[str, s.Track]]:
         with Session(get_engine()) as session:
             rows = session.exec(select(TrackRow)).all()
             todo = [(r.id, s.Track.model_validate_json(r.data)) for r in rows]
-        for track_id, t in todo:
-            if t.artist_id or t.source not in _UPLOADS:
-                continue
+        return [(i, t) for i, t in todo if not t.artist_id and t.source in _UPLOADS]
+
+    def credit(track_id: str, match: Match) -> bool:
+        with Session(get_engine()) as session:
+            row = session.get(TrackRow, track_id)
+            if row is None:
+                return False
+            fresh = s.Track.model_validate_json(row.data)
+            row.data = fresh.model_copy(update={"artist": match[0], "artist_id": match[1]}).model_dump_json(by_alias=True)
+            session.add(row)
+            session.commit()
+            return True
+
+    await asyncio.sleep(delay)
+    updated = lookups = 0
+    try:
+        for track_id, t in await run_db(stored_uploads):
             match = None
             for name in _evidence_candidates(t, _remembered.get(t.video_id)):
-                hit = _cached(f"attr:artist:{norm(name)}")
+                hit = await run_db(_cached, f"attr:artist:{norm(name)}")
                 if hit is _MISSING:
                     if lookups >= BACKFILL_MAX_LOOKUPS:
                         break
@@ -300,15 +321,8 @@ async def backfill(delay: float = BACKFILL_DELAY, pause: float = BACKFILL_PAUSE)
                 if hit is not None:
                     match = hit
                     break
-            if match:
-                with Session(get_engine()) as session:
-                    row = session.get(TrackRow, track_id)
-                    if row is not None:
-                        fresh = s.Track.model_validate_json(row.data)
-                        row.data = fresh.model_copy(update={"artist": match[0], "artist_id": match[1]}).model_dump_json(by_alias=True)
-                        session.add(row)
-                        session.commit()
-                        updated += 1
+            if match and await run_db(credit, track_id, match):
+                updated += 1
     except Exception as exc:  # noqa: BLE001 - best effort
         log.warning("attribution backfill stopped: %s", exc)
     if updated:

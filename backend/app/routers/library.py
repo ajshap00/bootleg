@@ -7,6 +7,7 @@ from sqlmodel import select
 from .. import schemas as s
 from ..attribution import attribute_one
 from ..auth import CurrentUser, DbSession, current_user
+from ..db import run_db
 from ..models import Like, SavedAlbum, SavedArtist
 from ..tracks_repo import load_tracks, upsert_track
 
@@ -23,12 +24,15 @@ def get_likes(user: CurrentUser, session: DbSession) -> list[s.Track]:
 @router.put("/likes")
 async def put_like(track: s.Track, user: CurrentUser, session: DbSession) -> dict[str, bool]:
     track = await attribute_one(track)  # before any write: the cache uses its own connection
-    upsert_track(session, track)
-    session.flush()
-    existing = session.get(Like, (user.id, track.id))
-    if existing is None:
-        session.add(Like(user_id=user.id, track_id=track.id))  # type: ignore[arg-type]
-    session.commit()
+
+    def write() -> None:
+        upsert_track(session, track)
+        session.flush()
+        if session.get(Like, (user.id, track.id)) is None:
+            session.add(Like(user_id=user.id, track_id=track.id))  # type: ignore[arg-type]
+        session.commit()
+
+    await run_db(write)
     return {"ok": True}
 
 

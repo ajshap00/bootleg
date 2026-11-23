@@ -16,7 +16,7 @@ from sqlmodel import Session, select
 from . import schemas as s
 from . import youtube_service
 from .config import settings
-from .db import get_session
+from .db import get_engine, get_session
 from .errors import ApiError
 from .models import SessionRow, User
 
@@ -59,15 +59,15 @@ def create_user(session: Session, username: str, password: str, admin: bool = Fa
     return user
 
 
-def current_user(
-    session: Annotated[Session, Depends(get_session)],
-    token: Annotated[str | None, Cookie(alias=COOKIE)] = None,
-) -> User:
+def current_user(token: Annotated[str | None, Cookie(alias=COOKIE)] = None) -> User:
+    # Short-lived session of its own: the router-level auth dependency must not pin a pooled
+    # connection for the whole request (image fetches and audio streams run for seconds to minutes).
     if token:
-        row = session.get(SessionRow, _token_hash(token))
-        if row:
-            user = session.get(User, row.user_id)
+        with Session(get_engine()) as session:
+            row = session.get(SessionRow, _token_hash(token))
+            user = session.get(User, row.user_id) if row else None
             if user:
+                session.expunge(user)
                 return user
     raise ApiError(401, "login required")
 

@@ -16,7 +16,7 @@ from . import soundcloud_service as sc
 from . import unofficial_match as um
 from . import wikipedia
 from . import youtube_service as yt
-from .db import get_engine
+from .db import get_engine, run_db
 from .routers import mixtape
 
 log = logging.getLogger("bootleg.unofficial")
@@ -71,7 +71,7 @@ class _Transient:
 async def resolve(client: httpx.AsyncClient, rgid: str) -> s.UnofficialTape:
     """Cached 7 days; concurrent identical resolves share one run."""
     key = f"unofficial:tape:v2:{rgid}"  # v2: SoundCloud tiers
-    if (hit := mb.read_cache(key)) is not None:
+    if (hit := await run_db(mb.read_cache, key)) is not None:
         return s.UnofficialTape.model_validate(hit)
     task = _inflight.get(key)
     if task is None:
@@ -85,7 +85,7 @@ async def _resolve_and_store(client: httpx.AsyncClient, rgid: str, key: str) -> 
     flaky = _Transient()
     tape = await _resolve(client, rgid, flaky)
     if not flaky.hit:  # a hiccup must not pin a wrong answer for 7 days
-        mb.write_cache(key, tape.model_dump(by_alias=True))
+        await run_db(mb.write_cache, key, tape.model_dump(by_alias=True))
     return tape
 
 

@@ -10,6 +10,7 @@ from sqlmodel import select
 from .. import schemas as s
 from ..attribution import attribute_one, resolve_name
 from ..auth import CurrentUser, DbSession, current_user
+from ..db import run_db
 from ..models import HistoryRow, ResumeRow, utcnow
 from ..titles import primary_artist
 from ..tracks_repo import iso, load_tracks, upsert_track
@@ -30,10 +31,14 @@ class ResumeBody(s.Camel):
 @router.post("/history")
 async def add_history(body: HistoryBody, user: CurrentUser, session: DbSession) -> dict[str, bool]:
     track = await attribute_one(body.track)  # before any write: the cache uses its own connection
-    upsert_track(session, track)
-    session.flush()
-    session.add(HistoryRow(user_id=user.id, track_id=track.id, position=body.position))  # type: ignore[arg-type]
-    session.commit()
+
+    def write() -> None:
+        upsert_track(session, track)
+        session.flush()
+        session.add(HistoryRow(user_id=user.id, track_id=track.id, position=body.position))  # type: ignore[arg-type]
+        session.commit()
+
+    await run_db(write)
     return {"ok": True}
 
 

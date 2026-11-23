@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from . import external_cache
+from .db import run_db
 from . import unofficial_match as um
 
 log = logging.getLogger("bootleg.musicbrainz")
@@ -76,11 +77,11 @@ write_cache = external_cache.write_cache
 
 async def _cached(key: str, make: Callable[[], Awaitable[Any]]) -> Any:
     """Cache hit, else make() and store the result (empty results included, failures not)."""
-    hit = read_cache(key)
+    hit = await run_db(read_cache, key)
     if hit is not None:
         return hit["v"]
     value = await make()
-    write_cache(key, {"v": value})
+    await run_db(write_cache, key, {"v": value})
     return value
 
 
