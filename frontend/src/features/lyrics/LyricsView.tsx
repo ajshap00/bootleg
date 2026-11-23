@@ -57,7 +57,9 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
   if (q.isError) return <ErrorState title="Couldn't load lyrics" error={q.error} onRetry={() => void q.refetch()} />;
   const data = q.data;
   if (data?.synced && data.synced.length > 0) {
-    return <SyncedLyrics key={params?.videoId} lines={data.synced} compact={compact} className={className} />;
+    return (
+      <SyncedLyrics key={params?.videoId} lines={data.synced} compact={compact} className={className} source={data.source} />
+    );
   }
   if (data?.plain?.trim()) {
     return (
@@ -65,6 +67,7 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
         <p className={cn('whitespace-pre-wrap font-semibold text-fg', compact ? 'text-sub' : 'text-heading')}>
           {data.plain.trim()}
         </p>
+        <SourceCredit source={data.source} synced={false} />
       </div>
     );
   }
@@ -75,6 +78,26 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
       description={`We couldn't find lyrics for ${track.title}.`}
       className={className}
     />
+  );
+}
+
+const SOURCE_NAMES: Record<string, string> = {
+  lrclib: 'LRCLIB',
+  ytmusic: 'YouTube Music',
+  genius: 'Genius',
+  azlyrics: 'AZLyrics',
+  musixmatch: 'Musixmatch',
+  applemusic: 'Apple Music',
+  netease: 'NetEase',
+  megalobiz: 'Megalobiz',
+  lrcmux: 'Lrcmux',
+};
+
+function SourceCredit({ source, synced }: { source: string; synced: boolean }) {
+  return (
+    <p className="py-6 text-caption text-fg-3">
+      {`Lyrics from ${SOURCE_NAMES[source] ?? source}${synced ? ' · synced' : ''}`}
+    </p>
   );
 }
 
@@ -135,7 +158,17 @@ const LyricLineRow = memo(function LyricLineRow({
   );
 });
 
-function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compact: boolean; className?: string }) {
+function SyncedLyrics({
+  lines,
+  compact,
+  className,
+  source,
+}: {
+  lines: LyricLine[];
+  compact: boolean;
+  className?: string;
+  source: string;
+}) {
   const reduce = useIsReducedMotion();
   const active = useProgress((s) => activeIndex(lines, s.position));
   const scroller = useRef<HTMLDivElement>(null);
@@ -253,6 +286,7 @@ function SyncedLyrics({ lines, compact, className }: { lines: LyricLine[]; compa
             onSeek={seekTo}
           />
         ))}
+        <SourceCredit source={source} synced />
         <div style={{ height: pad }} aria-hidden="true" />
       </div>
       <AnimatePresence>
