@@ -337,6 +337,16 @@ export function usePlaylist(id: number | undefined) {
   });
 }
 
+/** Warm a playlist before it opens (pointer over or pressing its link). */
+export function prefetchPlaylist(qc: QueryClient, id: number): void {
+  if (id < 0) return;
+  void qc.prefetchQuery({
+    queryKey: qk.playlist(id),
+    queryFn: () => api.get<Playlist>(`/api/playlists/${id}`),
+    staleTime: ONE_MIN,
+  });
+}
+
 export function useHistory(limit = 100) {
   return useQuery({
     queryKey: qk.history(limit),

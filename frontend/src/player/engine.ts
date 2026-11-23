@@ -2,11 +2,11 @@ import { api } from '../api/client';
 import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
-import { isDownloaded } from '../features/downloads/store';
+import { downloadedIdFor } from '../features/downloads/store';
 import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
-import { isSpotifyTrack, resolveSpotify } from './spotifyResolve';
+import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
@@ -99,7 +99,7 @@ class Engine {
   private restorePosition: { uid: string; position: number } | null = null;
   private failures = 0;
   private started = false;
-  /** Token of a load waiting for its imported Spotify track to resolve; the element is idle meanwhile. */
+  /** Token of a load waiting for its resolve-on-play track to resolve; the element is idle meanwhile. */
   private resolvingToken: number | null = null;
   /** Called when the browser refuses play() without a user gesture (Connect shows "Tap to play here"). */
   onAutoplayBlocked: (() => void) | null = null;
@@ -199,9 +199,10 @@ class Engine {
 
   // ----- loading -----
 
-  private load(item: QueueItem, token: number): void {
+  /** `direct`: play a resolve-on-play id's own stream (offline: the downloaded copy the SW serves). */
+  private load(item: QueueItem, token: number, direct = false): void {
     this.resolvingToken = null;
-    if (isSpotifyTrack(item.track)) {
+    if (!direct && isResolveOnPlay(item.track)) {
       this.resolveThenLoad(item, token);
       return;
     }
@@ -251,7 +252,7 @@ class Engine {
     } else {
       this.pendingSeek.delete(el);
       if (start > 0) this.pendingSeek.set(el, start);
-      this.setSource(el, track.videoId);
+      this.setSource(el, track.videoId, downloadedIdFor(track));
       this.applyVolume();
       usePlayerStore.getState().setStatus('loading');
       if (playing) this.play(el);
@@ -266,8 +267,11 @@ class Engine {
     if (this.raf === 0 && playing) this.startFrameLoop();
   }
 
-  /** Imported Spotify tracks have no audio: swap in the server's playable match, then load that. */
+  /** Resolve-on-play tracks have no audio: swap in the server's playable match, then load that. */
   private resolveThenLoad(item: QueueItem, token: number): void {
+    // Offline: a downloaded album keeps its catalog ids, and the SW serves /api/stream/<that id>
+    // (a match resolved earlier this session was never downloaded under its own id).
+    if (isOffline()) return this.load(item, token, true);
     this.finishFade();
     this.clearTimers();
     this.pauseEl(this.el);
@@ -277,7 +281,7 @@ class Engine {
     setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
     usePlayerStore.getState().setStatus('loading');
     const stillWanted = () => this.resolvingToken === token && this.session.token === token;
-    resolveSpotify(item.track.videoId)
+    resolveTrack(item.track.videoId)
       .then((match) => {
         if (!stillWanted()) return;
         if (!match) return this.skipUnresolved(item, `Couldn't find ${item.track.title} to play`);
@@ -286,7 +290,9 @@ class Engine {
         this.load({ uid: item.uid, track: match }, token);
       })
       .catch(() => {
-        if (stillWanted()) this.skipUnresolved(item, `Couldn't play ${item.track.title} — skipped`);
+        if (!stillWanted()) return;
+        if (isOffline()) this.load(item, token, true); // went offline while resolving
+        else this.skipUnresolved(item, `Couldn't play ${item.track.title} — skipped`);
       });
   }
 
@@ -388,11 +394,11 @@ class Engine {
   }
 
   /** Point an element at a new source, with that track's level set before any sound. */
-  private setSource(el: HTMLAudioElement, videoId: string): void {
+  private setSource(el: HTMLAudioElement, videoId: string, downloadedId: string | null): void {
     this.loadedVideo.set(el, videoId);
     if (!loudness.has(videoId)) prepareStream(videoId); // its answer carries loudnessDb
     this.applyLevel(el, false);
-    el.src = streamUrl(videoId);
+    el.src = streamUrl(downloadedId ?? videoId); // a downloaded copy of the same recording plays from the device
   }
 
   private factor(el: HTMLAudioElement): number {
@@ -415,7 +421,7 @@ class Engine {
   private applySeek(position: number): void {
     const s = this.session;
     if (!s.item || this.resolvingToken !== null) {
-      // Nothing loaded yet (track restored from the last launch, or a Spotify match still resolving):
+      // Nothing loaded yet (track restored from the last launch, or a resolve-on-play match still resolving):
       // remember the spot, show it, and start there once the track loads.
       const cur = usePlayerStore.getState().current;
       if (!cur) return;
@@ -626,7 +632,7 @@ class Engine {
     const remaining = mediaEnd - el.currentTime;
     if (remaining <= 0.5 || remaining > cf) return;
     const next = store.peekNext();
-    if (!next || isSpotifyTrack(next.track) || next.track.videoId === s.item.track.videoId || store.repeat === 'one') return;
+    if (!next || isResolveOnPlay(next.track) || next.track.videoId === s.item.track.videoId || store.repeat === 'one') return;
 
     const other = this.el === this.primary ? (this.secondary ??= this.createElement()) : this.primary;
     const track = next.track;
@@ -637,7 +643,7 @@ class Engine {
     }
     this.pendingSeek.delete(other);
     if ((track.segmentStart ?? 0) > 0) this.pendingSeek.set(other, track.segmentStart ?? 0);
-    this.setSource(other, track.videoId);
+    this.setSource(other, track.videoId, downloadedIdFor(track));
     this.play(other);
 
     s.advanced = true;
@@ -725,7 +731,7 @@ class Engine {
     const item = this.session.item;
     if (!item) return;
     this.clearTimers();
-    if (isOffline() && !isDownloaded(item.track.videoId)) {
+    if (isOffline() && !downloadedIdFor(item.track)) {
       // Offline and not downloaded: the downloads layer already told the user; just stop quietly.
       this.pauseEl(this.el);
       usePlayerStore.setState({ playing: false, status: 'paused' });
@@ -790,9 +796,9 @@ class Engine {
   private prepareUpcoming(current: Track): void {
     if (!this.session.started) return;
     for (const item of usePlayerStore.getState().getUpcoming(2)) {
-      if (isSpotifyTrack(item.track)) {
+      if (isResolveOnPlay(item.track)) {
         // Swap the match into the queue now: Up Next shows its artwork and the stream gets prepared.
-        resolveSpotify(item.track.videoId)
+        resolveTrack(item.track.videoId)
           .then((match) => match && usePlayerStore.getState().replaceTrack(item.uid, match))
           .catch(() => undefined);
       } else if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
@@ -822,9 +828,9 @@ let onLoudness: ((videoId: string) => void) | null = null;
  * The answer's loudness is kept for volume leveling.
  */
 export function prepareStream(videoId: string): void {
-  if (videoId.startsWith('spotify:')) {
-    // Pre-resolve the imported track (the engine swaps it in when it plays), then warm the match's stream.
-    resolveSpotify(videoId)
+  if (isResolveOnPlayId(videoId)) {
+    // Pre-resolve the track (the engine swaps it in when it plays), then warm the match's stream.
+    resolveTrack(videoId)
       .then((match) => match && prepareStream(match.videoId))
       .catch(() => undefined);
     return;

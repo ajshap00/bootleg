@@ -640,3 +640,18 @@ def test_failed_head_fetch_leaves_relay_working(client, upstream):
     upstream.fail_with = None
     r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
     assert r.status_code == 206 and r.content == BLOB[:2]
+
+
+def test_resolve_on_play_id_streams_its_match(client, upstream, monkeypatch):
+    """Downloads fetch /api/stream/<catalog id>: the server serves the resolved match's audio."""
+    from app import schemas as s
+    from app.routers import imports
+
+    async def resolve(track_id):
+        assert track_id == "itunes:123"
+        return s.Track(id=VID, video_id=VID, source="ytmusic", title="Song", original_title="Song", artist="A")
+
+    monkeypatch.setattr(imports, "resolve_track", resolve)
+    r = client.get("/api/stream/itunes:123", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and r.content == BLOB[:2]
+    assert upstream.resolves == [VID]

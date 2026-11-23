@@ -12,14 +12,18 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import Field
+from sqlmodel import Session
 
+from .. import catalog_merge as cm
+from .. import itunes
 from .. import schemas as s
 from .. import soundcloud_service as sc
+from .. import spotify_catalog as spc
 from .. import spotify_match as sm
 from .. import spotify_history as sh
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
-from ..db import run_db
+from ..db import get_engine, run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
 from ..models import Playlist, TrackRow
@@ -290,18 +294,78 @@ async def undo_spotify_history(user: CurrentUser) -> dict[str, int]:
     return {"removed": await run_db(sh.undo, user.id)}
 
 
-@resolve_router.get("/spotify-track/{track_id}/resolve", response_model=s.Track)
-async def resolve_spotify_track(track_id: str, session: DbSession) -> s.Track:
-    """A playable Track for an imported `spotify:` track, via the cached import matcher (30 days)."""
+RESOLVE_PREFIXES = ("spotify:", "itunes:")
 
-    def load() -> s.Track | None:
+
+def _row_from_catalog(meta: dict) -> sm.CsvRow:  # noqa: ANN001 - a catalog_merge track row
+    # Exportify-style credits: a bare "," separates artists ("Tyler, The Creator" stays one name).
+    artist = ",".join(a.strip() for a in meta["artist"].split(", ") if a.strip())
+    return sm.CsvRow(meta["title"], artist, meta.get("album") or None, meta.get("duration") or None, meta.get("isrc"))
+
+
+def _imported_track(track_id: str) -> s.Track | None:
+    with Session(get_engine()) as session:
         row = session.get(TrackRow, track_id)
         return s.Track.model_validate_json(row.data) if row else None
 
-    track = await run_db(load) if track_id.startswith("spotify:") else None
-    if track is None or track.source != "spotify":
-        raise ApiError(404, "unknown Spotify track")
-    result = await match_row(sm.CsvRow(track.title, track.artist, track.album, None))
+
+async def resolve_source(track_id: str) -> sm.CsvRow | None:
+    """What a resolve-on-play id stands for: title, artist, album, duration and ISRC when known.
+
+    `itunes:<id>`: Apple catalog track. `spotify:<id>`: a catalog track an album page listed (its
+    ISRC is fetched now, once, cached 30 days), else an imported history track (title and artist
+    only, as imported), else a Spotify lookup. `spotify:h:<hash>`: imported only."""
+    if (apple_id := itunes.parse_id(track_id)) is not None:
+        try:
+            meta = await itunes.track(apple_id)
+        except itunes.ItunesError as exc:
+            raise ApiError(502, "Apple catalog unavailable") from exc
+        return _row_from_catalog(meta) if meta else None
+    if not track_id.startswith("spotify:"):
+        return None
+    sp_id = spc.parse_id(track_id)
+    listed = await spc.cached_track(sp_id) if sp_id else None
+    if not listed:
+        track = await run_db(_imported_track, track_id)
+        if track is not None and track.source == "spotify":
+            return sm.CsvRow(track.title, track.artist, track.album, None)
+        if not sp_id:
+            return None
+    try:
+        meta = await spc.track(sp_id)
+    except spc.SpotifyError as exc:
+        if not listed:
+            raise ApiError(502, "Spotify catalog unavailable") from exc
+        meta = listed  # no ISRC this time; title, artist and length still match
+    return _row_from_catalog(meta or listed) if (meta or listed) else None
+
+
+async def resolve_track(track_id: str) -> s.Track:
+    """A playable Track for a resolve-on-play id, via the cached import matcher (30 days). Matches
+    are scored on title, artist and length (versions and junk penalized); the ISRC search runs first
+    when the catalog gave one. Among the acceptable candidates the cleanest upload wins."""
+    row = await resolve_source(track_id)
+    if row is None:
+        raise ApiError(404, "unknown track")
+    result = await match_row(row)
     if result.match is None or result.confidence < sm.REVIEW_THRESHOLD:
         raise ApiError(404, "no playable match found")
-    return result.match
+    cands = [t for t in [result.match, *result.alternatives] if not t.video_id.startswith(RESOLVE_PREFIXES)]
+    best = cm.pick_playable(row, cands, sm.REVIEW_THRESHOLD)
+    if best is None:
+        raise ApiError(404, "no playable match found")
+    return best
+
+
+@resolve_router.get("/resolve/{track_id}", response_model=s.Track)
+async def resolve_any(track_id: str) -> s.Track:
+    """`spotify:` (imported or catalog) and `itunes:` tracks: the playable match, or 404."""
+    return await resolve_track(track_id)
+
+
+@resolve_router.get("/spotify-track/{track_id}/resolve", response_model=s.Track)
+async def resolve_spotify_track(track_id: str) -> s.Track:
+    """Older clients' path for `spotify:` tracks (same as /api/resolve/{id})."""
+    if not track_id.startswith("spotify:"):
+        raise ApiError(404, "unknown Spotify track")
+    return await resolve_track(track_id)

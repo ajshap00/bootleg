@@ -43,6 +43,18 @@ def _no_soundcloud(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_catalogs(monkeypatch):
+    """Spotify is not configured and Apple refuses every call unless a test patches them."""
+    from app import itunes, spotify_catalog
+
+    async def refuse(_path, _params=None):
+        raise itunes.ItunesError("no Apple in tests")
+
+    monkeypatch.setattr(itunes, "_get", refuse)
+    monkeypatch.setattr(spotify_catalog, "enabled", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def _no_genre_lookups(monkeypatch):
     """MusicBrainz genre lookups never run in tests; tests of the worker call it directly."""
     from app import genres

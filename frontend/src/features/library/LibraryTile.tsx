@@ -25,13 +25,16 @@ export interface LibraryTileProps {
   pending?: boolean;
   /** Small mark before the subtitle, e.g. the downloaded icon. */
   badge?: ReactNode;
+  /** Called when the pointer moves over or presses the tile: warm the page's data. */
+  onIntent?: () => void;
 }
 
-function Tile({ to, title, subtitle, view, art, round, pending, badge }: LibraryTileProps) {
+function Tile({ to, title, subtitle, view, art, round, pending, badge, onIntent }: LibraryTileProps) {
   const PressableLink = pending ? PendingBox : Link;
+  const intent = onIntent && { onPointerEnter: onIntent, onPointerDown: onIntent };
   if (view === 'list') {
     return (
-      <PressableLink to={to} className="flex min-h-16 items-center gap-3 rounded-md px-1 py-1.5 text-left">
+      <PressableLink to={to} {...intent} className="flex min-h-16 items-center gap-3 rounded-md px-1 py-1.5 text-left">
         <div className={cn('size-14 shrink-0 overflow-hidden', round ? 'rounded-full' : 'rounded-xs')}>{art}</div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-body font-semibold text-fg">{title}</span>
@@ -46,6 +49,7 @@ function Tile({ to, title, subtitle, view, art, round, pending, badge }: Library
   return (
     <PressableLink
       to={to}
+      {...intent}
       className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md text-left', round && 'items-center text-center')}
     >
       <div className={cn('w-full overflow-hidden', round ? 'rounded-full' : 'rounded-md')}>{art}</div>

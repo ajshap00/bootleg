@@ -32,7 +32,7 @@ function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
         ))}
-        <DownloadedMark videoId={track.videoId} />
+        <DownloadedMark track={track} />
         <span className="truncate text-caption text-fg-2">{track.artist}</span>
       </span>
     </span>

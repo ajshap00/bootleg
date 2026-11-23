@@ -1,10 +1,12 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { ComponentType } from 'react';
 import { LayoutGroup, MotionConfig } from 'motion/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
-import { isApiError, setUnauthorizedHandler } from './api/client';
+import { setUnauthorizedHandler } from './api/client';
+import { queryClient } from './api/queryClient';
 import { useConnectivity } from './api/connectivity';
+import { clearPersistedQueries } from './api/persist';
 import { AppShell } from './layout/AppShell';
 import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
@@ -17,26 +19,42 @@ import { ShareHost } from './features/shares';
 import { PaletteHost } from './features/palette';
 import { LyricsPrefetcher } from './features/lyrics';
 import { DownloadsHost } from './features/downloads';
-import { routeLoaders } from './layout/lazyRoutes';
+import { loadedModule, routeLoaders } from './layout/lazyRoutes';
 import { Skeleton, SkeletonTrackRow } from './ui/Skeleton';
 
+/**
+ * A lazy route page that renders at once, without a Suspense fallback, when its chunk has already
+ * loaded (idle preload, hover, or the cold-start preload in main.tsx).
+ */
+function routePage<M>(load: () => Promise<M>, pick: (m: M) => ComponentType): ComponentType {
+  const Lazy = lazy(() => load().then((m) => ({ default: pick(m) })));
+  return function RoutePage() {
+    // Chosen once per mount: switching component type later would remount the page.
+    const [Page] = useState(() => {
+      const m = loadedModule(load);
+      return m ? pick(m) : Lazy;
+    });
+    return <Page />;
+  };
+}
+
 // Secondary routes load as separate chunks; home, search, album and artist stay in the main bundle.
-const PlaylistPage = lazy(() => routeLoaders.playlist().then((m) => ({ default: m.PlaylistPage })));
-const MixtapePage = lazy(() => routeLoaders.mixtape().then((m) => ({ default: m.MixtapePage })));
-const UnofficialPage = lazy(() => routeLoaders.unofficial().then((m) => ({ default: m.UnofficialPage })));
-const LikedSongsPage = lazy(() => routeLoaders.liked().then((m) => ({ default: m.LikedSongsPage })));
-const SavedAlbumsPage = lazy(() => routeLoaders.saved().then((m) => ({ default: m.SavedAlbumsPage })));
-const SavedArtistsPage = lazy(() => routeLoaders.saved().then((m) => ({ default: m.SavedArtistsPage })));
-const HistoryPage = lazy(() => routeLoaders.history().then((m) => ({ default: m.HistoryPage })));
-const StatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.StatsPage })));
-const ArtistStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.ArtistStatsPage })));
-const AlbumStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.AlbumStatsPage })));
-const GenreStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.GenreStatsPage })));
-const ImportPage = lazy(() => routeLoaders.import().then((m) => ({ default: m.ImportPage })));
-const SharesPage = lazy(() => routeLoaders.shares().then((m) => ({ default: m.SharesPage })));
-const DownloadsPage = lazy(() => routeLoaders.downloads().then((m) => ({ default: m.DownloadsPage })));
-const SettingsPage = lazy(() => routeLoaders.settings().then((m) => ({ default: m.SettingsPage })));
-const NotFound = lazy(() => routeLoaders.notFound().then((m) => ({ default: m.NotFound })));
+const PlaylistPage = routePage(routeLoaders.playlist, (m) => m.PlaylistPage);
+const MixtapePage = routePage(routeLoaders.mixtape, (m) => m.MixtapePage);
+const UnofficialPage = routePage(routeLoaders.unofficial, (m) => m.UnofficialPage);
+const LikedSongsPage = routePage(routeLoaders.liked, (m) => m.LikedSongsPage);
+const SavedAlbumsPage = routePage(routeLoaders.saved, (m) => m.SavedAlbumsPage);
+const SavedArtistsPage = routePage(routeLoaders.saved, (m) => m.SavedArtistsPage);
+const HistoryPage = routePage(routeLoaders.history, (m) => m.HistoryPage);
+const StatsPage = routePage(routeLoaders.stats, (m) => m.StatsPage);
+const ArtistStatsPage = routePage(routeLoaders.stats, (m) => m.ArtistStatsPage);
+const AlbumStatsPage = routePage(routeLoaders.stats, (m) => m.AlbumStatsPage);
+const GenreStatsPage = routePage(routeLoaders.stats, (m) => m.GenreStatsPage);
+const ImportPage = routePage(routeLoaders.import, (m) => m.ImportPage);
+const SharesPage = routePage(routeLoaders.shares, (m) => m.SharesPage);
+const DownloadsPage = routePage(routeLoaders.downloads, (m) => m.DownloadsPage);
+const SettingsPage = routePage(routeLoaders.settings, (m) => m.SettingsPage);
+const NotFound = routePage(routeLoaders.notFound, (m) => m.NotFound);
 
 /** Shown for the moment a lazy route's chunk is loading. */
 function RouteFallback() {
@@ -59,19 +77,6 @@ function lazyRoute(Page: ComponentType) {
     </Suspense>
   );
 }
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 30_000,
-      // Always reach fetch: offline, the service worker answers from downloaded data.
-      networkMode: 'always',
-      gcTime: 10 * 60_000,
-      refetchOnWindowFocus: false,
-      retry: (count, error) => !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 2,
-    },
-  },
-});
 
 /** AppShell with the desktop sidebar playlists (it owns its create button) and the add-to-playlist picker host. */
 function ShellWithPlaylists() {
@@ -133,6 +138,7 @@ setUnauthorizedHandler(() => {
   if (window.location.pathname === '/login') return;
   const from = router.state.location;
   queryClient.clear();
+  clearPersistedQueries();
   queryClient.setQueryData(ME_KEY, null);
   void router.navigate('/login', { replace: true, state: { from } });
 });

@@ -7,7 +7,9 @@ from urllib.parse import quote
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
 from pydantic.alias_generators import to_camel
 
-Source = Literal["ytmusic", "youtube", "soundcloud", "spotify"]  # spotify: imported history only, not playable
+# spotify (imported history or catalog tracks) and itunes (Apple catalog tracks) are not playable:
+# clients resolve them first (GET /api/resolve/{id}).
+Source = Literal["ytmusic", "youtube", "soundcloud", "spotify", "itunes"]
 Label = Literal["official", "mixtape", "live", "remix", "sped_up", "slowed", "fan_made", "leak"]
 AlbumKind = Literal["album", "single", "ep", "playlist", "mixtape"]
 

@@ -65,7 +65,7 @@ function TrackRowImpl({
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
-  const downloaded = useIsTrackDownloaded(track.videoId);
+  const downloaded = useIsTrackDownloaded(track);
   const likedNow = useIsLiked(track.id);
   const isLiked = liked ?? likedNow;
 
@@ -112,7 +112,7 @@ function TrackRowImpl({
                 {track.labels.filter((l) => !hideLabels.includes(l)).slice(0, 2).map((l) => (
                   <LabelChip key={l} label={l} />
                 ))}
-                <DownloadedMark videoId={track.videoId} />
+                <DownloadedMark track={track} />
                 <span className="truncate text-caption text-fg-2">{track.artist}</span>
               </span>
             </span>

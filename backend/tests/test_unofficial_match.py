@@ -175,7 +175,7 @@ def test_find_artist_ambiguous_and_down(mb_env):
     assert asyncio.run(run(lambda r: httpx.Response(200, json=amb), "Bob")) is None
     with pytest.raises(mb.MusicBrainzError):
         asyncio.run(run(lambda r: httpx.Response(503), "Down Artist"))
-    assert mb.read_cache("mb:artist:downartist") is None  # failures are not cached
+    assert mb.read_cache(f"mb:artist:v{mb.ARTIST_CACHE_VERSION}:downartist") is None  # failures are not cached
 
 
 def test_image_allowlist_archive_only_as_redirect_hop():

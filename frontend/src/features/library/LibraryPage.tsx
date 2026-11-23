@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useHistory, useLikeIds, usePlaylists, useSavedAlbums, useSavedArtists } from '../../api/queries';
+import { useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { prefetchPlaylist, useHistory, useLikeIds, usePlaylists, useSavedAlbums, useSavedArtists } from '../../api/queries';
 import { useCreatePlaylist } from '../../api/mutations';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
@@ -153,7 +155,7 @@ function NewPlaylistTile({ view }: { view: LibraryView }) {
   );
 }
 
-function renderItem(item: Item, view: LibraryView) {
+function renderItem(item: Item, view: LibraryView, qc: QueryClient) {
   switch (item.kind) {
     case 'playlist': {
       const p = item.data;
@@ -167,6 +169,7 @@ function renderItem(item: Item, view: LibraryView) {
           subtitle={`Playlist · ${pluralSongs(p.trackCount)}`}
           badge={<CollectionDownloadedMark downloadKey={collectionKey('playlist', String(p.id))} />}
           art={<PlaylistArt playlist={p} shape="none" />}
+          onIntent={() => prefetchPlaylist(qc, p.id)}
         />
       );
     }
@@ -212,6 +215,7 @@ function DownloadsArt({ iconSize }: { iconSize: number }) {
 
 /** /library */
 export function LibraryPage() {
+  const qc = useQueryClient();
   const desktop = useIsDesktop();
   const [filter, setFilter] = useState<Filter | null>(null);
   const [sort, setSort] = useState<Sort>('recent');
@@ -342,7 +346,7 @@ export function LibraryPage() {
             {showLiked && likedTile}
             {!filter && downloadsTile}
             {showNew && <NewPlaylistTile view={view} />}
-            {items.map((it) => renderItem(it, view))}
+            {items.map((it) => renderItem(it, view, qc))}
           </div>
         )}
       </div>

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '../../api/client';
+import { clearPersistedQueries } from '../../api/persist';
 import type { User } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
 import { stopConnect } from '../../player/connect';
@@ -45,6 +46,7 @@ export function useLogout() {
       useRecentSearches.getState().clear();
       localStorage.removeItem('bootleg-player-position');
       qc.clear();
+      clearPersistedQueries();
       qc.setQueryData<User | null>(ME_KEY, null);
       void navigate('/login', { replace: true });
     },

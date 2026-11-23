@@ -1,6 +1,6 @@
 // Shared API shapes. Must match docs/API.md and the backend's response models.
 
-export type Source = 'ytmusic' | 'youtube' | 'soundcloud' | 'spotify';
+export type Source = 'ytmusic' | 'youtube' | 'soundcloud' | 'spotify' | 'itunes';
 
 export type Label =
   | 'official'

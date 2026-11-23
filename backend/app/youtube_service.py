@@ -29,7 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from . import attribution
 from . import schemas as s
 from .attribution import Evidence
-from .unofficial_match import Candidate
+from .unofficial_match import Candidate, strip_edition
 from .errors import ApiError
 from .titles import clean_channel, clean_title, detect_labels
 
@@ -680,6 +680,28 @@ def _merge_releases(shown: list[dict[str, Any]], full: list[dict[str, Any]]) -> 
     return merged + [i for i in shown if i.get("browseId") not in ids and _release_key(i) not in keys]
 
 
+def _collapse_editions(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One entry per edition pair: two editions of the same title and year ("Take Care (Deluxe)" and
+    "Take Care (Deluxe Version)") show once, the explicit one when YT says which. A plain title
+    and its deluxe stay separate releases."""
+    def key(item: dict[str, Any]) -> tuple[str, str] | None:
+        title = item.get("title") or ""
+        base = strip_edition(title)
+        return (_norm(base), str(item.get("year") or "")) if base != title.strip() else None
+
+    keep: dict[tuple[str, str], int] = {}
+    out: list[dict[str, Any]] = []
+    for item in items:
+        k = key(item)
+        if k is None or k not in keep:
+            if k is not None:
+                keep[k] = len(out)
+            out.append(item)
+        elif item.get("isExplicit") and not out[keep[k]].get("isExplicit"):
+            out[keep[k]] = item
+    return out
+
+
 def _newest_first(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Stable sort by year, newest first; undated releases last."""
     def key(item: dict[str, Any]) -> int:
@@ -696,7 +718,7 @@ async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str,
     block = block or {}
     shown = block.get("results") or []
     if not block.get("browseId") or not block.get("params"):
-        return _newest_first(shown), False
+        return _newest_first(_collapse_editions(shown)), False
     try:
         full = await _call(
             "Artist albums failed",
@@ -704,7 +726,7 @@ async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str,
         )
     except ExtractionError:
         return _newest_first(shown), True
-    return _newest_first(_merge_releases(shown, full)), False
+    return _newest_first(_collapse_editions(_merge_releases(shown, full))), False
 
 
 async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool]:

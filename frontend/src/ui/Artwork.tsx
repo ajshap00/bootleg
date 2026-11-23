@@ -26,8 +26,53 @@ export interface ArtworkProps {
   priority?: boolean;
 }
 
-/** Srcs that have loaded once: remounted instances (recycled rows, remounts) show them instantly. */
-const loadedSrcs = new Set<string>();
+const LOADED_KEY = 'bootleg-art-loaded';
+const LOADED_CAP = 2000;
+
+function readLoaded(): Set<string> {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(LOADED_KEY) ?? '[]');
+    return new Set(Array.isArray(list) ? list.filter((s): s is string => typeof s === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Srcs that have loaded before, kept across reloads (the browser and service worker caches hold the
+ * bytes): remounts and cold starts paint them at full opacity at once, with no placeholder fade.
+ */
+const loadedSrcs = readLoaded();
+let saveTimer: number | undefined;
+/** Order changed (a known src was used again) since the last save. */
+let reordered = false;
+
+function saveLoaded(): void {
+  window.clearTimeout(saveTimer);
+  saveTimer = undefined;
+  reordered = false;
+  try {
+    localStorage.setItem(LOADED_KEY, JSON.stringify([...loadedSrcs].slice(-LOADED_CAP)));
+  } catch {
+    // Storage full or blocked: the in-memory set still covers this session.
+  }
+}
+
+/** Record `src` as loaded and most recently used, so the cap drops the art nobody looks at. */
+function markLoaded(src: string): void {
+  if (loadedSrcs.delete(src)) {
+    loadedSrcs.add(src);
+    reordered = true;
+    return;
+  }
+  loadedSrcs.add(src);
+  saveTimer ??= window.setTimeout(saveLoaded, 2000);
+}
+
+// The app can be closed or killed in the background before the timer fires.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && (saveTimer !== undefined || reordered)) saveLoaded();
+});
 
 const BUCKETS = [120, 240, 480, 720, 1080];
 
@@ -84,7 +129,7 @@ export function Artwork({
           // Callback ref covers images that finished loading before hydration.
           ref={(el) => {
             if (el?.complete && el.naturalWidth > 0 && src) {
-              loadedSrcs.add(src);
+              markLoaded(src);
               if (loadedSrc !== src) setLoadedSrc(src);
             }
           }}
@@ -92,9 +137,10 @@ export function Artwork({
           alt={alt}
           draggable={false}
           decoding="async"
-          loading={priority ? 'eager' : 'lazy'}
+          // Known images come from cache: fetch them at once rather than after layout.
+          loading={priority || instant ? 'eager' : 'lazy'}
           onLoad={() => {
-            loadedSrcs.add(src);
+            markLoaded(src);
             setLoadedSrc(src);
           }}
           onError={() => setFailedSrc(src)}

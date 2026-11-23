@@ -184,12 +184,13 @@ def is_streaming_album(tape: str, artist: str, album_title: str, album_artist: s
 
 
 def pick_artist(name: str, candidates: list[dict[str, Any]]) -> str | None:
-    """MusicBrainz artist id for `name`: one exact normalized match with score >= 90, else None."""
+    """MusicBrainz artist id for `name`: one exact normalized name match with score >= 90, else one
+    exact alias match ("Kanye West" is an alias of "Ye"), else None."""
     want = norm(name)
-    exact = [
-        c for c in candidates
-        if norm(c.get("name")) == want and int(c.get("score") or 0) >= AMBIGUOUS_SCORE
-    ]
+    strong = [c for c in candidates if int(c.get("score") or 0) >= AMBIGUOUS_SCORE]
+    exact = [c for c in strong if norm(c.get("name")) == want]
+    if not exact:
+        exact = [c for c in strong if any(norm(a) == want for a in c.get("aliases") or [])]
     return exact[0].get("id") if len(exact) == 1 else None
 
 

@@ -276,6 +276,24 @@ export function sameSong(a: Track, b: Track): boolean {
   return artistsOverlap(a, b);
 }
 
+const RECORDING_SLACK = 5;
+
+/**
+ * Stricter `sameSong` for treating one downloaded file as another id's audio: same song name,
+ * overlapping artists, same version flags, duration within 5 s and the same explicit flag when
+ * both are known. Mixtape segments never match (they share their parent video's file).
+ */
+export function sameRecording(a: Track, b: Track): boolean {
+  if (a.segmentStart != null || b.segmentStart != null || a.parentVideoId || b.parentVideoId) return false;
+  if (a.videoId === b.videoId) return true;
+  const ca = coreTitle(a.title);
+  if (!ca || ca !== coreTitle(b.title)) return false;
+  if (a.duration > 0 && b.duration > 0 && Math.abs(a.duration - b.duration) > RECORDING_SLACK) return false;
+  if (typeof a.explicit === 'boolean' && typeof b.explicit === 'boolean' && a.explicit !== b.explicit) return false;
+  if (!sameSet(versionFlags(a), versionFlags(b))) return false;
+  return artistsOverlap(a, b);
+}
+
 /**
  * Score, dedupe and sort. Each group of copies shows its best copy (by `tier`) and ranks by the
  * best score among its copies. Keys in `pinned` (rows already on screen) always keep their row,

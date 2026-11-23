@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Track } from '../../api/types';
+import { coreTitle, sameRecording } from '../search/rank';
 
 export type CollectionKind = 'album' | 'ytplaylist' | 'playlist' | 'mixtape' | 'unofficial';
 
@@ -52,8 +53,43 @@ export function isDownloaded(videoId: string): boolean {
   return useDownloads.getState().tracks[videoId]?.status === 'done';
 }
 
-export function useIsTrackDownloaded(videoId: string): boolean {
-  return useDownloads((s) => s.tracks[videoId]?.status === 'done');
+type IndexState = Pick<DownloadsState, 'collections' | 'tracks'>;
+
+/** Downloaded collections' tracks grouped by song name, rebuilt only when the collections change. */
+let indexFor: Record<string, DownloadedCollection> | null = null;
+let songIndex = new Map<string, Track[]>();
+
+function songsByTitle(collections: Record<string, DownloadedCollection>): Map<string, Track[]> {
+  if (collections === indexFor) return songIndex;
+  const index = new Map<string, Track[]>();
+  for (const c of Object.values(collections)) {
+    for (const t of c.items ?? []) {
+      if (!t || t.segmentStart != null) continue;
+      const key = coreTitle(t.title);
+      if (key) index.set(key, [...(index.get(key) ?? []), t]);
+    }
+  }
+  indexFor = collections;
+  songIndex = index;
+  return index;
+}
+
+/**
+ * The videoId whose audio is on the device for this track: its own, or a downloaded copy of the same
+ * recording under another id (album page vs playlist, music video vs audio, Spotify import). Null when none.
+ */
+export function downloadedIdFor(track: Track, s: IndexState = useDownloads.getState()): string | null {
+  if (s.tracks[track.videoId]?.status === 'done') return track.videoId;
+  const key = coreTitle(track.title);
+  if (!key) return null;
+  const copy = songsByTitle(s.collections)
+    .get(key)
+    ?.find((t) => s.tracks[t.videoId]?.status === 'done' && sameRecording(track, t));
+  return copy?.videoId ?? null;
+}
+
+export function useIsTrackDownloaded(track: Track): boolean {
+  return useDownloads((s) => downloadedIdFor(track, s) !== null);
 }
 
 export interface CollectionProgress {

@@ -1,8 +1,14 @@
 """Search, artist, album, playlist, track, related and lyrics."""
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Awaitable
+from typing import TypeVar
+
 from fastapi import APIRouter, Depends, Query, Request
 
+from .. import catalog_merge as cm
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
 from .. import soundcloud_service as sc
@@ -10,9 +16,11 @@ from .. import unreleased as unreleased_mod
 from .. import youtube_service as yt
 from ..auth import current_user
 from ..cache import TTLCache
-from ..errors import not_found
+from ..errors import ApiError, not_found
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
+log = logging.getLogger("bootleg.catalog")
+T = TypeVar("T")
 
 TEN_MIN = 600
 DEGRADED_TTL = 30  # a search or artist page with a failed/timed-out upstream call is retried soon
@@ -25,6 +33,34 @@ unreleased_cache: TTLCache[s.UnreleasedResults] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
+# Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
+# slower lookup keeps running in the background (filling its caches) and the page is cached briefly.
+# A complete-looking album (YT lists every track it counts) waits only ALBUM_CATALOG_WAIT.
+ALBUM_CATALOG_WAIT = 0.3
+# YT says the album has more tracks than it lists (region blocks): worth waiting for the catalog.
+ALBUM_INCOMPLETE_WAIT = 3.0
+ARTIST_CATALOG_WAIT = 1.5
+_background: set[asyncio.Task] = set()
+
+
+async def _within(seconds: float, task: asyncio.Task[T]) -> tuple[bool, T | None]:
+    """(done, result) of `task` after at most `seconds`; an unfinished task keeps running.
+    A failed task counts as done with no result: recomputing the page soon would cost YouTube calls
+    (this IP is throttled) for a catalog that is down."""
+    try:
+        return True, await asyncio.wait_for(asyncio.shield(task), seconds)
+    except asyncio.TimeoutError:
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never "exception never retrieved"
+        return False, None
+    except Exception as exc:  # noqa: BLE001 - the catalog is optional: the YT page still serves
+        log.info("catalog merge failed: %s", exc)
+        return True, None
+
+
+def _task(coro: Awaitable[T]) -> asyncio.Task[T]:
+    return asyncio.ensure_future(coro)
 
 
 @router.get("/search", response_model=s.SearchResults)
@@ -70,11 +106,33 @@ async def suggest(q: str = Query("")) -> list[str]:
     return await yt.suggest(q) if q else []
 
 
+def _newest_first(albums: list[s.AlbumSummary]) -> list[s.AlbumSummary]:
+    return sorted(albums, key=lambda a: -int(a.year) if (a.year or "").isdigit() else 1)
+
+
+async def _with_catalog_albums(page: s.ArtistPage) -> s.ArtistPage:
+    """Add official studio albums the YT page hides (region blocks: Drake's "Views", Kendrick's
+    "DAMN."), from the catalog. Raises CatalogUnavailable when every provider failed."""
+    shown = [a.title for a in page.albums + page.singles]
+    rows = await cm.artist_catalog(page.name, shown)
+    if not rows:
+        return page
+    added = cm.missing_albums(rows, shown)
+    await cm.remember_artist_page(page, rows, added)
+    return page.model_copy(update={"albums": _newest_first(page.albums + added)}) if added else page
+
+
 async def artist_page(browse_id: str) -> s.ArtistPage:
-    """Cached artist page; one whose full album/singles list failed is retried soon."""
+    """Cached artist page; one whose full album/singles list failed, or whose catalog merge did not
+    finish in time, is retried soon."""
     cached = artist_cache.get(browse_id)
     if cached is None:
         cached, degraded = await yt.artist_with_status(browse_id)
+        # A channel page has no releases; a failed YT grid would make every hidden album look missing.
+        if not degraded and (cached.albums or cached.singles):
+            done, merged = await _within(ARTIST_CATALOG_WAIT, _task(_with_catalog_albums(cached)))
+            cached = merged or cached
+            degraded = not done
         artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded else None)
     return cached
 
@@ -100,7 +158,47 @@ async def album(browse_id: str) -> s.AlbumPage:
     if browse_id.startswith("sc:"):  # a SoundCloud set saved with kind album/ep/single opens here
         sc.sc_id(browse_id)
         return await album_cache.get_or_set(browse_id, lambda: sc.set_page(browse_id))
-    return await album_cache.get_or_set(browse_id, lambda: yt.album(browse_id))
+    cached = album_cache.get(browse_id)
+    if cached is not None:
+        return cached
+    if cm.provider_for(browse_id):  # a catalog-only album (one YT hides) from an artist page
+        try:
+            page = await cm.catalog_album_page(browse_id)
+        except cm.ERRORS as exc:
+            raise ApiError(502, "album catalog unavailable") from exc
+        if page is None:
+            raise not_found("album")
+        album_cache.set(browse_id, page)
+        return page
+    page, complete = await _album_with_catalog(browse_id)
+    album_cache.set(browse_id, page, None if complete else DEGRADED_TTL)
+    return page
+
+
+async def _album_with_catalog(browse_id: str) -> tuple[s.AlbumPage, bool]:
+    """The YT album with the catalog's full tracklist merged in when YT shows fewer tracks.
+    (page, complete): incomplete when the catalog lookup outlived its wait."""
+    early = _task(cm.album_from_map(browse_id))  # cached mapping: runs alongside the YT call
+    try:
+        page = await yt.album(browse_id)
+    except BaseException:
+        early.cancel()
+        raise
+    if page.kind == "playlist":
+        early.cancel()
+        return page, True
+    wait = ALBUM_INCOMPLETE_WAIT if page.track_count > len(page.tracks) else ALBUM_CATALOG_WAIT
+    started = asyncio.get_running_loop().time()
+    done, mapped = await _within(wait, early)
+    if not done:
+        return page, False
+    known, cat = mapped or (True, None)
+    if not known:
+        left = max(ALBUM_CATALOG_WAIT, wait - (asyncio.get_running_loop().time() - started))
+        done, cat = await _within(left, _task(cm.album_for_page(page)))
+        if not done:
+            return page, False
+    return (cm.merge_tracks(page, cat) if cat else page), True
 
 
 @router.get("/ytplaylist/{playlist_id}", response_model=s.AlbumPage)

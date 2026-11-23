@@ -19,13 +19,16 @@ parallel builders never edit the same file.
 
 | Module | Owns | Notes |
 |---|---|---|
-| `config.py` | settings from env (`BOOTLEG_DB`, `BOOTLEG_DATA_DIR`, `BOOTLEG_SECURE_COOKIE`, `BOOTLEG_HOST`, `BOOTLEG_PORT`, `BOOTLEG_FRONTEND_DIST`, `BOOTLEG_WIKI_CONTACT`) | pydantic-settings or plain `os.environ` |
+| `config.py` | settings from env (`BOOTLEG_DB`, `BOOTLEG_DATA_DIR`, `BOOTLEG_SECURE_COOKIE`, `BOOTLEG_HOST`, `BOOTLEG_PORT`, `BOOTLEG_FRONTEND_DIST`, `BOOTLEG_WIKI_CONTACT`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`) | pydantic-settings or plain `os.environ` |
 | `db.py` | engine, `get_session` dependency, `init_db()` | SQLite, WAL mode |
 | `models.py` | all SQLModel tables | single file, schema owner |
 | `schemas.py` | Pydantic response/request models (camelCase aliases) matching `types.ts` | single owner of the wire shapes |
 | `auth.py` | password hashing (argon2), sessions, `current_user` / `admin_user` deps, `/api/auth/*`, `/api/users`, `/api/admin/*` router | |
 | `youtube_service.py` | **only** module importing `ytmusicapi` / `yt_dlp`. search, artist, album, playlist, track, related, lyrics(ytmusic), stream URL resolve, video info (chapters, description), playlist import fetch | returns `schemas` objects; raises `ExtractionError` |
 | `musicbrainz.py` | **only** module calling MusicBrainz: 1 req/1.1 s gate, 503 backoff, `ExternalCache` (SQLite, 7 days) | artist mapping, mixtape release groups with release status, Wikidata id, tracklists |
+| `spotify_catalog.py` | **only** module calling the Spotify Web API (client credentials, `market=US`, 429 backoff, `ExternalCache`) | official albums/tracks, ISRCs; skipped without credentials |
+| `itunes.py` | **only** module calling the Apple iTunes Search/Lookup API (token bucket, `ExternalCache`) | catalog fallback |
+| `catalog_merge.py` | catalog rows merged into YT album/artist pages; catalog-only album pages | rules unit tested |
 | `wikipedia.py` | **only** module calling Wikipedia/Wikidata; runs only when `BOOTLEG_WIKI_CONTACT` is set; `ExternalCache` 7 days | mixtape titles from the artist's discography article (cross-reference for unofficial releases) |
 | `unofficial_match.py` | pure matching rules for unofficial tapes (full video, per track, official-title filter) | unit tested |
 | `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |

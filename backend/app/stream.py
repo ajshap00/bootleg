@@ -33,7 +33,8 @@ EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
 # them stale at birth. A 403 still triggers a re-resolve.
 SC_EXPIRY_MARGIN = 20
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
-IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com", "genius.com")
+IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com", "genius.com",
+                     "scdn.co", "mzstatic.com")
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
 IMG_REDIRECT_ONLY_SUFFIXES = ("archive.org",)
 IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
@@ -366,9 +367,20 @@ async def _resolve_range(request: Request, video_id: str, header: str | None) ->
     return f"bytes={max(total - suffix, 0)}-{total - 1}"
 
 
+async def _audio_id(video_id: str) -> str:
+    """Resolve-on-play ids (`spotify:`, `itunes:`) stand for their playable match, so a download or
+    a client that skipped the resolve still gets audio (cached under the catalog id)."""
+    if video_id.startswith(("spotify:", "itunes:")):
+        from .routers.imports import resolve_track  # imports pulls in routers; resolve lazily
+
+        video_id = (await resolve_track(video_id)).video_id
+    _check_id(video_id)
+    return video_id
+
+
 @router.api_route("/stream/{video_id}", methods=["GET", "HEAD"])
 async def stream_audio(video_id: str, request: Request) -> Response:
-    _check_id(video_id)
+    video_id = await _audio_id(video_id)
     video_id = await _playable_id(video_id)
     # SoundCloud: HLS renditions are assembled into a cached file (sc_stream); progressive MP3
     # falls through to the same relay as YouTube audio.
@@ -440,7 +452,7 @@ def _check_id(video_id: str) -> None:
 @router.post("/stream/{video_id}/prepare")
 async def prepare(video_id: str, request: Request) -> dict[str, bool | float | None]:
     """Resolve ahead of playback. `loudnessDb` feeds the player's volume leveling (null = unknown)."""
-    _check_id(video_id)
+    video_id = await _audio_id(video_id)
     video_id = await _playable_id(video_id)
     if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
         await sc_stream.prepare(video_id)
@@ -603,4 +615,5 @@ async def playlist_cover(file: str) -> Response:
     path: Path = settings.covers_dir / file
     if not path.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=604800"})
+    # Each upload gets a new random file name, so a name never changes content.
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})

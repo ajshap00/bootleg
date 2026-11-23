@@ -2,7 +2,7 @@ import type { Track } from '../../api/types';
 import { isOffline } from '../../api/connectivity';
 import { usePlayerStore } from '../../player/store';
 import { toast } from '../../ui/toast';
-import { collectionKey, isDownloaded, useDownloads } from './store';
+import { collectionKey, downloadedIdFor, isDownloaded, useDownloads } from './store';
 import type { CollectionKind, DownloadedCollection, TrackDownload } from './store';
 
 // Cache names shared with the service worker (frontend/sw/sw.js).
@@ -289,15 +289,43 @@ let lastGuardToast = 0;
 function guardOfflinePlayback(): void {
   usePlayerStore.subscribe((s, prev) => {
     if (s.loadToken === prev.loadToken || !s.current || !isOffline()) return;
-    if (isDownloaded(s.current.track.videoId)) return;
+    if (downloadedIdFor(s.current.track)) return;
     const title = s.current.track.title;
-    const next = s.queue.slice(s.index + 1).find((i) => isDownloaded(i.track.videoId));
+    const next = s.queue.slice(s.index + 1).find((i) => downloadedIdFor(i.track));
     if (Date.now() - lastGuardToast > 3000) {
       lastGuardToast = Date.now();
       toast(next ? `You're offline: "${title}" isn't downloaded, skipped` : `You're offline: "${title}" isn't downloaded`);
     }
     if (next) s.playItem(next.uid);
     else s.pause();
+  });
+}
+
+/** Tracks in a kept collection JSON: `tracks` (album, YT playlist, mixtape, unofficial) or `entries[].track` (playlist). */
+function tracksOfJson(json: unknown): Track[] {
+  const j = json as { tracks?: unknown; entries?: { track?: Track }[] } | null;
+  if (Array.isArray(j?.tracks)) return j.tracks as Track[];
+  if (Array.isArray(j?.entries)) return j.entries.map((e) => e.track).filter((t): t is Track => !!t);
+  return [];
+}
+
+/** Older saves have no `items`: rebuild them once from the collection JSON kept in the data cache. */
+async function backfillItems(): Promise<void> {
+  const missing = Object.values(useDownloads.getState().collections).filter((c) => !c.items);
+  if (!missing.length) return;
+  const data = await caches.open(DATA);
+  const found: Record<string, Track[]> = {};
+  for (const c of missing) {
+    const res = await data.match(c.apiPath).catch(() => undefined);
+    const tracks = res ? tracksOfJson(await res.json().catch(() => null)) : [];
+    const items = c.videoIds.map((id) => tracks.find((t) => t.videoId === id)).filter((t): t is Track => !!t);
+    if (items.length) found[c.key] = items;
+  }
+  if (!Object.keys(found).length) return;
+  useDownloads.setState((s) => {
+    const collections = { ...s.collections };
+    for (const [key, items] of Object.entries(found)) if (collections[key]) collections[key] = { ...collections[key], items };
+    return { collections };
   });
 }
 
@@ -325,6 +353,7 @@ export async function initDownloads(): Promise<void> {
     }
   }
   useDownloads.setState({ collections: nextCollections, tracks: nextTracks });
+  await backfillItems().catch(() => undefined);
 
   // Orphans: files no collection references (a removal interrupted by closing the app).
   const audio = await caches.open(AUDIO);

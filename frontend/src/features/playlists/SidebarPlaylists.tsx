@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router';
-import { usePlaylists } from '../../api/queries';
+import { useQueryClient } from '@tanstack/react-query';
+import { prefetchPlaylist, usePlaylists } from '../../api/queries';
 import { Skeleton } from '../../ui/Skeleton';
 import { cn } from '../../ui/cn';
 import { pluralSongs } from '../album/format';
@@ -12,6 +13,7 @@ const ROW = 'flex min-h-11 items-center gap-3 rounded-sm px-2 py-1 transition-[b
 
 /** Desktop sidebar section: header with "+" and one compact row per playlist. */
 export function SidebarPlaylists({ className }: { className?: string }) {
+  const qc = useQueryClient();
   const { data, isPending } = usePlaylists();
   return (
     <section className={cn('flex min-h-0 flex-col', className)} aria-label="Playlists">
@@ -47,6 +49,8 @@ export function SidebarPlaylists({ className }: { className?: string }) {
             <NavLink
               key={p.id}
               to={`/playlist/${p.id}`}
+              onPointerEnter={() => prefetchPlaylist(qc, p.id)}
+              onPointerDown={() => prefetchPlaylist(qc, p.id)}
               className={({ isActive }) => cn(ROW, isActive ? 'bg-white/10 text-fg' : 'text-fg-2 hover:bg-white/5 hover:text-fg')}
             >
               {body}

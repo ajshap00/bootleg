@@ -31,9 +31,14 @@ exactly those shapes (camelCase JSON keys).
   (see "SoundCloud" below). Clients URL-encode ids in paths (`sc%3A123`).
 - imported Spotify track: `id = videoId = "spotify:<Spotify track id>"` (or `"spotify:h:<16 hex>"`, a
   hash of normalized `artist|title`, when the export has no track URI: Account-data rows and local
-  files), `source: "spotify"`, no artwork, `duration` = longest imported play. Not playable: clients
-  call `GET /api/spotify-track/{id}/resolve` and play the returned Track instead (see "Spotify
-  listening history" below). `Source = "ytmusic" | "youtube" | "soundcloud" | "spotify"`.
+  files), `source: "spotify"`, no artwork, `duration` = longest imported play.
+- catalog track (an album track YT Music hides, see "Official catalog"): `id = videoId =
+  "spotify:<Spotify track id>"` (`source: "spotify"`) or `"itunes:<Apple track id>"` (`source: "itunes"`,
+  the Apple fallback), with title, artist, album, duration, artwork and explicit flag from the catalog.
+- `spotify:` and `itunes:` tracks are resolve-on-play: not playable as such. Clients call
+  `GET /api/resolve/{id}` and play the returned Track instead (see "Spotify listening history" below).
+  `/api/stream/{id}` and `/prepare` accept these ids too and serve the match (so downloads work; the
+  audio is cached under the catalog id). `Source = "ytmusic" | "youtube" | "soundcloud" | "spotify" | "itunes"`.
 - mixtape segment: `id = "<parentVideoId>@<segmentStart as integer seconds>"`,
   `videoId = parentVideoId`, `segmentStart`/`segmentEnd` set. The parent may be a SoundCloud
   id (`sc:123@190`).
@@ -74,7 +79,7 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | GET | /api/search/suggest?q= | `string[]` |
 | GET | /api/artist/{browseId} | `ArtistPage` (`unreleased` is always `[]` since 2026-11-23: use the endpoint below) |
 | GET | /api/artist/{browseId}/unreleased | `UnreleasedResults` `{tracks: Track[], degraded: bool}` (see "Artist unreleased") |
-| GET | /api/album/{browseId} | `AlbumPage` (a `sc:<setId>` id returns that SoundCloud set, so a saved set opens) |
+| GET | /api/album/{browseId} | `AlbumPage` (a `sc:<setId>` id returns that SoundCloud set, so a saved set opens; `spotify:<albumId>` / `itunes:<collectionId>` returns a catalog-only album, see "Official catalog") |
 | GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`; a `sc:<setId>` id returns that SoundCloud set, kind from its `set_type`: album/ep/single, else playlist) |
 | GET | /api/track/{videoId} | `Track` (SoundCloud ids: from api-v2) |
 | GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay. SoundCloud ids: SoundCloud's related tracks) |
@@ -95,6 +100,52 @@ of the page's first ~10 that the full list omits (YT's grid can drop one, e.g. J
 Only"; a page item whose normalized title + year is already in the grid is not added), and sorts
 each list newest first (stable; undated last). An artist page whose full list failed shows the
 first ~10 and is cached 30 s only.
+
+### Official catalog (`backend/app/spotify_catalog.py`, `itunes.py`, `catalog_merge.py`)
+YT Music hides region-blocked tracks and albums (J. Cole's "4 Your Eyez Only" showed 1 of 10 tracks;
+Drake's "Views" and Kendrick Lamar's "DAMN." were missing from their artist pages). The Spotify Web API
+is the official catalog, the Apple iTunes Search/Lookup API the fallback when Spotify fails, is not
+configured or has no match. Audio still comes from YouTube / SoundCloud.
+- Spotify: client credentials from `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET` (env or `backend/.env`;
+  missing = Spotify skipped). Token cached until expiry, refreshed on 401; `market=US`; 429 waits for
+  `Retry-After` (up to 3 s, once), a longer one pauses Spotify until then. Development-mode limits:
+  `limit` ≤ 10 (artist albums are paged), no batch track endpoint, album track items have no ISRC.
+- Apple: `country=US`, keyless, generic User-Agent, token bucket (burst 8, 20/min), 403/429 pause it.
+- Cached in `ExternalCache`: albums and tracks 30 days, artist album lists 1 day, artist ids 30 days,
+  YT album → catalog album mapping 1 day (`catmap:<browseId>`). Failures are never cached.
+- Artist: candidates are catalog artists whose name normalizes equal to YT's; one is accepted only
+  when its releases share a title with the YT page ("Drake" matches five Apple artists).
+- Album pages (`GET /api/album/{MPREb_…}`): when the catalog album (same title, editions and subtitles
+  allowed, year ±1, explicit unless YT shows the clean edition) has more tracks than YT shows, the page
+  lists the catalog's tracks in disc/track order. A catalog track YT has (title similarity ≥ 0.85) is
+  YT's track; the others are catalog tracks; YT tracks the catalog lacks stay at the end. `trackCount`
+  and `duration` are recomputed. Pairing matches exact titles first; numbered parts must agree ("Pt. 1"
+  never takes "Pt. 2"); a page none of whose tracks pair is left unchanged (wrong album). The mapping
+  lookup runs alongside the YT call; after YT answers the catalog may take at most 0.3 s more, or 3 s
+  when YT's `trackCount` exceeds the tracks it lists (a region-blocked album). Slower: the YT-only page
+  is served, cached 30 s, and the lookup finishes in the background (an artist page visit also fills
+  the mapping for every album it lists).
+- Artist pages: catalog albums the page does not show are added to `albums` (newest first,
+  `browseId` `spotify:<albumId>` or `itunes:<collectionId>`): kind album with ≥ 5 tracks only (no
+  singles, EPs or compilations; Spotify `appears_on` is not requested, Apple rows credited to another
+  artist id are dropped), not matching any shown album/single title (equal, equal without a bracketed
+  edition, or one title extending the other by a non-edition, non-sequel subtitle; "DAMN." is not
+  "DAMN. COLLECTORS EDITION.", "Tha Carter" is not "Tha Carter III"), twins collapsed (explicit first). Skipped for channel pages and when YT's full
+  list failed. The catalog may add 1.5 s after YT; slower merges finish in the background (page cached
+  30 s). The Singles row is not filled from the catalog.
+- Catalog-only album pages: every track is a catalog track; `artistId` is the artist page that listed it.
+  A provider failure answers 502.
+- `GET /api/resolve/{id}` (`spotify:` or `itunes:`): `itunes:` → Apple track metadata (album cache, else
+  `lookup?id=`); `spotify:<id>` listed on an album page → `GET /v1/tracks/{id}` for its ISRC (once,
+  cached 30 days); an imported `spotify:` track → its imported title/artist (unchanged); else a Spotify
+  lookup. Then the playlist-import matcher (`match_row`, full cascade, ISRC search first when known,
+  duration scored). Among the match and its alternatives scoring ≥ 0.7, the cleanest upload wins: fewest
+  title words (before a " | channel" tag) that are neither the song, its artists nor upload noise
+  (official, audio, video, lyrics, visualizer, HQ...), so "Change (Official Audio)" beats
+  "Change [Dance Freestyle]" and "(432hz)" edits. None ≥ 0.7: 404. `/api/spotify-track/{id}/resolve` is the same for
+  `spotify:` ids (older clients).
+- Edition twins on YT artist pages: two bracketed editions of one title and year ("Take Care (Deluxe)"
+  and "Take Care (Deluxe Version)") show once (the explicit one when YT says which).
 
 ### Speed contract (2026-11-22)
 - `GET /api/search?q=` answers from YT Music only (mixed, songs, albums, artists, videos), each
@@ -259,9 +310,10 @@ that calls them).
   `Bootleg/1.0 ( self-hosted )` with no personal data.
 - Persistent cache in SQLite table `ExternalCache(key, value_json, fetched_at)`. TTL 7 days,
   empty results included.
-- Artist mapping: MusicBrainz artist search by name. Accept only an exact normalized name
-  match with score >= 90, and only when no other candidate also matches exactly at >= 90
-  (ambiguous names return `[]`).
+- Artist mapping: MusicBrainz artist search by name or alias (`artist:"X" OR alias:"X"`, cache key
+  `mb:artist:v2:`). Accept only an exact normalized name match with score >= 90, and only when no
+  other candidate also matches exactly at >= 90; with no name match, one exact alias match at >= 90
+  ("Kanye West" is an alias of "Ye"). Ambiguous names return `[]`.
 - List: browse `release?artist=<mbid>&type=mixtape/street&inc=release-groups` (paged) and
   group the releases by release group, keeping each release's status (Official, Promotion,
   Withdrawn, Bootleg, or none). Cache key `mb:mixtapes:v2:<mbid>`.
@@ -499,7 +551,8 @@ drill-down lists are complete (genre tracks: top 100).
 | POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
 | POST | /api/import/spotify-history | multipart `files` (one or more history JSON files, or the export `.zip`) | `SpotifyHistoryImport` |
 | DELETE | /api/import/spotify-history | – | `{removed: number}` (deletes this user's imported plays only) |
-| GET | /api/spotify-track/{id}/resolve | – | `Track` (playable) or 404 `no playable match found` |
+| GET | /api/resolve/{id} | – | `Track` (playable) or 404 `no playable match found` / `unknown track` (`spotify:` and `itunes:` ids, see "Official catalog") |
+| GET | /api/spotify-track/{id}/resolve | – | same as `/api/resolve/{id}` for `spotify:` ids |
 
 #### Spotify listening history (`backend/app/spotify_history.py`)
 Spotify privacy-data downloads become real play history (stats, history list) with the original

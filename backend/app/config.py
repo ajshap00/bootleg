@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -37,6 +37,8 @@ class Settings:
     port: int
     frontend_dist: Path
     wiki_contact: str
+    spotify_client_id: str = ""
+    spotify_client_secret: str = field(default="", repr=False)  # never logged
 
     @property
     def covers_dir(self) -> Path:
@@ -56,6 +58,8 @@ def load_settings() -> Settings:
         port=int(os.environ.get("BOOTLEG_PORT", "8000")),
         frontend_dist=Path(dist).resolve(),
         wiki_contact=os.environ.get("BOOTLEG_WIKI_CONTACT", "").strip(),
+        spotify_client_id=os.environ.get("SPOTIFY_CLIENT_ID", "").strip(),
+        spotify_client_secret=os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip(),
     )
 
 

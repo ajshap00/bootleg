@@ -47,7 +47,7 @@ function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
             <ExplicitBadge explicit={track.explicit} />
           </span>
           <span className="flex min-w-0 items-center gap-1.5">
-            <DownloadedMark videoId={track.videoId} />
+            <DownloadedMark track={track} />
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </span>

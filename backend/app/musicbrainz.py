@@ -87,13 +87,22 @@ async def _cached(key: str, make: Callable[[], Awaitable[Any]]) -> Any:
 
 # ---------------------------------------------------------------- public API
 
+ARTIST_CACHE_VERSION = 2
+
+
 async def find_artist(client: httpx.AsyncClient, name: str) -> str | None:
+    """MBID for an artist name. Aliases count, so a name the artist no longer goes by still finds
+    them ("Kanye West" is listed as "Ye")."""
     async def make() -> list[dict[str, Any]]:
         safe = name.replace("\\", " ").replace('"', " ")
-        data = await _fetch(client, "artist", {"query": f'artist:"{safe}"', "limit": 10})
-        return [{"id": a.get("id"), "name": a.get("name"), "score": a.get("score")} for a in data.get("artists", [])]
+        data = await _fetch(client, "artist", {"query": f'artist:"{safe}" OR alias:"{safe}"', "limit": 10})
+        return [
+            {"id": a.get("id"), "name": a.get("name"), "score": a.get("score"),
+             "aliases": [x.get("name") for x in a.get("aliases") or [] if x.get("name")]}
+            for a in data.get("artists", [])
+        ]
 
-    cands = await _cached(f"mb:artist:{um.norm(name)}", make)
+    cands = await _cached(f"mb:artist:v{ARTIST_CACHE_VERSION}:{um.norm(name)}", make)
     return um.pick_artist(name, cands)
 
 

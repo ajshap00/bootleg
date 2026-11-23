@@ -1,10 +1,11 @@
+import type { Track } from '../../api/types';
 import { Icon } from '../../ui/Icons';
 import { useCollectionState, useFailedCount, useIsTrackDownloaded, useTrackFailed } from './store';
 
-/** Small accent "downloaded" dot for song rows, before the artist line. A red alert dot replaces it when the download failed. Renders nothing otherwise. */
-export function DownloadedMark({ videoId }: { videoId: string }) {
-  const done = useIsTrackDownloaded(videoId);
-  const failed = useTrackFailed(videoId);
+/** Small accent "downloaded" dot for song rows, before the artist line. Counts a downloaded copy of the same recording under another id. A red alert dot replaces it when this id's download failed. Renders nothing otherwise. */
+export function DownloadedMark({ track }: { track: Track }) {
+  const done = useIsTrackDownloaded(track);
+  const failed = useTrackFailed(track.videoId);
   if (failed) {
     return (
       <span
