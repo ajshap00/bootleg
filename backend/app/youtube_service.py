@@ -258,6 +258,12 @@ def _album_summary(item: dict[str, Any], default_artist: str = "", kind: str | N
 def _artist_summary(item: dict[str, Any]) -> s.ArtistSummary | None:
     browse_id = item.get("browseId")
     name = item.get("artist") or item.get("title") or item.get("name")
+    # The "Top result" artist card carries its id and name only inside `artists`.
+    if not browse_id or not name:
+        arts = _artists(item)
+        if arts:
+            browse_id = browse_id or arts[0].get("id")
+            name = name or arts[0]["name"]
     if not browse_id or not name:
         return None
     return s.ArtistSummary(
@@ -337,11 +343,22 @@ def _top_result(items: list[dict[str, Any]], songs: list[s.Track]) -> s.TopResul
     return None
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower().replace("&", "and").replace("$", "s"))
+
+
+def _merge(primary: list[Any], extra: list[Any], key) -> list[Any]:
+    seen = {key(x) for x in primary}
+    return primary + [x for x in extra if key(x) not in seen and not seen.add(key(x))]
+
+
 async def search(query: str) -> s.SearchResults:
-    mixed, songs_raw, yt_raw = await asyncio.gather(
+    mixed, songs_raw, yt_raw, albums_raw, artists_raw = await asyncio.gather(
         _call("YT Music search failed", _ytm_search_blocking, query, None),
         _call("YT Music song search failed", _ytm_search_blocking, query, "songs"),
         _call("YouTube search failed", _ytdlp_search_blocking, query, 20),
+        _call("YT Music album search failed", _ytm_search_blocking, query, "albums"),
+        _call("YT Music artist search failed", _ytm_search_blocking, query, "artists"),
         return_exceptions=True,
     )
     if all(isinstance(r, Exception) for r in (mixed, songs_raw, yt_raw)):
@@ -365,9 +382,22 @@ async def search(query: str) -> s.SearchResults:
             artists.append(ar)
         elif rtype == "playlist" and (p := _playlist_summary(item)):
             playlists.append(p)
+    # The mixed search returns only ~3 albums and few artists; the filtered searches fill them out.
+    if not isinstance(artists_raw, Exception):
+        filtered = [a for a in (_artist_summary(i) for i in artists_raw) if a]
+        artists = _merge(filtered[:1], _merge(artists, filtered[1:], lambda a: a.browse_id), lambda a: a.browse_id)
+    if not isinstance(albums_raw, Exception):
+        albums = _merge(albums, [a for a in (_album_summary(i) for i in albums_raw) if a], lambda a: a.browse_id)
+    top = _top_result(mixed_items, songs)
+    # Searching an artist's name should open with that artist, whatever YT Music ranked first.
+    match = next((a for a in artists if _norm(a.name) == _norm(query)), None)
+    if match and not (top and top.type == "artist"):
+        top = s.TopResult(type="artist", artist=match)
+    if top is None and artists and _norm(query) in _norm(artists[0].name):
+        top = s.TopResult(type="artist", artist=artists[0])
     return s.SearchResults(
         query=query,
-        top=_top_result(mixed_items, songs),
+        top=top,
         songs=songs,
         albums=albums,
         artists=artists,
