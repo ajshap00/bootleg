@@ -16,7 +16,8 @@ import { cn } from '../../ui/cn';
 import { TrackRow } from '../tracks';
 import { formatListening } from './format';
 
-const RANGES = [7, 30, 90] as const;
+const RANGES = [7, 30, 90, 180, 365] as const;
+const RANGE_LABEL: Record<(typeof RANGES)[number], string> = { 7: '1W', 30: '1M', 90: '3M', 180: '6M', 365: '1Y' };
 type Range = (typeof RANGES)[number];
 
 function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
@@ -30,10 +31,11 @@ function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) =
             key={r}
             role="radio"
             aria-checked={on}
+            aria-label={`Last ${r} days`}
             pressScale={0.95}
             onClick={() => onChange(r)}
             className={cn(
-              'relative min-h-11 min-w-16 rounded-full px-4 text-caption font-semibold transition-colors',
+              'relative min-h-11 min-w-12 rounded-full px-3 text-caption font-semibold transition-colors',
               on ? 'text-on-accent' : 'text-fg-2 hover:text-fg',
             )}
           >
@@ -44,7 +46,7 @@ function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) =
                 transition={reduce ? { duration: 0 } : springs.snappy}
               />
             )}
-            <span className="relative">{r} days</span>
+            <span className="relative">{RANGE_LABEL[r]}</span>
           </Pressable>
         );
       })}
