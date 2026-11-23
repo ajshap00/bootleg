@@ -49,7 +49,13 @@ export function SettingsPage() {
   const setLeveling = usePlayerStore((s) => s.setLeveling);
   const eqOn = useEq((s) => s.enabled);
   // iOS ignores element volume: leveling needs the Web Audio graph, which only the experimental EQ starts there.
-  const levelingNote = isIOS() && !eqOn ? ' On this device it needs the experimental equalizer turned on.' : '';
+  const levelingDetail = !leveling
+    ? 'Evens out loudness between songs.'
+    : isIOS() && !eqOn
+      ? 'Not working on iPhone yet: also turn on Equalizer (Experimental) below. That can stop playback in the background.'
+      : eqOn
+        ? 'On: turns loud songs down and lifts quiet ones.'
+        : 'On: turns loud songs down. To also lift quiet songs, turn on the Equalizer below (Flat is fine).';
   const user = me.data;
 
   return (
@@ -76,7 +82,7 @@ export function SettingsPage() {
         <Row label="Autoplay related songs" detail="Keep playing similar music when the queue ends.">
           <Toggle label="Autoplay related songs" checked={autoplay} onChange={setAutoplay} />
         </Row>
-        <Row label="Volume leveling" detail={`Evens out loudness between songs.${levelingNote}`}>
+        <Row label="Volume leveling" detail={levelingDetail}>
           <Toggle label="Volume leveling" checked={leveling} onChange={setLeveling} />
         </Row>
         <div className={`px-4 py-2 ${INSET_DIVIDER}`}>
