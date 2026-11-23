@@ -104,7 +104,7 @@ export function SearchPage() {
         Search
       </h1>
 
-      <div className="sticky top-[var(--safe-top)] z-10 -mx-4 bg-bg px-4 pt-2 pb-3 lg:top-0 lg:-mx-8 lg:px-8">
+      <div className="glass sticky top-[var(--safe-top)] z-10 -mx-4 px-4 pt-2 pb-3 lg:top-0 lg:-mx-8 lg:px-8">
         <form
           role="search"
           onSubmit={(e) => {
@@ -113,7 +113,7 @@ export function SearchPage() {
           }}
           className="relative"
         >
-          <div className="flex h-14 items-center gap-3 rounded-full bg-surface-high px-5 ring-1 ring-transparent transition-shadow focus-within:ring-accent lg:h-12">
+          <div className="flex h-14 items-center gap-3 rounded-full bg-white/8 px-5 ring-1 ring-white/10 transition-shadow focus-within:ring-accent lg:h-12">
             <Icon name="search" size={22} className="shrink-0 text-fg-2" />
             <input
               ref={inputRef}
@@ -194,7 +194,7 @@ export function SearchPage() {
           title="You're offline"
           description="Search needs a connection. Your downloaded music is in your Library."
           action={
-            <PressableLink to="/library/downloads" className="inline-flex min-h-11 items-center rounded-full bg-fg px-6 text-body font-semibold text-bg">
+            <PressableLink to="/library/downloads" className="fill-solid inline-flex min-h-11 items-center rounded-full px-6 text-body font-semibold">
               Go to Downloads
             </PressableLink>
           }

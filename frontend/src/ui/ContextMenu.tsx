@@ -175,7 +175,7 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
               />
               <motion.div
                 role="menu"
-                className="fixed z-menu origin-top-left rounded-md border border-line-strong bg-surface-high p-1.5 shadow-[0_16px_48px_rgb(0_0_0/0.55)]"
+                className="glass-float fixed z-menu origin-top-left rounded-md border p-1.5"
                 style={{ left: pos.left, top: pos.top, width: MENU_W }}
                 initial={{ opacity: 0, scale: 0.94 }}
                 animate={{ opacity: 1, scale: 1, transition: springs.snappy }}

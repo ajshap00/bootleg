@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
+import { AmbientWash } from '../player/ArtworkBackdrop';
 import { ToastHost } from '../ui/ToastHost';
 import { PageTransition } from './PageTransition';
 import { PlayerSlot } from './PlayerSlot';
@@ -33,7 +34,8 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
     : `calc(var(--tabbar-h) + var(--safe-bottom) + ${playerVisible ? 'var(--mini-player-h)' : '0px'})`;
 
   return (
-    <div className="min-h-dvh bg-bg" style={{ '--chrome-bottom': chromeBottom } as React.CSSProperties}>
+    <div className="min-h-dvh" style={{ '--chrome-bottom': chromeBottom } as React.CSSProperties}>
+      <AmbientWash />
       {desktop ? (
         <Sidebar playlists={sidebarPlaylists} onCreatePlaylist={onCreatePlaylist} />
       ) : (

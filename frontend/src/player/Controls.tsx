@@ -22,7 +22,7 @@ export function PlayPauseButton({ size = 'md', className }: { size?: 'sm' | 'md'
       onClick={() => usePlayerStore.getState().toggle()}
       className={cn(
         'relative inline-flex shrink-0 items-center justify-center rounded-full disabled:opacity-40',
-        size === 'sm' ? 'text-fg' : 'bg-fg text-bg',
+        size === 'sm' ? 'text-fg' : 'fill-play',
         dim,
         className,
       )}

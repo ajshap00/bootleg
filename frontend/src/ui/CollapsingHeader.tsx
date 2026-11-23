@@ -57,11 +57,11 @@ export function CollapsingHeader({
       >
         <motion.div
           aria-hidden="true"
-          className="absolute inset-0 border-b border-line bg-surface"
+          className="glass absolute inset-0 border-b border-[var(--glass-edge)]"
           style={{ opacity: barBg }}
         />
         <div className="relative z-10 flex size-11 items-center justify-center">
-          {onBack && <IconButton icon="chevron-left" label="Back" variant="filled" onClick={onBack} className="bg-black/35" />}
+          {onBack && <IconButton icon="chevron-left" label="Back" variant="filled" onClick={onBack} />}
         </div>
         <motion.p
           className="relative z-10 min-w-0 flex-1 truncate text-center text-sub font-bold text-fg"

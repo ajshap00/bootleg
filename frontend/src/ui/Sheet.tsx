@@ -55,7 +55,7 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
       {open && (
         <div className="fixed inset-0 z-sheet flex items-end justify-center" role="presentation">
           <motion.div
-            className="absolute inset-0 bg-black/60"
+            className="absolute inset-0 bg-black/50"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -67,7 +67,7 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
             aria-modal="true"
             aria-label={title}
             className={cn(
-              'relative flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-xl border border-b-0 border-line bg-elevated shadow-[0_-12px_48px_rgb(0_0_0/0.5)]',
+              'glass-float relative flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-xl border border-b-0',
               className,
             )}
             variants={sheetVariants(reduce)}

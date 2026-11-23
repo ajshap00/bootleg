@@ -18,7 +18,7 @@ export interface SidebarProps {
 function Wordmark() {
   return (
     <div className="flex items-center gap-2.5 px-3 pt-6 pb-5">
-      <div className="flex size-8 items-center justify-center rounded-[10px] bg-accent text-on-accent">
+      <div className="fill-accent flex size-8 items-center justify-center rounded-[10px]">
         <Icon name="play" size={16} />
       </div>
       <span className="text-heading font-extrabold text-fg">Bootleg</span>
@@ -30,7 +30,7 @@ function Wordmark() {
 export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
   const { pathname } = useLocation();
   return (
-    <aside className="fixed top-0 bottom-[var(--player-bar-h)] left-0 z-nav flex w-[var(--sidebar-w)] flex-col border-r border-line bg-elevated px-3">
+    <aside className="fixed top-0 bottom-[var(--player-bar-h)] left-0 z-nav glass-panel flex w-[var(--sidebar-w)] flex-col border-r border-line px-3">
       <Wordmark />
       <nav aria-label="Primary">
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
@@ -41,7 +41,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
                 {active && (
                   <motion.span
                     layoutId="sidebar-active"
-                    className="absolute inset-0 rounded-sm bg-surface-high"
+                    className="fill-glass absolute inset-0 rounded-sm"
                     transition={springs.smooth}
                   />
                 )}

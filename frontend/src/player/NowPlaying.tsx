@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue } from 'motion/react';
 import type { PanInfo } from 'motion/react';
-import { ambient, fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
+import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { LabelChip } from '../ui/LabelChip';
@@ -12,7 +12,7 @@ import { Sheet } from '../ui/Sheet';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
 import { pickerStore } from '../features/playlists/pickerStore';
-import { useArtworkColors } from './color';
+import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
 import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
@@ -39,29 +39,10 @@ function layerStyle(c: ArtworkColors): React.CSSProperties {
   };
 }
 
-/** Two stacked gradient layers; a new artwork fades the other layer in, so only opacity animates. */
 function GradientBackground() {
-  const colors = useArtworkColors((s) => s.colors);
-  const reduce = useIsReducedMotion();
-  const [state, setState] = useState(() => ({ layers: [colors, colors] as ArtworkColors[], front: 0, key: colors.key }));
-  if (state.key !== colors.key) {
-    const back = 1 - state.front;
-    const layers = state.layers.slice();
-    layers[back] = colors;
-    setState({ layers, front: back, key: colors.key });
-  }
   return (
     <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-bg">
-      {state.layers.map((c, i) => (
-        <motion.div
-          key={i}
-          className="absolute inset-0"
-          style={layerStyle(c)}
-          initial={false}
-          animate={{ opacity: state.front === i ? 1 : 0 }}
-          transition={reduce ? fadeFast : ambient}
-        />
-      ))}
+      <ArtworkCrossfade layerStyle={layerStyle} />
       <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-bg/70" />
     </div>
   );

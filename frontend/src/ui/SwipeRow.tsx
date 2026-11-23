@@ -16,7 +16,7 @@ export interface SwipeRowProps {
   tone?: 'accent' | 'danger';
   /** Px of travel that commits the action. */
   threshold?: number;
-  /** Foreground fill; must be opaque so the action layer stays hidden at rest. */
+  /** Extra foreground classes. Without a bg class the row is see-through at rest and opaque (--bg) while displaced. */
   className?: string;
   disabled?: boolean;
 }
@@ -39,6 +39,8 @@ export function SwipeRow({
   const [armed, setArmed] = useState(false);
   const armedRef = useRef(false);
   const draggedRef = useRef(false);
+  // Opaque only while moved, so rows at rest show the ambient wash behind them.
+  const [moving, setMoving] = useState(false);
 
   const reveal = useTransform(x, [-threshold, -threshold * 0.3, 0], [1, 0.5, 0]);
   const iconScale = useTransform(x, [-threshold * 1.4, -threshold, -threshold * 0.4, 0], [1.1, 1, 0.7, 0.5]);
@@ -58,7 +60,7 @@ export function SwipeRow({
       onCommit();
       if (!reduce) navigator.vibrate?.(14);
     }
-    animate(x, 0, reduce ? { duration: 0.15 } : springs.bouncy);
+    void animate(x, 0, reduce ? { duration: 0.15 } : springs.bouncy).then(() => setMoving(false));
     // Mouse/trackpad drags fire a click on release; swallow it, then re-arm next tick.
     setTimeout(() => {
       draggedRef.current = false;
@@ -94,7 +96,7 @@ export function SwipeRow({
         </motion.div>
       </motion.div>
       <motion.div
-        className={cn('relative bg-bg', className)}
+        className={cn('relative', moving && 'bg-bg', className)}
         style={{ x }}
         drag="x"
         dragDirectionLock
@@ -103,6 +105,7 @@ export function SwipeRow({
         dragMomentum={false}
         onDragStart={() => {
           draggedRef.current = true;
+          setMoving(true);
         }}
         onDragEnd={onDragEnd}
         onClickCapture={onClickCapture}

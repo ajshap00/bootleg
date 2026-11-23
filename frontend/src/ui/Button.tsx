@@ -9,11 +9,11 @@ type Variant = 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 const variants: Record<Variant, string> = {
-  primary: 'bg-fg text-bg',
-  accent: 'bg-accent text-on-accent',
-  secondary: 'bg-surface-high text-fg hover:bg-surface-hover',
-  ghost: 'text-fg-2 hover:bg-surface hover:text-fg',
-  danger: 'bg-danger/15 text-danger hover:bg-danger/25',
+  primary: 'fill-solid',
+  accent: 'fill-accent',
+  secondary: 'fill-glass text-fg',
+  ghost: 'text-fg-2 hover:bg-white/8 hover:text-fg',
+  danger: 'bg-danger/15 text-danger shadow-[inset_0_0_0_1px_rgb(255_90_95/0.2)] hover:bg-danger/25',
 };
 
 const sizes: Record<Size, string> = {

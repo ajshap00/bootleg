@@ -8,9 +8,9 @@ type Variant = 'ghost' | 'filled' | 'accent' | 'solid';
 
 const variants: Record<Variant, string> = {
   ghost: 'text-fg-2 hover:text-fg',
-  filled: 'bg-surface-high text-fg hover:bg-surface-hover',
-  accent: 'bg-accent text-on-accent',
-  solid: 'bg-fg text-bg',
+  filled: 'fill-glass text-fg',
+  accent: 'fill-accent',
+  solid: 'fill-solid',
 };
 
 export interface IconButtonProps extends Omit<HTMLMotionProps<'button'>, 'children'> {

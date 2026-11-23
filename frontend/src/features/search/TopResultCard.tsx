@@ -63,7 +63,7 @@ export function TopResultCard({ top, context, onInteract }: { top: TopResult; co
           </span>
         </span>
         {top.type === 'track' && (
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-lg">
+          <span className="fill-accent flex size-12 shrink-0 items-center justify-center rounded-full">
             <Icon name="play" size={22} />
           </span>
         )}

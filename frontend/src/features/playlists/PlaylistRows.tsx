@@ -82,7 +82,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove }: PlaylistTrackRowProps
           pressScale={0.985}
           onClick={onPlay}
           aria-label={`Play ${track.title} by ${track.artist}`}
-          className="flex min-h-[60px] w-full items-center gap-3 rounded-sm bg-bg px-3 py-2 text-left transition-colors hover:bg-white/5"
+          className="flex min-h-[60px] w-full items-center gap-3 rounded-sm px-3 py-2 text-left transition-colors hover:bg-white/5"
         >
           <span className="relative shrink-0">
             <Artwork src={track.artworkUrl} shape="sm" size={44} />

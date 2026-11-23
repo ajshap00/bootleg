@@ -22,7 +22,7 @@ function ProgressLine() {
   }, []);
   return (
     <div className="absolute inset-x-3 bottom-0 h-0.5 overflow-hidden rounded-full bg-white/12">
-      <div ref={ref} className="h-full w-full origin-left bg-fg will-change-transform" style={{ transform: 'scaleX(0)' }} />
+      <div ref={ref} className="h-full w-full origin-left bg-accent will-change-transform" style={{ transform: 'scaleX(0)' }} />
     </div>
   );
 }
@@ -34,12 +34,19 @@ export function MiniPlayer() {
   if (!track) return null;
   return (
     <motion.div
-      className="glass relative mx-2 mb-2 h-14 overflow-hidden rounded-md border border-line bg-surface-high"
+      // Sits inside the slot's blurred glass dock, so it uses the blur-free fill (no nested backdrop-filter).
+      className="fill-glass relative mx-2 my-1 h-14 overflow-hidden rounded-md shadow-[var(--fill-edge),0_6px_20px_-10px_rgb(0_0_0/0.8)]"
       initial={{ opacity: 0, y: reduce ? 0 : 24 }}
       animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.sheet }}
       exit={{ opacity: 0, y: reduce ? 0 : 24, transition: fadeFast }}
     >
-      <div className="flex h-full items-center gap-1 pr-1 pl-2">
+      {/* Artwork-tinted sheen; --np-grad-1 follows the current track. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{ background: 'linear-gradient(90deg, rgb(var(--np-grad-1) / 0.55), transparent 75%)' }}
+      />
+      <div className="relative flex h-full items-center gap-1 pr-1 pl-2">
         {/* The open button fills the row behind the artwork and text; only the title and artist links sit above it. */}
         <div className="relative flex h-full min-w-0 flex-1 items-center gap-3">
           <Pressable

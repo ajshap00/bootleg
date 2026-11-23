@@ -39,8 +39,8 @@ export function PlayerSlot() {
         data-slot={desktop ? 'bar' : 'mini'}
         className={
           desktop
-            ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-line'
-            : cn('fixed inset-x-0 z-player', hasTrack && 'glass')
+            ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-[var(--glass-edge)]'
+            : cn('fixed inset-x-0 z-player', hasTrack && 'glass border-t border-[var(--glass-edge)]')
         }
         style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))' }}
       >

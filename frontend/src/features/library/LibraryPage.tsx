@@ -107,7 +107,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       className={cn(
         'inline-flex min-h-11 shrink-0 items-center rounded-full px-4 text-caption font-semibold transition-colors duration-150',
-        active ? 'bg-fg text-bg' : 'bg-surface-high text-fg hover:bg-surface-hover',
+        active ? 'fill-solid' : 'fill-glass text-fg',
       )}
     >
       {children}

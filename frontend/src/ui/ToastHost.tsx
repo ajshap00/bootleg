@@ -21,7 +21,7 @@ function ToastView({ item }: { item: ToastItem }) {
       initial={{ opacity: 0, y: reduce ? 0 : 16, scale: reduce ? 1 : 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1, transition: reduce ? fadeFast : springs.bouncy }}
       exit={{ opacity: 0, transition: fadeFast }}
-      className="glass pointer-events-auto flex min-h-12 w-full max-w-md items-center gap-3 rounded-lg border border-line-strong py-1.5 pr-1.5 pl-4 shadow-[0_12px_40px_rgb(0_0_0/0.5)]"
+      className="glass-float pointer-events-auto flex min-h-12 w-full max-w-md items-center gap-3 rounded-lg border py-1.5 pr-1.5 pl-4"
     >
       <p className="min-w-0 flex-1 text-body font-medium text-fg">{item.message}</p>
       {item.action && (

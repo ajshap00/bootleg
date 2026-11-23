@@ -49,10 +49,29 @@ function hslToRgb(h: number, s: number, l: number): Rgb {
   return [Math.round(f(h + 1 / 3) * 255), Math.round(f(h) * 255), Math.round(f(h - 1 / 3) * 255)];
 }
 
+function luminance([r, g, b]: Rgb): number {
+  const lin = (v: number) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** Relative luminance that keeps accent text >= 4.5:1 on the dark surfaces and glass. */
+const MIN_ACCENT_LUMINANCE = 0.22;
+
 /** Bright enough to read as an accent on the dark UI. */
 function toAccent(c: Rgb): Rgb {
-  const [h, s, l] = rgbToHsl(c);
-  return hslToRgb(h, Math.max(s, 0.55), Math.min(Math.max(l, 0.55), 0.68));
+  const [h, s, l0] = rgbToHsl(c);
+  const sat = Math.max(s, 0.55);
+  // Blues and violets are dark at the same HSL lightness: lift them until they pass contrast.
+  let l = Math.min(Math.max(l0, 0.55), 0.68);
+  let out = hslToRgb(h, sat, l);
+  while (luminance(out) < MIN_ACCENT_LUMINANCE && l < 0.85) {
+    l += 0.02;
+    out = hslToRgb(h, sat, l);
+  }
+  return out;
 }
 
 /** Deep, muted version for backgrounds. */

@@ -63,7 +63,7 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
 
   return (
     <div className="pb-8">
-      <div className="sticky top-0 z-10 flex flex-col gap-3 border-b border-line bg-bg/90 px-2 pt-[calc(var(--safe-top)+8px)] pb-3 backdrop-blur lg:px-8 lg:pt-6">
+      <div className="sticky top-0 z-10 flex flex-col gap-3 glass border-b border-[var(--glass-edge)] px-2 pt-[calc(var(--safe-top)+8px)] pb-3 lg:px-8 lg:pt-6">
         <div className="flex items-center gap-1">
           <IconButton icon="chevron-left" label="Back to import" onClick={onBack} />
           <input
