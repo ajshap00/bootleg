@@ -10,6 +10,7 @@ import { VirtualList } from '../ui/VirtualList';
 import { cn } from '../ui/cn';
 import { formatTime } from './format';
 import { ContextLink } from './TrackLinks';
+import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { PlayingIndicator } from './PlayingIndicator';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
@@ -40,8 +41,9 @@ function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
       >
         <Artwork src={track.artworkUrl} shape="sm" size={44} />
         <span className="min-w-0 flex-1">
-          <span className={cn('block truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>
-            {track.title}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className={cn('truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>{track.title}</span>
+            <ExplicitBadge explicit={track.explicit} />
           </span>
           <span className="block truncate text-caption text-fg-2">{track.artist}</span>
         </span>

@@ -7,6 +7,7 @@ import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { prepareStream } from '../../player/engine';
 import { usePlayerStore } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { Icon } from '../../ui/Icons';
 import { LabelChip } from '../../ui/LabelChip';
@@ -22,7 +23,10 @@ function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
   const { track } = entry;
   return (
     <span className="min-w-0 flex-1">
-      <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
+        <ExplicitBadge explicit={track.explicit} />
+      </span>
       <span className="flex items-center gap-1.5">
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
