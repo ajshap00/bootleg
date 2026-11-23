@@ -6,6 +6,7 @@ import { IconButton } from '../ui/IconButton';
 import { Icon } from '../ui/Icons';
 import { PressableLink } from '../ui/Pressable';
 import { cn } from '../ui/cn';
+import { preloadRoute } from './lazyRoutes';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS, isNavActive } from './nav';
 
 export interface SidebarProps {
@@ -46,6 +47,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
                 )}
                 <PressableLink
                   to={item.to}
+                  onPointerEnter={() => preloadRoute(item.to)}
                   aria-current={active ? 'page' : undefined}
                   pressScale={0.97}
                   className={cn(

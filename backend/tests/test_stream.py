@@ -311,12 +311,12 @@ def test_resolve_prefers_fast_client_and_falls_back(monkeypatch):
 
     monkeypatch.setattr(youtube_service, "_extract_stream", extract)
     fail_fast = False
-    info = youtube_service._resolve_blocking(VID)
+    info = asyncio.run(youtube_service.resolve_stream(VID))
     assert calls == [["visionos"]] and info.available_at == 0 and info.expires_at == 1900000000.0
 
     calls.clear()
     fail_fast = True
-    info = youtube_service._resolve_blocking(VID)
+    info = asyncio.run(youtube_service.resolve_stream(VID))
     assert calls == [["visionos"], None] and info.available_at > time.time() + 7
 
 
@@ -397,3 +397,81 @@ def test_client_disconnect_closes_current_and_prefetched_piece(upstream, monkeyp
 
     asyncio.run(run())
     assert len(opened) == 2 and all(s.closed for s in opened)
+
+
+def test_hanging_fast_client_falls_back_after_time_box(monkeypatch):
+    import threading
+    import time
+
+    release = threading.Event()
+    calls = []
+
+    def extract(video_id, extractor_args):
+        client = extractor_args["youtube"].get("player_client")
+        calls.append(client)
+        if client == ["visionos"]:
+            release.wait(10)
+        return {"url": "https://rr1.googlevideo.com/videoplayback?expire=1900000000", "ext": "m4a"}
+
+    monkeypatch.setattr(youtube_service, "_extract_stream", extract)
+    monkeypatch.setattr(youtube_service, "FAST_RESOLVE_SECONDS", 0.2)
+    try:
+        t0 = time.monotonic()
+        info = asyncio.run(youtube_service.resolve_stream(VID))
+        assert time.monotonic() - t0 < 2 and calls == [["visionos"], None]
+        assert info.expires_at == 1900000000.0
+    finally:
+        release.set()
+
+
+def test_resolved_url_survives_restart_via_external_cache(client, upstream):
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    stream.url_cache._items.clear()  # a restart loses the in-memory tier
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    assert r.status_code == 206 and upstream.resolves == [VID]
+
+
+def test_persisted_url_respects_expiry_margin(client):
+    import time
+
+    from app.external_cache import write_cache
+
+    cache = stream.StreamUrlCache(persistent=True)
+    write_cache("stream-url:soon", {"url": "u", "expires_at": time.time() + 200})
+    write_cache("stream-url:later", {"url": "u", "expires_at": time.time() + 1000, "content_type": "audio/webm"})
+    assert cache.get("soon") is None
+    later = cache.get("later")
+    assert later is not None and later.content_type == "audio/webm"
+
+
+def test_dropped_url_is_gone_from_both_tiers(client):
+    cache = stream.StreamUrlCache(persistent=True)
+    cache.put("v", StreamInfo(url="u", expires_at=9999999999.0))
+    cache.drop("v")
+    cache._items.clear()
+    assert cache.get("v") is None
+
+
+def test_stream_and_img_never_gzipped_but_json_is(client, upstream, monkeypatch):
+    gz = {"Accept-Encoding": "gzip"}
+    r = client.get(f"/api/stream/{VID}", headers={**gz, "Range": "bytes=0-4999"})
+    assert r.status_code == 206 and "content-encoding" not in r.headers
+    assert r.headers["content-range"].startswith("bytes 0-4999/") and r.headers["content-length"] == "5000"
+
+    async def octet(video_id):  # a type GZipMiddleware's own audio/image exclusions would not catch
+        return StreamInfo(url="https://rr1.googlevideo.com/videoplayback?expire=9999999999",
+                          expires_at=9999999999.0, content_type="application/octet-stream")
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", octet)
+    stream.url_cache.drop(VID)
+    whole = client.get(f"/api/stream/{VID}", headers=gz)
+    assert whole.status_code == 200 and "content-encoding" not in whole.headers and len(whole.content) == SIZE
+    jpeg = b"\xff\xd8" + b"\x00" * 5000
+    client.app.state.http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: reply(200, jpeg, {"Content-Type": "image/jpeg"})))
+    img = client.get("/api/img", params={"u": "https://i.ytimg.com/vi/x/hq.jpg"}, headers=gz)
+    assert img.status_code == 200 and img.content == jpeg and "content-encoding" not in img.headers
+    for i in range(10):
+        client.post("/api/playlists", json={"name": f"{i}" + "P" * 150})
+    j = client.get("/api/playlists", headers=gz)
+    assert j.headers.get("content-encoding") == "gzip"

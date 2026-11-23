@@ -27,3 +27,11 @@ def write_cache(key: str, value: Any) -> None:
     with Session(get_engine()) as session:
         session.merge(ExternalCache(key=key, value_json=json.dumps(value), fetched_at=utcnow()))
         session.commit()
+
+
+def delete_cache(key: str) -> None:
+    with Session(get_engine()) as session:
+        row = session.get(ExternalCache, key)
+        if row is not None:
+            session.delete(row)
+            session.commit()

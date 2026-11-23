@@ -37,6 +37,9 @@ _FAST_RESOLVE_ARGS = {"youtube": {"player_client": ["visionos"], "skip": ["hls",
 _FALLBACK_RESOLVE_ARGS = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
 log = logging.getLogger("bootleg.youtube")
 UNRELEASED_SEARCH_SECONDS = 3.0
+SEARCH_CALL_SECONDS = 4.0  # each YT Music call of /api/search
+YOUTUBE_SEARCH_SECONDS = 6.0  # the yt-dlp search of /api/search/youtube
+FAST_RESOLVE_SECONDS = 3.0  # the visionos client before falling back to the default clients
 _OFFICIAL_TYPES = {"MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}
 
 
@@ -411,17 +414,32 @@ def _promote_loose_song(top: s.TopResult | None, query: str, youtube: list[s.Tra
     return top
 
 
+async def _boxed(seconds: float, what: str, fn, *args):
+    """`_call` with a deadline: a slow upstream call fails like an erroring one."""
+    try:
+        return await asyncio.wait_for(_call(what, fn, *args), seconds)
+    except TimeoutError as exc:
+        raise ExtractionError(what, "timed out") from exc
+
+
 async def search(query: str) -> s.SearchResults:
-    mixed, songs_raw, yt_raw, albums_raw, artists_raw, videos_raw = await asyncio.gather(
-        _call("YT Music search failed", _ytm_search_blocking, query, None),
-        _call("YT Music song search failed", _ytm_search_blocking, query, "songs"),
-        _call("YouTube search failed", _ytdlp_search_blocking, query, 20),
-        _call("YT Music album search failed", _ytm_search_blocking, query, "albums"),
-        _call("YT Music artist search failed", _ytm_search_blocking, query, "artists"),
-        _call("YT Music video search failed", _ytm_search_blocking, query, "videos"),
+    return (await search_with_status(query))[0]
+
+
+async def search_with_status(query: str) -> tuple[s.SearchResults, bool]:
+    """YT Music search results and whether any call failed or timed out (degraded)."""
+    box = SEARCH_CALL_SECONDS
+    raw = await asyncio.gather(
+        _boxed(box, "YT Music search failed", _ytm_search_blocking, query, None),
+        _boxed(box, "YT Music song search failed", _ytm_search_blocking, query, "songs"),
+        _boxed(box, "YT Music album search failed", _ytm_search_blocking, query, "albums"),
+        _boxed(box, "YT Music artist search failed", _ytm_search_blocking, query, "artists"),
+        _boxed(box, "YT Music video search failed", _ytm_search_blocking, query, "videos"),
         return_exceptions=True,
     )
-    if all(isinstance(r, Exception) for r in (mixed, songs_raw, yt_raw)):
+    mixed, songs_raw, albums_raw, artists_raw, videos_raw = raw
+    degraded = any(isinstance(r, Exception) for r in raw)
+    if all(isinstance(r, Exception) for r in (mixed, songs_raw, videos_raw)):
         raise mixed  # type: ignore[misc]
     mixed_items: list[dict[str, Any]] = [] if isinstance(mixed, Exception) else mixed
     songs = [
@@ -430,12 +448,9 @@ async def search(query: str) -> s.SearchResults:
     ]
     song_ids = {t.id for t in songs}
     video_items = [] if isinstance(videos_raw, Exception) else videos_raw
-    flat_items = [] if isinstance(yt_raw, Exception) else yt_raw
     videos = [t for t in (track_from_ytm(i, is_song=False) for i in video_items) if t]
-    flat = [t for t in (track_from_flat(e) for e in flat_items) if t]
-    youtube = [t for t in _merge(videos, flat, lambda x: x.id) if t.id not in song_ids]
-    evidence = {e["id"]: flat_evidence(e) for e in flat_items if e.get("id")}
-    evidence.update({i["videoId"]: ytm_evidence(i) for i in video_items if i.get("videoId")})
+    youtube = [t for t in videos if t.id not in song_ids]
+    evidence = {i["videoId"]: ytm_evidence(i) for i in video_items if i.get("videoId")}
     youtube = await attribution.attribute(youtube, evidence)
     albums, artists, playlists = [], [], []
     for item in mixed_items:
@@ -461,7 +476,7 @@ async def search(query: str) -> s.SearchResults:
     if top is None and artists and _norm(query) in _norm(artists[0].name):
         top = s.TopResult(type="artist", artist=artists[0])
     top = _promote_loose_song(top, query, youtube)
-    return s.SearchResults(
+    results = s.SearchResults(
         query=query,
         top=top,
         songs=songs,
@@ -470,6 +485,23 @@ async def search(query: str) -> s.SearchResults:
         playlists=playlists,
         youtube=youtube,
     )
+    results.degraded = degraded
+    return results, degraded
+
+
+async def search_youtube_only(query: str) -> tuple[list[s.Track], bool]:
+    """Plain-YouTube (yt-dlp) results, attributed cache-only, and whether the search failed.
+
+    A failure or timeout yields `[]`: this section is optional and yt-dlp search is often blocked.
+    """
+    try:
+        entries = await _boxed(YOUTUBE_SEARCH_SECONDS, "YouTube search failed", _ytdlp_search_blocking, query, 20)
+    except ExtractionError as exc:
+        log.info("plain YouTube search failed for %r: %s", query, exc.message)
+        return [], True
+    tracks = [t for t in (track_from_flat(e) for e in entries) if t]
+    evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
+    return await attribution.attribute(tracks, evidence), False
 
 
 async def search_artists(query: str) -> list[s.ArtistSummary]:
@@ -795,12 +827,7 @@ def _extract_stream(video_id: str, extractor_args: dict[str, Any]) -> dict[str, 
         return ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
 
 
-def _resolve_blocking(video_id: str) -> StreamInfo:
-    try:
-        info = _extract_stream(video_id, _FAST_RESOLVE_ARGS)
-    except Exception as exc:  # e.g. visionos offered no progressive audio for this video
-        log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200])
-        info = _extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)
+def _stream_info(info: dict[str, Any] | None) -> StreamInfo:
     if not info or not info.get("url"):
         raise ValueError("no playable audio format")
     url = info["url"]
@@ -817,7 +844,18 @@ def _resolve_blocking(video_id: str) -> StreamInfo:
 
 
 async def resolve_stream(video_id: str) -> StreamInfo:
-    return await _call("Stream resolve failed", _resolve_blocking, video_id)
+    """Try the fast visionos client for FAST_RESOLVE_SECONDS, then yt-dlp's default clients.
+
+    A timed-out visionos call keeps running in its worker thread; its result is discarded.
+    """
+    try:
+        info = await asyncio.wait_for(
+            run_in_threadpool(_extract_stream, video_id, _FAST_RESOLVE_ARGS), FAST_RESOLVE_SECONDS
+        )
+        return _stream_info(info)
+    except Exception as exc:  # e.g. visionos offered no progressive audio, or hung
+        log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200] or type(exc).__name__)
+    return await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))
 
 
 async def search_songs(query: str) -> list[s.Track]:

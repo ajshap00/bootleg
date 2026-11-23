@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import re
 import time
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -16,6 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from . import youtube_service
 from .auth import current_user
 from .config import settings
+from .external_cache import delete_cache, read_cache, write_cache
 from .youtube_service import ExtractionError, StreamInfo
 
 log = logging.getLogger("bootleg.stream")
@@ -37,35 +40,54 @@ _PASS_HEADERS = ("content-range", "content-length", "accept-ranges")
 # googlevideo throttles open-ended and very long ranges to ~30 KB/s; bounded ranges of a few
 # MB arrive at full speed. Long client ranges are fetched upstream in pieces of this size.
 UPSTREAM_SPAN = 4 * 1024 * 1024
+_STREAM_KEY = "stream-url:"
+# Row age limit; the real bound is the URL's own `expire` (googlevideo URLs live ~6 h).
+_STREAM_ROW_TTL = timedelta(days=1)
 
 
 class StreamUrlCache:
-    """videoId -> resolved upstream URL, valid until `expire` minus a safety margin."""
+    """videoId -> resolved upstream URL, valid until `expire` minus a safety margin.
 
-    def __init__(self) -> None:
+    In memory first; with `persistent`, also in `ExternalCache` so resolves survive restarts.
+    """
+
+    def __init__(self, persistent: bool = False) -> None:
         self._items: dict[str, StreamInfo] = {}
+        self.persistent = persistent
+
+    @staticmethod
+    def _fresh(info: StreamInfo) -> bool:
+        return info.expires_at - EXPIRY_MARGIN > time.time()
 
     def get(self, video_id: str) -> StreamInfo | None:
         info = self._items.get(video_id)
+        if info is None and self.persistent:
+            stored = read_cache(_STREAM_KEY + video_id, _STREAM_ROW_TTL)
+            info = StreamInfo(**stored) if stored else None
+            if info is not None and self._fresh(info):
+                self._items[video_id] = info
         if info is None:
             return None
-        if info.expires_at - EXPIRY_MARGIN <= time.time():
-            self._items.pop(video_id, None)
+        if not self._fresh(info):
+            self.drop(video_id)
             return None
         return info
 
     def put(self, video_id: str, info: StreamInfo) -> None:
         if len(self._items) > 256:
-            now = time.time()
-            for k in [k for k, v in self._items.items() if v.expires_at - EXPIRY_MARGIN <= now]:
+            for k in [k for k, v in self._items.items() if not self._fresh(v)]:
                 del self._items[k]
         self._items[video_id] = info
+        if self.persistent:
+            write_cache(_STREAM_KEY + video_id, dataclasses.asdict(info))
 
     def drop(self, video_id: str) -> None:
         self._items.pop(video_id, None)
+        if self.persistent:
+            delete_cache(_STREAM_KEY + video_id)
 
 
-url_cache = StreamUrlCache()
+url_cache = StreamUrlCache(persistent=True)
 
 
 _inflight: dict[str, asyncio.Future[StreamInfo]] = {}

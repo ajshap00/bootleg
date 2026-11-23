@@ -23,14 +23,15 @@ class TTLCache(Generic[T]):
             return None
         return hit[1]
 
-    def set(self, key: str, value: T) -> None:
+    def set(self, key: str, value: T, ttl: float | None = None) -> None:
+        """Store `value` for `ttl` seconds (default: the cache's ttl)."""
         if len(self._items) >= self.max_items:
             now = time.monotonic()
             for k in [k for k, (exp, _) in self._items.items() if exp < now]:
                 del self._items[k]
             while len(self._items) >= self.max_items:
                 self._items.pop(next(iter(self._items)))
-        self._items[key] = (time.monotonic() + self.ttl, value)
+        self._items[key] = (time.monotonic() + (self.ttl if ttl is None else ttl), value)
 
     def clear(self) -> None:
         self._items.clear()

@@ -78,6 +78,8 @@ export interface SearchResults {
   playlists: YtPlaylistSummary[];
   /** plain-YouTube results: mixtapes, fan uploads, live versions */
   youtube: Track[];
+  /** an upstream call failed or timed out; refetch soon */
+  degraded?: boolean;
 }
 
 export interface ArtistPage {

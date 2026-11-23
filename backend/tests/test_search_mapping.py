@@ -79,12 +79,19 @@ def _search(monkeypatch, query, *, mixed=(), songs=(), videos=(), flat=()):
     return asyncio.run(yt.search(query))
 
 
-def test_youtube_merges_ytm_videos_first_then_ytdlp_deduped(monkeypatch):
+def test_youtube_is_ytm_videos_minus_songs_without_ytdlp(monkeypatch):
     song = {"resultType": "song", "videoId": "s1", "title": "Song", "artists": [{"name": "A"}]}
-    r = _search(monkeypatch, "zzz", songs=[song],
-                videos=[_vid("v1", "Vid One"), _vid("s1", "Song")],
-                flat=[_flat("f1", "Flat One"), _flat("v1", "Vid One"), _flat("s1", "Song")])
-    assert [t.id for t in r.youtube] == ["v1", "f1"]  # s1 is a song; v1 not duplicated
+
+    def no_ytdlp(*_a):
+        raise AssertionError("/api/search must not run yt-dlp")
+
+    def fake_ytm(q, filt):
+        return {None: [], "songs": [song], "albums": [], "artists": [], "videos": [_vid("v1", "Vid One"), _vid("s1", "Song")]}[filt]
+
+    monkeypatch.setattr(yt, "_ytm_search_blocking", fake_ytm)
+    monkeypatch.setattr(yt, "_ytdlp_search_blocking", no_ytdlp)
+    r, degraded = asyncio.run(yt.search_with_status("zzz"))
+    assert [t.id for t in r.youtube] == ["v1"] and not degraded
 
 
 def test_loose_song_promoted_to_top_when_top_is_other(monkeypatch):
@@ -107,3 +114,102 @@ def test_loose_song_does_not_override_title_contained_top(monkeypatch):
 def test_no_promotion_when_youtube_title_not_in_query(monkeypatch):
     r = _search(monkeypatch, "drake", videos=[_vid("v1", "Totally Other Song")])
     assert r.top is None or r.top.type != "track" or r.top.track.id != "v1"
+
+
+# ---------------------------------------------------------------- speed contract
+
+import threading  # noqa: E402
+import time  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.routers import catalog  # noqa: E402
+
+
+@pytest.fixture()
+def hang_release():
+    release = threading.Event()
+    yield release
+    release.set()
+
+
+def test_hanging_call_is_time_boxed_and_degraded(monkeypatch, hang_release):
+    song = {"resultType": "song", "videoId": "s1", "title": "Song", "artists": [{"name": "A"}]}
+
+    def fake_ytm(q, filt):
+        if filt == "albums":
+            hang_release.wait(30)
+        return {None: [], "songs": [song], "albums": [], "artists": [], "videos": []}[filt]
+
+    monkeypatch.setattr(yt, "_ytm_search_blocking", fake_ytm)
+    t0 = time.monotonic()
+    r, degraded = asyncio.run(yt.search_with_status("q"))
+    assert time.monotonic() - t0 < 4.5
+    assert degraded and [t.id for t in r.songs] == ["s1"] and r.albums == []
+
+
+def test_all_core_calls_failing_is_an_extraction_error(monkeypatch):
+    def boom(q, filt):
+        raise RuntimeError("HTTP 500")
+
+    monkeypatch.setattr(yt, "_ytm_search_blocking", boom)
+    with pytest.raises(yt.ExtractionError):
+        asyncio.run(yt.search_with_status("q"))
+
+
+def _cache_ttl(cache, key):
+    return cache._items[key][0] - time.monotonic()
+
+
+def test_search_route_caches_degraded_briefly(login, client, monkeypatch):
+    login()
+    catalog.search_cache.clear()
+    calls = []
+
+    def fake_ytm(q, filt):
+        calls.append(filt)
+        if filt == "artists" and q.lower() == "slow":
+            raise RuntimeError("timed out")
+        return []
+
+    monkeypatch.setattr(yt, "_ytm_search_blocking", fake_ytm)
+    assert client.get("/api/search", params={"q": "Slow"}).status_code == 200
+    assert client.get("/api/search", params={"q": "fine"}).status_code == 200
+    assert _cache_ttl(catalog.search_cache, "slow") <= catalog.DEGRADED_TTL
+    assert _cache_ttl(catalog.search_cache, "fine") > catalog.DEGRADED_TTL
+    n = len(calls)
+    client.get("/api/search", params={"q": "slow"})
+    assert len(calls) == n  # served from cache
+
+
+def test_search_youtube_route(login, client, monkeypatch):
+    login()
+    catalog.youtube_search_cache.clear()
+    monkeypatch.setattr(yt, "_ytdlp_search_blocking", lambda q, n=20: [_flat("f1", "Flat One"), _flat("f2", "Two")])
+    body = client.get("/api/search/youtube", params={"q": "abc"}).json()
+    assert [t["videoId"] for t in body] == ["f1", "f2"] and body[0]["source"] == "youtube"
+    assert _cache_ttl(catalog.youtube_search_cache, "abc") > catalog.DEGRADED_TTL
+    assert client.get("/api/search/youtube", params={"q": " "}).json() == []
+
+
+def test_search_youtube_failure_is_empty_and_short_lived(login, client, monkeypatch):
+    login()
+    catalog.youtube_search_cache.clear()
+
+    def forbidden(*_a, **_k):
+        raise RuntimeError("HTTP Error 403: Forbidden")
+
+    monkeypatch.setattr(yt, "_ytdlp_search_blocking", forbidden)
+    r = client.get("/api/search/youtube", params={"q": "abc"})
+    assert r.status_code == 200 and r.json() == []
+    assert _cache_ttl(catalog.youtube_search_cache, "abc") <= catalog.DEGRADED_TTL
+
+
+def test_search_youtube_hang_is_time_boxed(login, client, monkeypatch, hang_release):
+    login()
+    catalog.youtube_search_cache.clear()
+    monkeypatch.setattr(yt, "YOUTUBE_SEARCH_SECONDS", 0.3)
+    monkeypatch.setattr(yt, "_ytdlp_search_blocking", lambda q, n=20: hang_release.wait(30) and [])
+    t0 = time.monotonic()
+    assert client.get("/api/search/youtube", params={"q": "abc"}).json() == []
+    assert time.monotonic() - t0 < 2

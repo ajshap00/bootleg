@@ -33,6 +33,7 @@ export interface LyricsParams {
 /** Query-key factory for every catalog GET. */
 export const qk = {
   search: (q: string) => ['search', q] as const,
+  searchYoutube: (q: string) => ['search-youtube', q] as const,
   suggest: (q: string) => ['suggest', q] as const,
   artist: (id: string) => ['artist', id] as const,
   album: (id: string) => ['album', id] as const,
@@ -58,6 +59,7 @@ const enc = encodeURIComponent;
 
 const fetchers = {
   search: (q: string, signal?: AbortSignal) => api.get<SearchResults>('/api/search', { query: { q }, signal }),
+  searchYoutube: (q: string, signal?: AbortSignal) => api.get<Track[]>('/api/search/youtube', { query: { q }, signal }),
   suggest: (q: string, signal?: AbortSignal) => api.get<string[]>('/api/search/suggest', { query: { q }, signal }),
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
@@ -85,7 +87,33 @@ export function useSearch(q: string) {
     queryFn: ({ signal }) => fetchers.search(term, signal),
     enabled: term.length > 0,
     placeholderData: keepPreviousData,
+    staleTime: (query) => (query.state.data?.degraded ? 30_000 : TEN_MIN),
+  });
+}
+
+/** Warm the cache for a likely search (hovered or pressed suggestion). */
+export function prefetchSearch(client: QueryClient, q: string): void {
+  const term = q.trim();
+  if (!term) return;
+  void client.prefetchQuery({
+    queryKey: qk.search(term),
+    queryFn: ({ signal }) => fetchers.search(term, signal),
     staleTime: TEN_MIN,
+  });
+}
+
+/**
+ * Plain-YouTube results for `q`; the page passes the query `/api/search` already answered, so
+ * this loads after the main results. No placeholder: old rows must not sit under new results.
+ */
+export function useSearchYoutube(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: qk.searchYoutube(term),
+    queryFn: ({ signal }) => fetchers.searchYoutube(term, signal),
+    enabled: term.length > 0,
+    // An empty answer is often a failed upstream search (cached 30 s server-side): retry sooner.
+    staleTime: (query) => (query.state.data?.length ? TEN_MIN : 30_000),
   });
 }
 
@@ -177,6 +205,16 @@ export function useRelated(videoId: string | undefined) {
     queryFn: () => fetchers.related(videoId as string),
     enabled: !!videoId,
     placeholderData: keepPreviousData,
+    staleTime: TEN_MIN,
+  });
+}
+
+/** Warm the lyrics cache (same key, fetcher and freshness as `useLyrics`). */
+export function prefetchLyrics(client: QueryClient, params: LyricsParams): void {
+  void client.prefetchQuery({
+    queryKey: qk.lyrics(params),
+    queryFn: () => fetchers.lyrics(params),
+    retry: false,
     staleTime: TEN_MIN,
   });
 }

@@ -60,6 +60,7 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | Method | Path | Response |
 |---|---|---|
 | GET | /api/search?q= | `SearchResults` |
+| GET | /api/search/youtube?q= | `Track[]` (plain-YouTube yt-dlp results; `[]` when that search fails) |
 | GET | /api/search/suggest?q= | `string[]` |
 | GET | /api/artist/{browseId} | `ArtistPage` |
 | GET | /api/album/{browseId} | `AlbumPage` |
@@ -69,16 +70,15 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` → LRCLIB `/api/search` (cleaned title, ±3 s duration); if no synced result yet, Lrcmux, NetEase and ytmusicapi lyrics run concurrently (6 s each, 8 s total) and the first synced one in that order wins, else the first plain one (LRCLIB first); only if nothing found: Genius (strict artist+title match) → AZLyrics (last resort, 6 h backoff after 403/429) → else 404. Lrcmux/NetEase are adapted from Lyrica, see `backend/app/lyrics_providers/LICENSE-LYRICA`; `source` is `lrclib`/`lrcmux`/`netease`/`ytmusic`/`genius`/`azlyrics`) |
 
 Search runs YT Music (`ytmusicapi.search`: mixed, `songs`, `albums`, `artists`, `videos`
-filters) and plain YouTube (`yt-dlp` `ytsearch20:`) concurrently.
+filters) concurrently; plain YouTube (`yt-dlp` `ytsearch20:`) is the separate `/api/search/youtube`.
 - `albums`/`artists` = mixed results first, then the filtered searches, deduped by browseId.
   The Top-result artist card carries its id only in `artists[0].id`.
 - `top`: YT Music's top result, except when the query normalizes equal to `artists[0].name`
   and YT's top is not itself an exact title match: then that artist.
-- `youtube` = YT Music `videos` results first, then yt-dlp results, deduped by videoId,
-  excluding videoIds in `songs`. Loose-song promotion: when `top` is null or a track whose
+- `youtube` = YT Music `videos` results, excluding videoIds in `songs`. Loose-song promotion: when `top` is null or a track whose
   normalized title is not contained in the normalized query, and the normalized title of
   `youtube[0]` is contained in the normalized query, `top` becomes that track.
-Cache search, artist, album responses in memory for 10 minutes. The artist page fetches the
+Cache search, artist, album responses in memory for 10 minutes (degraded searches 30 s, see below). The artist page fetches the
 full album/singles lists (`get_artist_albums`) rather than the first ~10.
 
 ### Speed contract (2026-11-22)

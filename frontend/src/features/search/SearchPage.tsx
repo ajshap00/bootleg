@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
-import { useSearch, useSuggest } from '../../api/queries';
+import { useQueryClient } from '@tanstack/react-query';
+import { prefetchSearch, useSearch, useSearchYoutube, useSuggest } from '../../api/queries';
 import { fadeFast } from '../../design/motion';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
@@ -15,6 +16,8 @@ import { useDebounced } from './useDebounced';
 const URL_DEBOUNCE_MS = 250;
 const SUGGEST_DEBOUNCE_MS = 120;
 const DESKTOP_QUERY = '(min-width: 1024px)';
+// Hover must rest this long on a suggestion before it prefetches (each search costs 5 upstream calls).
+const PREFETCH_DWELL_MS = 200;
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
@@ -49,7 +52,12 @@ export function SearchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const queryClient = useQueryClient();
+  const dwell = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(dwell.current), []);
   const search = useSearch(q);
+  // Plain-YouTube results load after the main results, for the query those results answer.
+  const youtube = useSearchYoutube(search.data?.query ?? '');
   const suggestTerm = useDebounced(value.trim(), SUGGEST_DEBOUNCE_MS);
   const suggest = useSuggest(suggestTerm);
   const trimmed = value.trim();
@@ -80,7 +88,9 @@ export function SearchPage() {
     !!search.data &&
     !search.isPlaceholderData &&
     !search.data.top &&
-    [search.data.songs, search.data.albums, search.data.artists, search.data.playlists, search.data.youtube].every((l) => l.length === 0);
+    [search.data.songs, search.data.albums, search.data.artists, search.data.playlists, search.data.youtube].every((l) => l.length === 0) &&
+    !youtube.isPending &&
+    !youtube.data?.length;
 
   return (
     <div className="px-4 pb-8 lg:px-8">
@@ -149,7 +159,15 @@ export function SearchPage() {
                   <li key={s} role="option" aria-selected={false}>
                     <Pressable
                       pressScale={0.99}
-                      onPointerDown={(e) => e.preventDefault()}
+                      onPointerEnter={() => {
+                        window.clearTimeout(dwell.current);
+                        dwell.current = window.setTimeout(() => prefetchSearch(queryClient, s), PREFETCH_DWELL_MS);
+                      }}
+                      onPointerLeave={() => window.clearTimeout(dwell.current)}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        prefetchSearch(queryClient, s);
+                      }}
                       onClick={() => run(s)}
                       className="flex min-h-11 w-full items-center gap-3 px-5 text-left transition-colors hover:bg-white/5"
                     >
@@ -190,7 +208,12 @@ export function SearchPage() {
                 aria-hidden="true"
                 className={`mb-2 h-0.5 rounded-full bg-accent/70 transition-opacity duration-200 ${dipped ? 'animate-pulse opacity-100' : 'opacity-0'}`}
               />
-              <SearchResultsView data={search.data} query={search.data.query || q} onInteract={() => {
+              <SearchResultsView
+                data={search.data}
+                query={search.data.query || q}
+                extraYoutube={youtube.data}
+                youtubePending={youtube.isPending}
+                onInteract={() => {
                   setCommitted(q);
                   addRecent(q);
                 }} />

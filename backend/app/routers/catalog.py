@@ -13,7 +13,9 @@ from ..errors import not_found
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 TEN_MIN = 600
+DEGRADED_TTL = 30  # a search with a failed/timed-out upstream call is retried soon
 search_cache: TTLCache[s.SearchResults] = TTLCache(TEN_MIN)
+youtube_search_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
 artist_cache: TTLCache[s.ArtistPage] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
@@ -25,7 +27,23 @@ async def search(q: str = Query("")) -> s.SearchResults:
     q = q.strip()
     if not q:
         return s.SearchResults(query="")
-    return await search_cache.get_or_set(q.lower(), lambda: yt.search(q))
+    cached = search_cache.get(q.lower())
+    if cached is None:
+        cached, degraded = await yt.search_with_status(q)
+        search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
+    return cached
+
+
+@router.get("/search/youtube", response_model=list[s.Track])
+async def search_youtube(q: str = Query("")) -> list[s.Track]:
+    q = q.strip()
+    if not q:
+        return []
+    cached = youtube_search_cache.get(q.lower())
+    if cached is None:
+        cached, degraded = await yt.search_youtube_only(q)
+        youtube_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
+    return cached
 
 
 @router.get("/search/suggest", response_model=list[str])

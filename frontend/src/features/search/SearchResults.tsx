@@ -50,7 +50,17 @@ function SongRows({ tracks, context, onInteract }: { tracks: Track[]; context: P
   );
 }
 
-function YouTubeRows({ tracks, context, onInteract }: { tracks: Track[]; context: PlaybackContext; onInteract: () => void }) {
+function YouTubeRows({
+  tracks,
+  pending,
+  context,
+  onInteract,
+}: {
+  tracks: Track[];
+  pending: boolean;
+  context: PlaybackContext;
+  onInteract: () => void;
+}) {
   const navigate = useNavigate();
   return (
     <section aria-label="From YouTube">
@@ -82,17 +92,40 @@ function YouTubeRows({ tracks, context, onInteract }: { tracks: Track[]; context
             )}
           </div>
         ))}
+        {pending && (
+          <div aria-hidden="true">
+            {Array.from({ length: 3 }, (_, i) => <SkeletonTrackRow key={i} />)}
+          </div>
+        )}
       </div>
     </section>
   );
 }
 
-/** Grouped search results. Shelves bleed to the page edge, so the parent adds no horizontal padding to them. */
-export function SearchResultsView({ data, query, onInteract }: { data: Results; query: string; onInteract: () => void }) {
+/**
+ * Grouped search results. Shelves bleed to the page edge, so the parent adds no horizontal padding to them.
+ * `extraYoutube` (plain-YouTube results, loaded after `data`) is appended to the YouTube section,
+ * minus videos already shown; `youtubePending` shows skeleton rows there meanwhile.
+ */
+export function SearchResultsView({
+  data,
+  query,
+  extraYoutube,
+  youtubePending = false,
+  onInteract,
+}: {
+  data: Results;
+  query: string;
+  extraYoutube?: Track[];
+  youtubePending?: boolean;
+  onInteract: () => void;
+}) {
   const context: PlaybackContext = { kind: 'search', label: `Search: ${query}`, route: `/search?q=${encodeURIComponent(query)}` };
+  const shownIds = new Set([...data.songs, ...data.youtube].map((t) => t.videoId));
+  const youtube = [...data.youtube, ...(extraYoutube ?? []).filter((t) => !shownIds.has(t.videoId))];
   const nothing =
-    !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !data.youtube.length;
-  if (nothing) return null;
+    !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !youtube.length;
+  if (nothing && !youtubePending) return null;
 
   // The top result already shows this item; keep it out of the shelves.
   const top = data.top;
@@ -119,7 +152,9 @@ export function SearchResultsView({ data, query, onInteract }: { data: Results; 
           <Shelf title="Playlists" gutter="px-4 lg:px-8">{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
         </div>
       )}
-      {data.youtube.length > 0 && <YouTubeRows tracks={data.youtube} context={context} onInteract={onInteract} />}
+      {(youtube.length > 0 || youtubePending) && (
+        <YouTubeRows tracks={youtube} pending={youtubePending} context={context} onInteract={onInteract} />
+      )}
     </div>
   );
 }

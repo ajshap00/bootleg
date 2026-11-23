@@ -10,6 +10,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import auth, stream
 from .config import settings
@@ -19,6 +21,25 @@ from .routers import catalog, history, imports, library, mixtape, playlists, sha
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
+
+
+# Audio relays byte ranges (Content-Range/Content-Length must match the raw bytes) and images
+# are already compressed: these paths pass through uncompressed.
+GZIP_EXEMPT_PREFIXES = ("/api/stream/", "/api/img")
+
+
+class SelectiveGZip:
+    """GZipMiddleware for every response except paths under GZIP_EXEMPT_PREFIXES."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1000) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(GZIP_EXEMPT_PREFIXES):
+            await self.app(scope, receive, send)
+        else:
+            await self.gzip(scope, receive, send)
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -79,6 +100,7 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 def create_app() -> FastAPI:
     app = FastAPI(title="Bootleg", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     _register_errors(app)
+    app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, mixtape.router, imports.router, shares.router, unofficial.router):
         app.include_router(r)

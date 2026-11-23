@@ -1,5 +1,4 @@
-export { PlaylistPage } from './PlaylistPage';
-export type { PlaylistPageProps } from './PlaylistPage';
+// Route pages (PlaylistPage) load lazily from src/layout/lazyRoutes.ts; keep them out of this barrel.
 export { PlaylistPickerHost } from './PlaylistPicker';
 export { CreatePlaylistButton, CreatePlaylistDialog } from './CreatePlaylist';
 export type { CreatePlaylistButtonProps, CreatePlaylistDialogProps } from './CreatePlaylist';

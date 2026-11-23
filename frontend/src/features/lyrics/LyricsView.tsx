@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animate, AnimatePresence, motion } from 'motion/react';
 import type { AnimationPlaybackControls } from 'motion/react';
-import type { LyricLine, Track } from '../../api/types';
+import type { LyricLine } from '../../api/types';
 import { useLyrics } from '../../api/queries';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
 import { useProgress } from '../../player/progress';
@@ -11,6 +11,7 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
+import { lyricsParams } from './params';
 
 const RESUME_MS = 4000;
 
@@ -18,17 +19,6 @@ export interface LyricsViewProps {
   /** Smaller type for the desktop side panel. */
   compact?: boolean;
   className?: string;
-}
-
-/** Segment tracks share their parent's videoId, so key lookups by the segment id instead. */
-function lyricsParams(track: Track | undefined) {
-  if (!track) return null;
-  return {
-    videoId: track.segmentStart != null ? track.id : track.videoId,
-    title: track.title,
-    artist: track.artist,
-    duration: track.duration,
-  };
 }
 
 /** Index of the last line whose time has passed, or -1 before the first line. */

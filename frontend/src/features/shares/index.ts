@@ -1,5 +1,5 @@
+// Route pages load lazily from src/layout/lazyRoutes.ts; keep them out of this barrel.
 export { ShareHost } from './ShareSheet';
-export { SharesPage } from './SharesPage';
 export { SharesInbox } from './SharesInbox';
 export { SharedShelf } from './SharedShelf';
 export { shareStore, useShareStore } from './shareStore';

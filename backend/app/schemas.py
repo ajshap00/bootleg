@@ -95,6 +95,8 @@ class SearchResults(Camel):
     artists: list[ArtistSummary] = []
     playlists: list[YtPlaylistSummary] = []
     youtube: list[Track] = []
+    # True when an upstream call failed or timed out: clients should refetch soon.
+    degraded: bool = False
 
 
 class ArtistPage(Camel):

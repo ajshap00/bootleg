@@ -44,6 +44,8 @@ interface Session {
   advanced: boolean;
   userSeeked: boolean;
   maxTime: number;
+  /** The track has started playing: upcoming tracks may now be prepared (they would compete with its start). */
+  started: boolean;
 }
 
 const emptySession = (): Session => ({
@@ -58,6 +60,7 @@ const emptySession = (): Session => ({
   advanced: false,
   userSeeked: false,
   maxTime: 0,
+  started: false,
 });
 
 interface Fade {
@@ -211,11 +214,15 @@ class Engine {
 
     if (adopt) {
       // Crossfade already started this element on the right source.
+      this.session.started = true;
     } else if (continuing && this.loadedVideo.get(el) === track.videoId && Math.abs(el.currentTime - start) < 2) {
       // Adjacent segment of the same video: keep playing, only the track changes.
+      this.session.started = true;
       this.syncDuration();
       usePlayerStore.getState().setStatus(playing ? 'playing' : 'paused');
     } else if (this.loadedVideo.get(el) === track.videoId && el.readyState > 0) {
+      // Source already loaded: no stream start to protect.
+      this.session.started = true;
       el.currentTime = start;
       if (playing) {
         this.play(el);
@@ -368,6 +375,10 @@ class Engine {
     this.clearStall();
     usePlayerStore.getState().setStatus('playing');
     this.startFrameLoop();
+    if (!this.session.started && this.session.item) {
+      this.session.started = true;
+      this.prepareUpcoming(this.session.item.track);
+    }
   }
 
   private onPause(el: HTMLAudioElement): void {
@@ -647,7 +658,9 @@ class Engine {
     api.put(`/api/resume/${encodeURIComponent(track.id)}`, { position: 0 }).catch(() => undefined);
   }
 
+  /** Resolve the next tracks' streams ahead of time, once the current track has started. */
   private prepareUpcoming(current: Track): void {
+    if (!this.session.started) return;
     for (const item of usePlayerStore.getState().getUpcoming(2)) {
       if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
     }
