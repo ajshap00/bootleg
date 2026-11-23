@@ -370,3 +370,99 @@ def test_stream_never_touches_db_on_loop_and_slow_db_does_not_stall(app, monkeyp
     gap = asyncio.run(go())
     assert on_loop == []
     assert gap < 0.25
+
+
+def test_queue_ids_and_counts_published(app):
+    async def go():
+        c, cookie = await _client(app)
+        async with Stream(app, cookie, PC) as pc, Stream(app, cookie, PHONE) as phone:
+            await phone.next("state")
+            r = await c.put("/api/connect/state", json=body(PC, 1, queueIds=["qa1", "qa2"], nextUpCount=1, upcomingTotal=7))
+            assert r.status_code == 200, r.text
+            st = await phone.next("state")
+            assert st["queueIds"] == ["qa1", "qa2"] and st["nextUpCount"] == 1 and st["upcomingTotal"] == 7
+            # heartbeat: counts follow every PUT, ids stay with the kept queue
+            await c.put("/api/connect/state", json=body(PC, 2, queue=None, nextUpCount=0, upcomingTotal=6))
+            st = await phone.next("state")
+            assert "queueIds" not in st and st["nextUpCount"] == 0 and st["upcomingTotal"] == 6
+            assert (await c.get("/api/connect/state")).json()["queueIds"] == ["qa1", "qa2"]
+            # a queue without ids (older client) clears them
+            await c.put("/api/connect/state", json=body(PC, 3))
+            assert (await c.get("/api/connect/state")).json()["queueIds"] == []
+            # transfer carries ids with the queue
+            await c.put("/api/connect/state", json=body(PC, 4, queueIds=["qb1", "qb2"]))
+            snap = (await c.post("/api/connect/transfer", json={"deviceId": PHONE, "toDeviceId": PHONE})).json()
+            assert snap["queueIds"] == ["qb1", "qb2"] and len(snap["queue"]) == 2
+            assert (await pc.next("command"))["action"] == "transferAway"
+            # ids must match the queue one to one, and need a queue
+            bad = body(PHONE, 1, queueIds=["only-one"])
+            assert (await c.put("/api/connect/state", json=bad)).status_code == 422
+            bad = body(PHONE, 1, queue=None, queueIds=["qa1"])
+            assert (await c.put("/api/connect/state", json=bad)).status_code == 422
+            bad = body(PHONE, 1, queueIds=["ok", "not ok!"])
+            assert (await c.put("/api/connect/state", json=bad)).status_code == 422
+        await c.aclose()
+
+    asyncio.run(go())
+
+
+def test_queue_commands_forwarded_to_active_device(app):
+    async def go():
+        c, cookie = await _client(app)
+        x = track("xyz12345678", title="Song X")
+        async with Stream(app, cookie, PC) as pc, Stream(app, cookie, PHONE) as phone:
+            await c.put("/api/connect/state", json=body(PC, 1, queueIds=["qa1", "qa2"]))
+            cmds = [
+                {"action": "queueAdd", "tracks": [x], "itemIds": ["rph1"], "at": "end"},
+                {"action": "queueAdd", "tracks": [x], "itemIds": ["rph2"], "at": "next"},
+                {"action": "queueRemove", "itemId": "rph1"},
+                {"action": "queueMove", "itemId": "qa2", "toIndex": 0},
+                {"action": "playQueueItem", "itemId": "qa2"},
+                {"action": "clearNextUp"},
+                {"action": "next"},
+            ]
+            for cmd in cmds:
+                r = await c.post("/api/connect/command", json={"deviceId": PHONE, **cmd})
+                assert r.status_code == 200, (cmd, r.text)
+            got = [await pc.next("command") for _ in cmds]
+            assert [g["action"] for g in got] == [cmd["action"] for cmd in cmds]  # in order
+            add = got[0]
+            assert add["tracks"][0]["title"] == "Song X" and add["tracks"][0]["videoId"] == "xyz12345678"
+            assert add["itemIds"] == ["rph1"] and add["at"] == "end" and add["fromDeviceId"] == PHONE
+            assert got[3]["itemId"] == "qa2" and got[3]["toIndex"] == 0
+            assert "tracks" not in got[2] and "position" not in got[2]
+            assert await phone.none_of("command")
+        await c.aclose()
+
+    asyncio.run(go())
+
+
+def test_queue_command_validation(app):
+    async def go():
+        c, cookie = await _client(app)
+        x = track("xyz12345678", title="Song X")
+        bad = [
+            {"action": "queueAdd", "tracks": [x], "at": "end"},  # no ids: the sender could not undo
+            {"action": "queueAdd", "tracks": [x], "itemIds": ["a", "b"], "at": "end"},
+            {"action": "queueAdd", "tracks": [], "itemIds": [], "at": "end"},
+            {"action": "queueAdd", "tracks": [x], "itemIds": ["a"], "at": "middle"},
+            {"action": "queueAdd", "tracks": [x] * 201, "itemIds": [f"i{n}" for n in range(201)], "at": "end"},
+            {"action": "queueRemove"},
+            {"action": "queueRemove", "itemId": "has space"},
+            {"action": "queueMove", "itemId": "qa1"},
+            {"action": "queueMove", "itemId": "qa1", "toIndex": -1},
+            {"action": "playQueueItem"},
+            {"action": "shuffleEverything"},
+        ]
+        async with Stream(app, cookie, PC) as pc:
+            await c.put("/api/connect/state", json=body(PC, 1))
+            for cmd in bad:
+                r = await c.post("/api/connect/command", json={"deviceId": PHONE, **cmd})
+                assert r.status_code == 422, cmd
+            assert await pc.none_of("command")
+        # valid, but nobody is playing
+        r = await c.post("/api/connect/command", json={"deviceId": PHONE, "action": "queueRemove", "itemId": "qa1"})
+        assert r.status_code == 409 and r.json()["error"] == "no_active_device"
+        await c.aclose()
+
+    asyncio.run(go())

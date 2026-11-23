@@ -83,6 +83,8 @@ export interface SearchResults {
   youtube: Track[];
   /** an upstream call failed or timed out; refetch soon */
   degraded?: boolean;
+  /** Spotify picked the official songs, albums and artists and their order (`songs` is in Spotify's order) */
+  spotify?: boolean;
 }
 
 /** `/api/search/soundcloud`: playable uploads and sets (a set opens at `/ytplaylist/sc:<id>`). */
@@ -294,8 +296,14 @@ export interface ConnectState {
   track: Track | null;
   /** Present when it changed since the last `state` on this stream (always from GET/transfer). */
   queue?: Track[];
+  /** The publisher's queue entry ids, parallel to `queue`; sent with it. Empty from older clients. */
+  queueIds?: string[];
   queueRev: number;
   index: number;
+  /** Entries right after `index` that are the user's Next Up list. */
+  nextUpCount: number;
+  /** Tracks left to play on the active device, beyond the queue window too; null from older clients. */
+  upcomingTotal: number | null;
   context: ConnectContext | null;
   /** Seconds at `updatedAt` (segment-relative). */
   position: number;
@@ -341,7 +349,11 @@ export interface ConnectPublish {
   track: Track | null;
   /** Omit when unchanged (heartbeats). Max 200. */
   queue?: Track[];
+  /** `QueueItem.uid` of each `queue` entry; only together with `queue`. */
+  queueIds?: string[];
   index: number;
+  nextUpCount?: number;
+  upcomingTotal?: number | null;
   context?: ConnectContext | null;
   position: number;
   playing: boolean;
@@ -352,8 +364,19 @@ export interface ConnectPublish {
 
 export type ConnectRemoteAction = 'play' | 'pause' | 'next' | 'prev' | 'seek';
 
+/** Queue edits a passive device sends; entries are named by `QueueItem.uid`, never by index. */
+export type ConnectQueueEdit =
+  /** `itemIds` are minted by the sender, so it can undo the add. `next` = Play Next, `end` = Add to Queue. */
+  | { action: 'queueAdd'; tracks: Track[]; itemIds: string[]; at: 'next' | 'end' }
+  | { action: 'queueRemove'; itemId: string }
+  /** `toIndex` is relative to the entry's own section (Next Up, or the rest of the upcoming queue). */
+  | { action: 'queueMove'; itemId: string; toIndex: number }
+  | { action: 'playQueueItem'; itemId: string }
+  | { action: 'clearNextUp' };
+
 export type ConnectCommand =
   | { action: ConnectRemoteAction; position?: number; fromDeviceId: string; serverTime: number }
+  | (ConnectQueueEdit & { fromDeviceId: string; serverTime: number })
   | { action: 'transferAway'; fromDeviceId: string; serverTime: number }
   | { action: 'takeOver'; fromDeviceId: string; serverTime: number; state: ConnectState & { queue: Track[] } };
 

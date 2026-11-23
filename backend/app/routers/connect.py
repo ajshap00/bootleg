@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .. import connect as hub_mod
 from .. import schemas as s
@@ -25,6 +25,8 @@ router = APIRouter(prefix="/api/connect", dependencies=[Depends(current_user)])
 DEVICE_ID = r"^[A-Za-z0-9_-]{8,64}$"
 MAX_BODY = 512 * 1024
 DeviceId = Annotated[str, Field(pattern=DEVICE_ID)]
+# A queue entry's id on the publishing device (`QueueItem.uid`); stable while the entry exists.
+ItemId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
 
 class ContextBody(s.Camel):
@@ -39,7 +41,10 @@ class StateBody(s.Camel):
     claim: bool = False
     track: s.Track | None = None
     queue: list[s.Track] | None = Field(default=None, max_length=hub_mod.MAX_QUEUE)
+    queue_ids: list[ItemId] | None = Field(default=None, max_length=hub_mod.MAX_QUEUE)
     index: int = Field(default=0, ge=0)
+    next_up_count: int = Field(default=0, ge=0)
+    upcoming_total: int | None = Field(default=None, ge=0)
     context: ContextBody | None = None
     position: float = Field(default=0, ge=0)
     playing: bool = False
@@ -47,11 +52,44 @@ class StateBody(s.Camel):
     shuffle: bool = False
     repeat: Literal["off", "all", "one"] = "off"
 
+    @model_validator(mode="after")
+    def _ids_match_queue(self) -> StateBody:
+        if self.queue_ids is not None and (self.queue is None or len(self.queue_ids) != len(self.queue)):
+            raise ValueError("queueIds must be sent with queue, one id per track")
+        return self
+
+
+# Fields each action needs. Queue edits name entries by id, never by index, so an edit made
+# against a slightly stale queue cannot hit the wrong entry.
+_COMMAND_FIELDS: dict[str, tuple[str, ...]] = {
+    "queueAdd": ("tracks", "item_ids", "at"),
+    "queueRemove": ("item_id",),
+    "queueMove": ("item_id", "to_index"),
+    "playQueueItem": ("item_id",),
+}
+
 
 class CommandBody(s.Camel):
     device_id: DeviceId
-    action: Literal["play", "pause", "next", "prev", "seek"]
+    action: Literal[
+        "play", "pause", "next", "prev", "seek",
+        "queueAdd", "queueRemove", "queueMove", "playQueueItem", "clearNextUp",
+    ]
     position: float | None = Field(default=None, ge=0)
+    tracks: list[s.Track] | None = Field(default=None, min_length=1, max_length=hub_mod.MAX_QUEUE)
+    item_ids: list[ItemId] | None = Field(default=None, max_length=hub_mod.MAX_QUEUE)
+    at: Literal["next", "end"] | None = None
+    item_id: ItemId | None = None
+    to_index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _required_fields(self) -> CommandBody:
+        missing = [f for f in _COMMAND_FIELDS.get(self.action, ()) if getattr(self, f) is None]
+        if missing:
+            raise ValueError(f"{self.action} needs {', '.join(missing)}")
+        if self.tracks is not None and (self.item_ids is None or len(self.item_ids) != len(self.tracks)):
+            raise ValueError("itemIds must have one id per track")
+        return self
 
 
 class TransferBody(s.Camel):
@@ -136,6 +174,7 @@ async def put_state(body: StateBody, user: CurrentUser, h: Hub) -> dict:
     payload = body.model_dump(by_alias=True, exclude={"device_id", "seq", "claim"})
     if body.queue is None:
         payload.pop("queue")
+        payload.pop("queueIds")
     try:
         accepted = h.publish(user.id, body.device_id, body.seq, payload, claim=body.claim)
     except ConnectError as e:
@@ -147,7 +186,8 @@ async def put_state(body: StateBody, user: CurrentUser, h: Hub) -> dict:
 async def post_command(body: CommandBody, user: CurrentUser, h: Hub) -> dict:
     assert user.id is not None
     try:
-        h.command(user.id, body.device_id, body.action, body.position)
+        fields = body.model_dump(by_alias=True, exclude={"device_id", "action"})
+        h.command(user.id, body.device_id, body.action, {k: v for k, v in fields.items() if v is not None})
     except ConnectError as e:
         raise _raise(e) from None
     return {"ok": True}

@@ -70,8 +70,9 @@ interface PlayerActions {
   next: (auto?: boolean) => void;
   prev: () => void;
   seek: (seconds: number) => void;
-  playNext: (tracks: Track[]) => void;
-  addToQueue: (tracks: Track[]) => void;
+  /** `uids` names the new entries (a Connect remote add mints them); fresh ones otherwise. */
+  playNext: (tracks: Track[], uids?: string[]) => void;
+  addToQueue: (tracks: Track[], uids?: string[]) => void;
   removeFromQueue: (uid: string) => void;
   reorderNextUp: (items: QueueItem[]) => void;
   /** Reorder the upcoming part of the source queue (everything after the current index). */
@@ -101,8 +102,9 @@ export type PlayerState = PlayerData & PlayerActions;
 let uidCounter = 0;
 // Session prefix keeps uids unique against queue entries restored from a previous launch.
 const uidPrefix = Math.random().toString(36).slice(2, 7);
-const makeItems = (tracks: Track[]): QueueItem[] =>
-  tracks.map((track) => ({ uid: `q${uidPrefix}${++uidCounter}`, track }));
+export const newQueueUid = (): string => `q${uidPrefix}${++uidCounter}`;
+const makeItems = (tracks: Track[], uids?: string[]): QueueItem[] =>
+  tracks.map((track, i) => ({ uid: uids?.[i] ?? newQueueUid(), track }));
 let seekCounter = 0;
 let autoplayInFlight = false;
 let playWhenFilled = false;
@@ -274,18 +276,18 @@ export const usePlayerStore = create<PlayerState>()(
         set({ seekRequest: { position: Math.max(0, seconds), id: ++seekCounter } });
       },
 
-      playNext: (tracks) => {
+      playNext: (tracks, uids) => {
         if (tracks.length === 0) return;
         const s = get();
         if (!s.current) return get().play(tracks, 0, null);
-        set({ nextUp: [...makeItems(tracks), ...s.nextUp] });
+        set({ nextUp: [...makeItems(tracks, uids), ...s.nextUp] });
       },
 
-      addToQueue: (tracks) => {
+      addToQueue: (tracks, uids) => {
         if (tracks.length === 0) return;
         const s = get();
         if (!s.current) return get().play(tracks, 0, null);
-        set({ nextUp: [...s.nextUp, ...makeItems(tracks)] });
+        set({ nextUp: [...s.nextUp, ...makeItems(tracks, uids)] });
       },
 
       removeFromQueue: (uid) => {

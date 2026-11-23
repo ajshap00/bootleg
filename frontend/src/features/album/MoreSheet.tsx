@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router';
 import type { AlbumPage } from '../../api/types';
-import { usePlayerStore } from '../../player/store';
+import { queueActions } from '../../player/connect';
 import { Icon } from '../../ui/Icons';
 import type { IconName } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
@@ -20,7 +20,7 @@ export function MoreSheet({ page, open, onClose }: { page: AlbumPage; open: bool
       label: 'Play next',
       icon: 'next',
       run: () => {
-        usePlayerStore.getState().playNext(page.tracks.slice());
+        queueActions.playNext(page.tracks.slice());
         toast('Playing next');
       },
     },
@@ -28,7 +28,7 @@ export function MoreSheet({ page, open, onClose }: { page: AlbumPage; open: bool
       label: 'Add to queue',
       icon: 'queue',
       run: () => {
-        usePlayerStore.getState().addToQueue(page.tracks.slice());
+        queueActions.add(page.tracks.slice());
         toast('Added to queue');
       },
     },

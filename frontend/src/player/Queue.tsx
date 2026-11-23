@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Reorder, useDragControls } from 'motion/react';
 import { Artwork } from '../ui/Artwork';
 import { EmptyState } from '../ui/EmptyState';
@@ -13,6 +13,8 @@ import { ContextLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { DownloadedMark } from '../features/downloads/DownloadedMark';
 import { PlayingIndicator } from './PlayingIndicator';
+import { queueActions, useConnect, useDisplayPlaying, usePassive, useRemoteQueue } from './connect';
+import type { RemoteQueueView } from './connect';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
@@ -24,20 +26,22 @@ interface RowProps {
   item: QueueItem;
   bg: string;
   current?: boolean;
+  /** Another device's queue that cannot be edited from here (it publishes no entry ids). */
+  readOnly?: boolean;
   /** Pointer-down handler for the drag handle; omit to hide the handle. */
   onHandleDown?: (e: React.PointerEvent) => void;
 }
 
 /** Queue entry with the song menu ("Remove from Queue" lives there, not behind a swipe). */
-function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
-  const playing = usePlayerStore((s) => s.playing);
+function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
+  const playing = useDisplayPlaying();
   const { track } = item;
   const body = (
     <div className={cn('flex h-[60px] items-center gap-1 rounded-sm pr-1 pl-2', bg)}>
       <Pressable
         pressScale={0.99}
-        onClick={() => usePlayerStore.getState().playItem(item.uid)}
-        disabled={current}
+        onClick={() => queueActions.jump(item.uid)}
+        disabled={current || readOnly}
         className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-100"
       >
         <Artwork src={track.artworkUrl} shape="sm" size={44} />
@@ -77,13 +81,13 @@ function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
     </div>
   );
   return (
-    <TrackMenu track={track} queueUid={item.uid}>
+    <TrackMenu track={track} queueUid={current || readOnly ? undefined : item.uid}>
       {body}
     </TrackMenu>
   );
 }
 
-function ReorderRow({ item, bg }: { item: QueueItem; bg: string }) {
+function ReorderRow({ item, bg, onDragEnd }: { item: QueueItem; bg: string; onDragEnd: () => void }) {
   const controls = useDragControls();
   return (
     <Reorder.Item
@@ -91,6 +95,7 @@ function ReorderRow({ item, bg }: { item: QueueItem; bg: string }) {
       value={item}
       dragListener={false}
       dragControls={controls}
+      onDragEnd={onDragEnd}
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
       className="relative rounded-sm"
     >
@@ -114,15 +119,57 @@ export interface QueueProps {
   className?: string;
 }
 
-/** Now playing, the user's Next Up list, then the rest of the source context. */
+type Section = 'nextUp' | 'rest';
+
+/**
+ * Now playing, the user's Next Up list, then the rest of the source context. While another device
+ * plays (Connect passive) it shows and edits that device's queue instead.
+ */
 export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const current = usePlayerStore((s) => s.current);
-  const nextUp = usePlayerStore((s) => s.nextUp);
+  const passive = usePassive();
+  const remote = useRemoteQueue();
+  const localCurrent = usePlayerStore((s) => s.current);
+  const localNextUp = usePlayerStore((s) => s.nextUp);
   const queue = usePlayerStore((s) => s.queue);
   const index = usePlayerStore((s) => s.index);
   const context = usePlayerStore((s) => s.context);
-  const upcoming = queue.slice(index + 1);
+  const remoteContext = useConnect((c) => c.remote?.context ?? null);
+  // A remote drag reorders a copy; the drop sends one move instead of one per swap.
+  const [drag, setDrag] = useState<{ section: Section; items: QueueItem[] } | null>(null);
+
+  const view: RemoteQueueView = passive
+    ? remote
+    : { current: localCurrent, nextUp: localNextUp, rest: queue.slice(index + 1), more: 0, editable: true };
+  const { current, editable } = view;
+  const nextUp = drag?.section === 'nextUp' ? drag.items : view.nextUp;
+  const upcoming = drag?.section === 'rest' ? drag.items : view.rest;
+  const hasContext = passive ? remoteContext !== null : context !== null;
+
+  const reorder = (section: Section, items: QueueItem[]) => {
+    if (!passive) {
+      const store = usePlayerStore.getState();
+      if (section === 'nextUp') store.reorderNextUp(items);
+      else store.reorderQueue(items);
+      return;
+    }
+    setDrag({ section, items });
+  };
+  const dropped = (uid: string) => {
+    setDrag(null);
+    const at = drag ? drag.items.findIndex((i) => i.uid === uid) : -1;
+    if (passive && at >= 0) queueActions.move(uid, at);
+  };
+  const rows = (section: Section, items: QueueItem[]) =>
+    editable ? (
+      <Reorder.Group as="div" axis="y" values={items} onReorder={(next) => reorder(section, next)}>
+        {items.map((item) => (
+          <ReorderRow key={item.uid} item={item} bg={rowBg} onDragEnd={() => dropped(item.uid)} />
+        ))}
+      </Reorder.Group>
+    ) : (
+      items.map((item) => <QueueRow key={item.uid} item={item} bg={rowBg} readOnly />)
+    );
 
   if (!current) {
     return <EmptyState icon="queue" title="Nothing queued" description="Play something and it shows up here." />;
@@ -137,33 +184,26 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
         <>
           <SectionHeader
             action={
-              <Pressable
-                onClick={() => usePlayerStore.getState().clearNextUp()}
-                className="rounded-full px-2 py-1 text-caption font-semibold text-accent"
-              >
-                Clear
-              </Pressable>
+              editable && (
+                <Pressable
+                  onClick={() => queueActions.clearNextUp()}
+                  className="rounded-full px-2 py-1 text-caption font-semibold text-accent"
+                >
+                  Clear
+                </Pressable>
+              )
             }
           >
             Next up
           </SectionHeader>
-          <Reorder.Group
-            as="div"
-            axis="y"
-            values={nextUp}
-            onReorder={(items) => usePlayerStore.getState().reorderNextUp(items)}
-          >
-            {nextUp.map((item) => (
-              <ReorderRow key={item.uid} item={item} bg={rowBg} />
-            ))}
-          </Reorder.Group>
+          {rows('nextUp', nextUp)}
         </>
       )}
 
       {upcoming.length > 0 && (
         <>
           <SectionHeader>
-            {context ? (
+            {hasContext ? (
               <>
                 From <ContextLink fallback="" closeOverlay className="text-fg" />
               </>
@@ -172,16 +212,7 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
             )}
           </SectionHeader>
           {upcoming.length <= REORDER_LIMIT ? (
-            <Reorder.Group
-              as="div"
-              axis="y"
-              values={upcoming}
-              onReorder={(items) => usePlayerStore.getState().reorderQueue(items)}
-            >
-              {upcoming.map((item) => (
-                <ReorderRow key={item.uid} item={item} bg={rowBg} />
-              ))}
-            </Reorder.Group>
+            rows('rest', upcoming)
           ) : (
             <VirtualList
               items={upcoming}
@@ -189,11 +220,12 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
               overscan={14}
               scrollParent={scrollRef}
               getKey={(item) => item.uid}
-              renderItem={(item) => <QueueRow item={item} bg={rowBg} />}
+              renderItem={(item) => <QueueRow item={item} bg={rowBg} readOnly={!editable} />}
             />
           )}
         </>
       )}
+      {view.more > 0 && <p className="px-3 pt-3 text-caption text-fg-3">{view.more} more</p>}
     </div>
   );
 }

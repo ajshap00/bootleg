@@ -4,6 +4,7 @@ import { useToggleLike } from '../../api/mutations';
 import { useIsLiked } from '../../api/queries';
 import type { Track } from '../../api/types';
 import { useUiStore } from '../../layout/uiStore';
+import { queueActions } from '../../player/connect';
 import { useNowPlayingUi } from '../../player/nowPlayingStore';
 import { usePlayerStore } from '../../player/store';
 import { artistRoute, resolveArtistRoute, titleRoute } from '../../player/trackLinks';
@@ -12,14 +13,13 @@ import { toast } from '../../ui/toast';
 import { pickerStore } from '../playlists/pickerStore';
 import { shareStore } from '../shares/shareStore';
 
-/** Append to the queue (after Next Up) with an Undo toast. With nothing loaded, addToQueue starts playback instead. */
+/**
+ * Append to the queue (after Next Up) with an Undo toast; while another device plays, to its queue.
+ * With nothing loaded, it starts playback instead.
+ */
 export function addToQueueWithUndo(track: Track): void {
-  const store = usePlayerStore.getState();
-  const queuedBehindCurrent = store.current !== null;
-  store.addToQueue([track]);
-  if (!queuedBehindCurrent) return;
-  const uid = usePlayerStore.getState().nextUp.at(-1)?.uid;
-  toast('Added to queue', uid ? { action: { label: 'Undo', onClick: () => usePlayerStore.getState().removeFromQueue(uid) } } : {});
+  const uid = queueActions.add([track])?.[0];
+  if (uid) toast('Added to queue', { action: { label: 'Undo', onClick: () => queueActions.remove(uid) } });
 }
 
 /** Public link for a track, or null when the source has no stable URL (SoundCloud, Spotify imports). */
@@ -79,7 +79,7 @@ export function useTrackMenuItems(track: Track, opts: TrackMenuOptions = {}): Co
       label: 'Play Next',
       icon: 'next',
       onSelect: () => {
-        usePlayerStore.getState().playNext([track]);
+        queueActions.playNext([track]);
         toast('Playing next');
       },
     },
@@ -95,7 +95,7 @@ export function useTrackMenuItems(track: Track, opts: TrackMenuOptions = {}): Co
   }
   if (opts.queueUid && !isPlayingEntry) {
     const uid = opts.queueUid;
-    items.push({ label: 'Remove from Queue', icon: 'close', danger: true, onSelect: () => usePlayerStore.getState().removeFromQueue(uid) });
+    items.push({ label: 'Remove from Queue', icon: 'close', danger: true, onSelect: () => queueActions.remove(uid) });
   }
   items.push({
     label: liked ? 'Unlike' : 'Like',

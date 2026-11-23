@@ -6,6 +6,7 @@
  * can take playback over. Remote state lives in its own store and is never copied into the
  * player store (the engine, persistence and Media Session all follow that one).
  */
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { api, isApiError } from '../api/client';
 import { isOffline, useConnectivity } from '../api/connectivity';
@@ -14,6 +15,7 @@ import type {
   ConnectDevice,
   ConnectDevices,
   ConnectPublish,
+  ConnectQueueEdit,
   ConnectRemoteAction,
   ConnectSnapshot,
   ConnectState,
@@ -23,7 +25,7 @@ import { toast } from '../ui/toast';
 import { getEngine } from './engine';
 import { useProgress } from './progress';
 import type { ProgressState } from './progress';
-import { usePlayerStore } from './store';
+import { newQueueUid, usePlayerStore } from './store';
 import type { PlaybackContext, PlayerState, QueueItem } from './store';
 
 const DEVICE_KEY = 'bootleg-connect-device';
@@ -32,8 +34,19 @@ const REMOTE_TICK_MS = 250;
 const MAX_QUEUE = 200;
 const QUEUE_HISTORY = 20;
 const MAX_BACKOFF_MS = 30_000;
+/** An optimistic remote queue edit shows this long at most when the active device never republishes. */
+const QUEUE_EDIT_MS = 5_000;
+const COMMAND_TIMEOUT_MS = 8_000;
 
-type RemoteState = ConnectState & { queue: Track[] };
+type RemoteState = ConnectState & { queue: Track[]; queueIds: string[] };
+
+/** The remote queue as the passive Queue panel shows it: Next Up, then the rest. */
+export interface RemoteQueueEdit {
+  /** `remote.queueRev` the edit was made against; a newer queue from the server replaces it. */
+  rev: number;
+  nextUp: QueueItem[];
+  rest: QueueItem[];
+}
 
 interface ConnectStore {
   deviceId: string;
@@ -47,6 +60,8 @@ interface ConnectStore {
   active: boolean;
   /** A takeover could not start audio without a gesture: show "Tap to play here". */
   tapToPlay: boolean;
+  /** Passive queue edits sent but not yet republished by the active device. */
+  queueEdit: RemoteQueueEdit | null;
 }
 
 // ---- device identity -------------------------------------------------------------------
@@ -94,6 +109,7 @@ export const useConnect = create<ConnectStore>(() => ({
   skew: 0,
   active: false,
   tapToPlay: false,
+  queueEdit: null,
 }));
 
 /** Extrapolated remote progress, refreshed a few times a second while passive. */
@@ -193,9 +209,12 @@ function applyState(s: ConnectState): void {
   if (s.version < appliedVersion) return;
   appliedVersion = s.version;
   const c = useConnect.getState();
-  const queue = s.queue ?? (c.remote && c.remote.queueRev === s.queueRev ? c.remote.queue : s.track ? [s.track] : []);
+  const kept = c.remote && c.remote.queueRev === s.queueRev ? c.remote : null;
+  const queue = s.queue ?? kept?.queue ?? (s.track ? [s.track] : []);
+  const queueIds = s.queue ? (s.queueIds ?? []) : (kept?.queueIds ?? []);
   const active = s.activeDeviceId === c.deviceId;
-  useConnect.setState({ remote: { ...s, queue }, skew: s.serverTime - Date.now(), active });
+  const queueEdit = c.queueEdit && c.queueEdit.rev === s.queueRev ? c.queueEdit : null;
+  useConnect.setState({ remote: { ...s, queue, queueIds }, skew: s.serverTime - Date.now(), active, queueEdit });
   if (c.active && !active && s.activeDeviceId !== null && !transferring) loseActivity();
   // Silent too long and timed out, but still playing here: publishing makes this device active again.
   // (`claim` lets a non-active device PUT; the server ignores it while no device is active.)
@@ -264,6 +283,7 @@ function schedulePublish(claim: boolean): void {
 
 function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; queueKey: string } {
   const { items, index } = flattenQueue(s);
+  const upcomingTotal = s.current ? s.nextUp.length + Math.max(0, s.queue.length - 1 - s.index) : 0;
   const queueKey = items.map((i) => i.uid).join(',');
   // Full body every time: the server overwrites every field except `queue` on each PUT.
   const body: ConnectPublish = {
@@ -271,6 +291,8 @@ function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; qu
     seq: nextSeq(),
     track: s.current?.track ?? null,
     index,
+    nextUpCount: Math.min(s.nextUp.length, Math.max(0, items.length - index - 1)),
+    upcomingTotal,
     context: s.context ? { kind: s.context.kind, label: s.context.label, route: s.context.route ?? null } : null,
     position: Math.max(0, useProgress.getState().position),
     playing,
@@ -280,6 +302,7 @@ function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; qu
   };
   if (queueKey !== lastQueueKey || useConnect.getState().remote?.queueRev !== sentQueueRev) {
     body.queue = items.map((i) => i.track);
+    body.queueIds = items.map((i) => i.uid);
   }
   return { body, queueKey };
 }
@@ -332,11 +355,54 @@ function onCommand(cmd: ConnectCommand): void {
     case 'takeOver':
       takeOver(cmd.state, cmd.fromDeviceId);
       return;
+    default:
+      applyQueueEdit(cmd);
   }
 }
 
+/** A passive device edited our queue: apply it here; the store change republishes it. */
+function applyQueueEdit(cmd: ConnectQueueEdit): void {
+  const store = usePlayerStore.getState();
+  switch (cmd.action) {
+    case 'queueAdd':
+      if (cmd.at === 'next') store.playNext(cmd.tracks, cmd.itemIds);
+      else store.addToQueue(cmd.tracks, cmd.itemIds);
+      return;
+    case 'queueRemove':
+      store.removeFromQueue(cmd.itemId);
+      return;
+    case 'queueMove':
+      moveLocal(cmd.itemId, cmd.toIndex);
+      return;
+    case 'playQueueItem':
+      store.playItem(cmd.itemId);
+      return;
+    case 'clearNextUp':
+      store.clearNextUp();
+      return;
+  }
+}
+
+/** Move `list`'s entry `uid` to `toIndex` (clamped); null when it is not there. */
+function moved(list: QueueItem[], uid: string, toIndex: number): QueueItem[] | null {
+  const item = list.find((i) => i.uid === uid);
+  if (!item) return null;
+  const rest = list.filter((i) => i !== item);
+  rest.splice(Math.min(Math.max(0, toIndex), rest.length), 0, item);
+  return rest;
+}
+
+/** Move an upcoming entry within its own section (Next Up, or the rest of the queue). */
+function moveLocal(uid: string, toIndex: number): void {
+  const s = usePlayerStore.getState();
+  const nextUp = moved(s.nextUp, uid, toIndex);
+  if (nextUp) return s.reorderNextUp(nextUp);
+  const rest = moved(s.queue.slice(s.index + 1), uid, toIndex);
+  if (rest) s.reorderQueue(rest);
+}
+
 /** Load the remote session here at `position`. Synchronous up to `play()`, so a tap counts as the gesture. */
-function adoptRemote(r: RemoteState, position: number, playing: boolean): void {
+function adoptRemote(r: ConnectState & { queue: Track[] }, position: number, playing: boolean): void {
   if (!r.track) return;
   const track = r.track;
   const inQueue = r.queue[r.index]?.id === track.id;
@@ -348,7 +414,7 @@ function adoptRemote(r: RemoteState, position: number, playing: boolean): void {
   if (position > 0) usePlayerStore.getState().seek(position);
 }
 
-function takeOver(state: RemoteState, from: string): void {
+function takeOver(state: ConnectState & { queue: Track[] }, from: string): void {
   applyState(state);
   useConnect.setState({ active: true });
   const me = useConnect.getState().deviceId;
@@ -357,6 +423,27 @@ function takeOver(state: RemoteState, from: string): void {
   if (from === me || transferring || (s.playing && s.current?.track.id === state.track?.id)) return;
   if (!state.track) return;
   adoptRemote(state, extrapolate(state, useConnect.getState().skew), state.playing);
+}
+
+/**
+ * Commands go out one at a time, in order: "Add to Queue" then "Next" must reach the active
+ * device in that order, or it skips to the wrong track. Resolves false when the send failed.
+ */
+let sendChain: Promise<unknown> = Promise.resolve();
+function sendCommand(cmd: { action: ConnectRemoteAction; position?: number } | ConnectQueueEdit): Promise<boolean> {
+  const deviceId = useConnect.getState().deviceId;
+  const sent = sendChain.then(() =>
+    // Time-boxed: one hung request on a weak connection must not hold every later command.
+    api.post('/api/connect/command', { deviceId, ...cmd }, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) }).then(
+      () => true,
+      (e: unknown) => {
+        toast(isApiError(e) && e.error === 'no_active_device' ? 'That device is no longer playing' : "Couldn't reach the other device");
+        return false;
+      },
+    ),
+  );
+  sendChain = sent;
+  return sent;
 }
 
 function remoteCommand(action: ConnectRemoteAction, position?: number): void {
@@ -374,9 +461,7 @@ function remoteCommand(action: ConnectRemoteAction, position?: number): void {
     });
     tickRemote();
   }
-  api.post('/api/connect/command', { deviceId: c.deviceId, action, position }).catch((e: unknown) => {
-    if (isApiError(e) && e.error === 'no_active_device') toast('That device is no longer playing');
-  });
+  void sendCommand({ action, position });
 }
 
 /** Player controls: drive the remote device while passive, else the local player. */
@@ -396,6 +481,120 @@ export const transport = {
   seek(seconds: number): void {
     if (isPassive()) remoteCommand('seek', Math.max(0, seconds));
     else usePlayerStore.getState().seek(seconds);
+  },
+};
+
+// ---- queue: the local one, or the active device's while passive -------------------------
+
+export interface RemoteQueueView {
+  current: QueueItem | null;
+  nextUp: QueueItem[];
+  rest: QueueItem[];
+  /** Upcoming tracks on the active device beyond the published window. */
+  more: number;
+  /** Entries carry the active device's ids, so they can be removed, moved and played. */
+  editable: boolean;
+}
+
+/** The active device's queue from its published window, with a pending optimistic edit applied. */
+function remoteQueueView(r: RemoteState | null, edit: RemoteQueueEdit | null): RemoteQueueView {
+  if (!r?.track) return { current: null, nextUp: [], rest: [], more: 0, editable: false };
+  const aligned = r.queue[r.index]?.id === r.track.id;
+  const editable = aligned && r.queueIds.length === r.queue.length;
+  const items = r.queue.map((track, i) => ({ uid: editable ? (r.queueIds[i] as string) : `remote-${i}`, track }));
+  const current = aligned ? (items[r.index] as QueueItem) : { uid: 'remote-current', track: r.track };
+  const upcoming = aligned ? items.slice(r.index + 1) : [];
+  const more = r.upcomingTotal != null ? Math.max(0, r.upcomingTotal - upcoming.length) : 0;
+  if (edit && edit.rev === r.queueRev) return { current, nextUp: edit.nextUp, rest: edit.rest, more, editable };
+  const split = Math.min(Math.max(0, r.nextUpCount ?? 0), upcoming.length);
+  return { current, nextUp: upcoming.slice(0, split), rest: upcoming.slice(split), more, editable };
+}
+
+export function useRemoteQueue(): RemoteQueueView {
+  const remote = useConnect((c) => c.remote);
+  const edit = useConnect((c) => c.queueEdit);
+  return useMemo(() => remoteQueueView(remote, edit), [remote, edit]);
+}
+
+let queueEditTimer: number | undefined;
+
+/**
+ * Show a remote queue edit at once. The active device's republished queue (a newer queueRev)
+ * replaces it; a failed send, or no republish within QUEUE_EDIT_MS, drops it.
+ */
+function editRemote(change: (v: RemoteQueueView) => Pick<RemoteQueueView, 'nextUp' | 'rest'> | null, cmd: ConnectQueueEdit): void {
+  const c = useConnect.getState();
+  const view = remoteQueueView(c.remote, c.queueEdit);
+  const next = c.remote && view.editable ? change(view) : null;
+  let edit: RemoteQueueEdit | null = null;
+  if (c.remote && next) {
+    edit = { rev: c.remote.queueRev, ...next };
+    useConnect.setState({ queueEdit: edit });
+    window.clearTimeout(queueEditTimer);
+    queueEditTimer = window.setTimeout(() => {
+      if (useConnect.getState().queueEdit === edit) useConnect.setState({ queueEdit: null });
+    }, QUEUE_EDIT_MS);
+  }
+  void sendCommand(cmd).then((ok) => {
+    if (!ok && edit && useConnect.getState().queueEdit === edit) useConnect.setState({ queueEdit: null });
+  });
+}
+
+function addTracks(tracks: Track[], at: 'next' | 'end'): string[] | null {
+  if (tracks.length === 0) return null;
+  const uids = tracks.map(() => newQueueUid());
+  if (isPassive()) {
+    const items = tracks.map((track, i) => ({ uid: uids[i] as string, track }));
+    editRemote(
+      (v) => ({ nextUp: at === 'next' ? [...items, ...v.nextUp] : [...v.nextUp, ...items], rest: v.rest }),
+      { action: 'queueAdd', tracks, itemIds: uids, at },
+    );
+    return uids;
+  }
+  const store = usePlayerStore.getState();
+  const startsPlayback = store.current === null;
+  if (at === 'next') store.playNext(tracks, uids);
+  else store.addToQueue(tracks, uids);
+  return startsPlayback ? null : uids;
+}
+
+/**
+ * Queue edits from the UI. While passive they edit the active device's queue (remote command,
+ * shown optimistically); otherwise the local player's. Entries are named by `QueueItem.uid`.
+ */
+export const queueActions = {
+  /** Add to Queue (after Next Up). Returns the new entries' uids, or null when it started playback instead. */
+  add: (tracks: Track[]): string[] | null => addTracks(tracks, 'end'),
+  /** Play Next. Same return as `add`. */
+  playNext: (tracks: Track[]): string[] | null => addTracks(tracks, 'next'),
+  remove(uid: string): void {
+    if (!isPassive()) return usePlayerStore.getState().removeFromQueue(uid);
+    editRemote(
+      (v) => ({ nextUp: v.nextUp.filter((i) => i.uid !== uid), rest: v.rest.filter((i) => i.uid !== uid) }),
+      { action: 'queueRemove', itemId: uid },
+    );
+  },
+  /** Move an upcoming entry to `toIndex` within its own section (Next Up, or the rest). */
+  move(uid: string, toIndex: number): void {
+    if (!isPassive()) return moveLocal(uid, toIndex);
+    editRemote(
+      (v) => {
+        const nextUp = moved(v.nextUp, uid, toIndex);
+        if (nextUp) return { nextUp, rest: v.rest };
+        const rest = moved(v.rest, uid, toIndex);
+        return rest ? { nextUp: v.nextUp, rest } : null;
+      },
+      { action: 'queueMove', itemId: uid, toIndex },
+    );
+  },
+  /** Play an entry already in the queue. */
+  jump(uid: string): void {
+    if (!isPassive()) return usePlayerStore.getState().playItem(uid);
+    void sendCommand({ action: 'playQueueItem', itemId: uid });
+  },
+  clearNextUp(): void {
+    if (!isPassive()) return usePlayerStore.getState().clearNextUp();
+    editRemote((v) => ({ nextUp: [], rest: v.rest }), { action: 'clearNextUp' });
   },
 };
 
@@ -517,6 +716,7 @@ function publishFinalPause(): void {
   if (!c.active || !s.playing || isOffline()) return;
   const { body } = buildBody(s, false);
   delete body.queue;
+  delete body.queueIds;
   try {
     void fetch('/api/connect/state', {
       method: 'PUT',
@@ -536,7 +736,7 @@ export function stopConnect(): void {
   closeStream();
   sentQueueRev = -1;
   lastQueueKey = '';
-  useConnect.setState({ remote: null, devices: [], active: false, tapToPlay: false });
+  useConnect.setState({ remote: null, devices: [], active: false, tapToPlay: false, queueEdit: null });
 }
 
 /** Start Connect. Safe to call repeatedly; call after the engine has started. */
@@ -588,7 +788,7 @@ export function startConnect(): void {
     if (offline) {
       // Quietly do nothing while offline; the local player keeps working.
       closeStream();
-      useConnect.setState({ remote: null, devices: [] });
+      useConnect.setState({ remote: null, devices: [], queueEdit: null });
     } else {
       openStream();
     }

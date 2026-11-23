@@ -70,8 +70,11 @@ class Device:
 class Playback:
     track: dict | None = None
     queue: list[dict] = field(default_factory=list)
+    queue_ids: list[str] = field(default_factory=list)  # the publisher's queue item ids, parallel to `queue`
     queue_rev: int = 0
     index: int = 0
+    next_up_count: int = 0  # entries right after `index` that are the user's Next Up list
+    upcoming_total: int | None = None  # tracks left to play on the publisher, beyond the window too
     context: dict | None = None
     position: float = 0.0
     playing: bool = False
@@ -117,6 +120,8 @@ class ConnectHub:
             "track": p.track,
             "index": p.index,
             "queueRev": p.queue_rev,
+            "nextUpCount": p.next_up_count,
+            "upcomingTotal": p.upcoming_total,
             "context": p.context,
             "position": p.position,
             "playing": p.playing,
@@ -128,6 +133,7 @@ class ConnectHub:
         }
         if include_queue:
             out["queue"] = p.queue
+            out["queueIds"] = p.queue_ids
         return out
 
     def devices_payload(self, user_id: int) -> dict[str, Any]:
@@ -234,9 +240,12 @@ class ConnectHub:
         p = u.playback
         if body.get("queue") is not None:
             p.queue = body["queue"][:MAX_QUEUE]
+            p.queue_ids = (body.get("queueIds") or [])[:MAX_QUEUE]
             p.queue_rev += 1
         p.track = body.get("track")
         p.index = body.get("index", 0)
+        p.next_up_count = body.get("nextUpCount", 0)
+        p.upcoming_total = body.get("upcomingTotal")
         p.context = body.get("context")
         p.position = max(0.0, float(body.get("position", 0.0)))
         p.playing = bool(body.get("playing")) and p.track is not None
@@ -250,13 +259,12 @@ class ConnectHub:
         self._broadcast(u, state=True, devices=devices_changed)
         return True
 
-    def command(self, user_id: int, from_id: str, action: str, position: float | None) -> None:
+    def command(self, user_id: int, from_id: str, action: str, fields: dict[str, Any] | None = None) -> None:
+        """Forward a remote command (transport or queue edit) to the active device, which applies it."""
         u = self.session(user_id)
         self.sweep(user_id)
         self._device(u, from_id)
-        cmd: dict[str, Any] = {"action": action, "fromDeviceId": from_id}
-        if position is not None:
-            cmd["position"] = position
+        cmd: dict[str, Any] = {**(fields or {}), "action": action, "fromDeviceId": from_id}
         if not self._command(u, u.active, cmd):
             raise ConnectError(409, "no_active_device", "no device is playing right now")
 

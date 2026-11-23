@@ -670,8 +670,23 @@ of one browser share one `deviceId`: the newest stream replaces the older one.
 | GET | /api/connect/events?deviceId=&name= | – | `text/event-stream` (below). Registers the device. |
 | GET | /api/connect/state | – | `ConnectState` (always with `queue`) + `devices: ConnectDevice[]` |
 | PUT | /api/connect/state | `ConnectPublish` | `{accepted: bool, state: ConnectState}` (`state` without `queue`). 409 `not_active` when another device is active and `claim` is not set. |
-| POST | /api/connect/command | `{deviceId, action: "play" \| "pause" \| "next" \| "prev" \| "seek", position?}` | `{ok: true}`. Forwarded to the active device as a `command` event. 409 `no_active_device` when no device is active or the active device has no open stream. |
+| POST | /api/connect/command | `{deviceId, action, ...fields}`: transport `play` \| `pause` \| `next` \| `prev` \| `seek {position?}`, or a queue edit (below) | `{ok: true}`. Forwarded to the active device as a `command` event with the same fields. 422 when an action's fields are missing. 409 `no_active_device` when no device is active or the active device has no open stream. |
 | POST | /api/connect/transfer | `{deviceId, toDeviceId}` | `ConnectState` (with `queue`). 409 `device_offline` when `toDeviceId` is another device without an open stream. |
+
+**Queue edits.** A passive device edits the active device's queue with commands; the active
+device applies each to its own queue and republishes. Entries are named by queue item id
+(`queueIds`), never by index, so an edit against a slightly stale queue cannot hit the wrong
+entry; an unknown id is ignored.
+- `queueAdd {tracks, itemIds, at: "next" | "end"}`: Play Next (`next`, front of Next Up) or
+  Add to Queue (`end`, after Next Up). The sender mints `itemIds` (one per track, pattern
+  `^[A-Za-z0-9_-]{1,64}$`), so it can undo with `queueRemove`. `tracks` holds 1 to 200.
+- `queueRemove {itemId}`. The playing entry cannot be removed.
+- `queueMove {itemId, toIndex}`: `toIndex` counts within the entry's own section (Next Up, or
+  the rest of the upcoming queue); entries never cross sections.
+- `playQueueItem {itemId}`: jump to that entry.
+- `clearNextUp`.
+Picking a song from a list on a passive device does not send a command: it starts playback
+there and claims (see "Becoming active").
 
 All bodies are capped at 512 KB (413) and `queue` at 200 tracks (422). Shapes are in
 `types.ts` (`ConnectState`, `ConnectDevice`, `ConnectPublish`, `ConnectCommand`, `ConnectEvent`).
@@ -710,7 +725,12 @@ from the latest event, and shows
   repeat change, and every 10 s as a heartbeat while active, playing or paused.
 - Omit `queue` on heartbeats and on changes that leave the queue the same. The server keeps it.
 - `queue` is the upcoming play order flattened (Next Up folded in), at most 200 tracks: send a
-  window around the current track, with `index` relative to that window.
+  window around the current track, with `index` relative to that window. Send `queueIds`
+  (each entry's queue item id, one per track; 422 on a mismatch) with it. The server keeps
+  and returns them with `queue`.
+- Send `nextUpCount` (entries right after `index` that are Next Up) and `upcomingTotal`
+  (tracks left to play, beyond the window too) on every PUT, like `index`: playing a Next Up
+  entry changes them without changing the flattened queue.
 - `seq` must strictly increase per device, across page reloads too. Use
   `seq = Math.max(Date.now(), lastSeq + 1)`. A PUT with `seq` at or below the last accepted one
   answers `accepted: false` and changes nothing.
