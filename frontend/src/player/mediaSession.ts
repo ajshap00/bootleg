@@ -26,8 +26,10 @@ export function startMediaSession(): void {
   set('seekto', (d) => {
     if (typeof d.seekTime === 'number') store.getState().seek(d.seekTime);
   });
-  set('seekbackward', (d) => store.getState().seek(useProgress.getState().position - (d.seekOffset ?? 10)));
-  set('seekforward', (d) => store.getState().seek(useProgress.getState().position + (d.seekOffset ?? 10)));
+  // No seekbackward/seekforward: when they are registered, iOS (lock screen, CarPlay) may show
+  // +/-10 s buttons instead of previous/next track, like a video. Scrubbing still works via seekto.
+  set('seekbackward', null);
+  set('seekforward', null);
 
   const updatePosition = () => {
     const { duration, position } = useProgress.getState();
