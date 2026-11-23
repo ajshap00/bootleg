@@ -11,6 +11,7 @@ import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { describe, unpack } from './topResultView';
 import type { TopPick } from './rank';
 import { SourceIcon } from './SourceIcon';
+import { TrackMenu } from '../tracks/TrackMenu';
 
 
 
@@ -34,36 +35,41 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
     else if (v.to) void navigate(v.to);
   };
 
+  const card = (
+    <Pressable
+      onClick={activate}
+      pressScale={0.98}
+      aria-label={top.type === 'track' ? `Play ${v.title}` : `Open ${v.title}`}
+      className="relative flex w-full items-center gap-4 rounded-lg bg-surface p-4 text-left transition-colors hover:bg-surface-high lg:gap-5 lg:p-5"
+    >
+      <Artwork src={v.art} alt="" shape={v.round ? 'full' : 'md'} size={96} />
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-title font-extrabold text-fg">{v.title}</span>
+          <ExplicitBadge
+            size="md"
+            explicit={top.type === 'track' ? top.track.explicit : top.type === 'album' ? top.album.explicit : false}
+          />
+        </span>
+        <span className="mt-1 flex items-center gap-1.5">
+          {top.type === 'track' && top.track.labels.filter((l) => l !== 'official').slice(0, 2).map((l) => <LabelChip key={l} label={l} />)}
+          {source && <SourceIcon source={source} size={14} className="shrink-0 text-fg-3" />}
+          <span className="truncate text-body text-fg-2">{v.subtitle}</span>
+        </span>
+      </span>
+      {top.type === 'track' && (
+        <span className="fill-accent flex size-12 shrink-0 items-center justify-center rounded-full">
+          <Icon name="play" size={22} />
+        </span>
+      )}
+    </Pressable>
+  );
+
   return (
     <section aria-label="Top result">
       <h2 className="mb-3 flex min-h-11 items-end text-heading font-bold text-fg">Top result</h2>
-      <Pressable
-        onClick={activate}
-        pressScale={0.98}
-        aria-label={top.type === 'track' ? `Play ${v.title}` : `Open ${v.title}`}
-        className="relative flex w-full items-center gap-4 rounded-lg bg-surface p-4 text-left transition-colors hover:bg-surface-high lg:gap-5 lg:p-5"
-      >
-        <Artwork src={v.art} alt="" shape={v.round ? 'full' : 'md'} size={96} />
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-title font-extrabold text-fg">{v.title}</span>
-            <ExplicitBadge
-              size="md"
-              explicit={top.type === 'track' ? top.track.explicit : top.type === 'album' ? top.album.explicit : false}
-            />
-          </span>
-          <span className="mt-1 flex items-center gap-1.5">
-            {top.type === 'track' && top.track.labels.filter((l) => l !== 'official').slice(0, 2).map((l) => <LabelChip key={l} label={l} />)}
-            {source && <SourceIcon source={source} size={14} className="shrink-0 text-fg-3" />}
-            <span className="truncate text-body text-fg-2">{v.subtitle}</span>
-          </span>
-        </span>
-        {top.type === 'track' && (
-          <span className="fill-accent flex size-12 shrink-0 items-center justify-center rounded-full">
-            <Icon name="play" size={22} />
-          </span>
-        )}
-      </Pressable>
+      {/* A song gets the song menu on right-click / long-press (add to playlist, queue, ...). */}
+      {top.type === 'track' ? <TrackMenu track={top.track}>{card}</TrackMenu> : card}
     </section>
   );
 }
