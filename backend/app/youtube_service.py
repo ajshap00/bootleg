@@ -445,6 +445,19 @@ def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:
     return [t for t in (track_from_ytm(i, is_song=False) for i in videos) if t][:25]
 
 
+async def _artist_releases(block: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The artist page shows only ~10 releases; fetch the full list when YT Music offers one."""
+    block = block or {}
+    shown = block.get("results") or []
+    if not block.get("browseId") or not block.get("params"):
+        return shown
+    try:
+        full = await _call("Artist albums failed", lambda: _ytmusic().get_artist_albums(block["browseId"], block["params"]))
+    except ExtractionError:
+        return shown
+    return full if len(full) >= len(shown) else shown
+
+
 async def artist(browse_id: str) -> s.ArtistPage:
     raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
     if is_channel:
@@ -473,8 +486,11 @@ async def artist(browse_id: str) -> s.ArtistPage:
         yt_entries = []
     known = {t.id for t in top_songs}
     from_yt = [t for t in (track_from_flat(e) for e in yt_entries) if t and t.id not in known]
-    albums = [a for a in (_album_summary(i, name, "album") for i in (raw.get("albums") or {}).get("results", [])) if a]
-    singles = [a for a in (_album_summary(i, name, "single") for i in (raw.get("singles") or {}).get("results", [])) if a]
+    albums_items, singles_items = await asyncio.gather(
+        _artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))
+    )
+    albums = [a for a in (_album_summary(i, name, "album") for i in albums_items) if a]
+    singles = [a for a in (_album_summary(i, name, "single") for i in singles_items) if a]
     thumbs = raw.get("thumbnails")
     header = None
     if thumbs:
