@@ -15,7 +15,7 @@ from . import auth, stream
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, history, imports, library, mixtape, playlists, shares
+from .routers import catalog, history, imports, library, mixtape, playlists, shares, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -80,7 +80,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Bootleg", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     _register_errors(app)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
-              history.router, mixtape.router, imports.router, shares.router):
+              history.router, mixtape.router, imports.router, shares.router, unofficial.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():
         _mount_spa(app, settings.frontend_dist)

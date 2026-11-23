@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 from starlette.concurrency import run_in_threadpool
 
 from . import schemas as s
+from .unofficial_match import Candidate
 from .errors import ApiError
 from .titles import clean_title, detect_labels
 
@@ -362,13 +363,24 @@ def _top_title(top: s.TopResult) -> str:
     return ""
 
 
+def _promote_loose_song(top: s.TopResult | None, query: str, youtube: list[s.Track]) -> s.TopResult | None:
+    """A song not on streaming surfaces only as a YouTube video: make it the top result."""
+    q = _norm(query)
+    if not youtube or not _norm(youtube[0].title) or _norm(youtube[0].title) not in q:
+        return top
+    if top is None or (top.type == "track" and top.track and _norm(top.track.title) not in q):
+        return s.TopResult(type="track", track=youtube[0])
+    return top
+
+
 async def search(query: str) -> s.SearchResults:
-    mixed, songs_raw, yt_raw, albums_raw, artists_raw = await asyncio.gather(
+    mixed, songs_raw, yt_raw, albums_raw, artists_raw, videos_raw = await asyncio.gather(
         _call("YT Music search failed", _ytm_search_blocking, query, None),
         _call("YT Music song search failed", _ytm_search_blocking, query, "songs"),
         _call("YouTube search failed", _ytdlp_search_blocking, query, 20),
         _call("YT Music album search failed", _ytm_search_blocking, query, "albums"),
         _call("YT Music artist search failed", _ytm_search_blocking, query, "artists"),
+        _call("YT Music video search failed", _ytm_search_blocking, query, "videos"),
         return_exceptions=True,
     )
     if all(isinstance(r, Exception) for r in (mixed, songs_raw, yt_raw)):
@@ -379,10 +391,12 @@ async def search(query: str) -> s.SearchResults:
         if t
     ]
     song_ids = {t.id for t in songs}
-    youtube = [
-        t for t in (track_from_flat(e) for e in ([] if isinstance(yt_raw, Exception) else yt_raw))
-        if t and t.id not in song_ids
+    videos = [
+        t for t in (track_from_ytm(i, is_song=False) for i in ([] if isinstance(videos_raw, Exception) else videos_raw))
+        if t
     ]
+    flat = [t for t in (track_from_flat(e) for e in ([] if isinstance(yt_raw, Exception) else yt_raw)) if t]
+    youtube = [t for t in _merge(videos, flat, lambda x: x.id) if t.id not in song_ids]
     albums, artists, playlists = [], [], []
     for item in mixed_items:
         rtype = item.get("resultType")
@@ -406,6 +420,7 @@ async def search(query: str) -> s.SearchResults:
         top = s.TopResult(type="artist", artist=match)
     if top is None and artists and _norm(query) in _norm(artists[0].name):
         top = s.TopResult(type="artist", artist=artists[0])
+    top = _promote_loose_song(top, query, youtube)
     return s.SearchResults(
         query=query,
         top=top,
@@ -711,3 +726,58 @@ async def search_songs(query: str) -> list[s.Track]:
     """YT Music song results only (used by the Spotify importer)."""
     raw = await _call("YT Music song search failed", _ytm_search_blocking, query, "songs")
     return [t for t in (track_from_ytm(i, is_song=True) for i in raw) if t]
+
+
+# ---------------------------------------------------------------- unofficial releases
+
+def _flat_candidate(e: dict[str, Any]) -> Candidate | None:
+    if not e.get("id"):
+        return None
+    return Candidate(
+        id=e["id"],
+        title=e.get("title") or "",
+        channel=e.get("channel") or e.get("uploader") or "",
+        duration=float(e["duration"]) if e.get("duration") else None,
+        track=track_from_flat(e),
+    )
+
+
+def _ytm_candidate(i: dict[str, Any]) -> Candidate | None:
+    if not i.get("videoId"):
+        return None
+    track = track_from_ytm(i)
+    return Candidate(
+        id=i["videoId"],
+        title=i.get("title") or "",
+        channel=" ".join(a["name"] for a in _artists(i)),
+        duration=track.duration if track and track.duration else None,
+        track=track,
+    )
+
+
+async def find_full_video_candidates(artist: str, title: str) -> list[Candidate]:
+    """yt-dlp results for "<artist> <title> full mixtape" and "... mixtape", deduped by id."""
+    queries = [f"{artist} {title} full mixtape", f"{artist} {title} mixtape"]
+    results = await asyncio.gather(*(_call("YouTube search failed", _ytdlp_search_blocking, q, 10) for q in queries))
+    seen: set[str] = set()
+    out: list[Candidate] = []
+    for e in (e for r in results for e in r):
+        c = _flat_candidate(e)
+        if c and c.id not in seen:
+            seen.add(c.id)
+            out.append(c)
+    return out
+
+
+async def search_track_candidates(query: str, source: str) -> list[Candidate]:
+    """Per-track candidates: source "ytdlp" (plain YouTube) or "ytm_videos" (YT Music videos filter)."""
+    if source == "ytdlp":
+        raw = await _call("YouTube search failed", _ytdlp_search_blocking, query, 8)
+        return [c for c in map(_flat_candidate, raw) if c]
+    raw = await _call("YT Music video search failed", _ytm_search_blocking, query, "videos")
+    return [c for c in map(_ytm_candidate, raw[:8]) if c]
+
+
+async def search_albums(query: str) -> list[s.AlbumSummary]:
+    raw = await _call("YT Music album search failed", _ytm_search_blocking, query, "albums")
+    return [a for a in map(_album_summary, raw) if a]

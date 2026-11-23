@@ -7,7 +7,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -23,7 +23,11 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 CHUNK = 64 * 1024
 EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
-IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com")
+IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org")
+# Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
+IMG_REDIRECT_ONLY_SUFFIXES = ("archive.org",)
+IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+IMG_MAX_REDIRECTS = 3
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _CONTENT_RANGE_TOTAL = re.compile(r"/(\d+)$|^bytes \*/(\d+)$")
 _COVER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -333,12 +337,26 @@ async def prepare(video_id: str) -> dict[str, bool]:
 
 # ------------------------------------------------------------------ images
 
-def host_allowed(url: str) -> bool:
+def host_allowed(url: str, suffixes: tuple[str, ...] = IMG_HOST_SUFFIXES) -> bool:
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     return parsed.scheme in ("http", "https") and any(
-        host == suffix or host.endswith("." + suffix) for suffix in IMG_HOST_SUFFIXES
+        host == suffix or host.endswith("." + suffix) for suffix in suffixes
     )
+
+
+async def _fetch_image(request: Request, url: str) -> httpx.Response:
+    """GET following up to IMG_MAX_REDIRECTS redirects, re-checking the host allowlist per hop."""
+    resp = await _client(request).get(url, follow_redirects=False)
+    for _ in range(IMG_MAX_REDIRECTS):
+        location = resp.headers.get("location")
+        if resp.status_code not in (301, 302, 303, 307, 308) or not location:
+            break
+        url = urljoin(url, location)
+        if not host_allowed(url, IMG_HOST_SUFFIXES + IMG_REDIRECT_ONLY_SUFFIXES):
+            raise HTTPException(400, "image redirect host not allowed")
+        resp = await _client(request).get(url, follow_redirects=False)
+    return resp
 
 
 @router.get("/img")
@@ -346,21 +364,26 @@ async def image_proxy(u: str, request: Request) -> Response:
     if not host_allowed(u):
         raise HTTPException(400, "image host not allowed")
     try:
-        resp = await _client(request).get(u, follow_redirects=False)
+        resp = await _fetch_image(request, u)
         if resp.status_code == 404 and _HI_RES_THUMB.search(u):
             # maxresdefault/hq720 do not exist for every upload; hqdefault always does.
-            resp = await _client(request).get(_HI_RES_THUMB.sub("hqdefault.jpg", u.split("?")[0]))
+            resp = await _fetch_image(request, _HI_RES_THUMB.sub("hqdefault.jpg", u.split("?")[0]))
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"image fetch failed: {exc}") from exc
     if resp.status_code != 200:
         raise HTTPException(404 if resp.status_code == 404 else 502, "image unavailable")
     ctype = resp.headers.get("content-type", "image/jpeg")
-    if not ctype.startswith("image/"):
-        raise HTTPException(502, "upstream did not return an image")
+    # Raster types only: an SVG served from our origin could run script.
+    if ctype.split(";")[0].strip().lower() not in IMG_TYPES:
+        raise HTTPException(502, "upstream did not return a raster image")
     return Response(
         resp.content,
         media_type=ctype,
-        headers={"Cache-Control": "public, max-age=604800, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=604800, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
     )
 
 

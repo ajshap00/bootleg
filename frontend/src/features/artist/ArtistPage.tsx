@@ -1,18 +1,19 @@
 import { useLocation, useNavigate, useParams } from "react-router";
 import { Button } from "../../ui/Button";
-import { useArtist } from "../../api/queries";
+import { useArtist, useArtistUnofficial } from "../../api/queries";
 import { usePlayerStore } from "../../player/store";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
-import { AlbumCard, Shelf } from "../cards";
+import { AlbumCard, Shelf, ShelfSkeleton } from "../cards";
 import { ArtistHero } from "./ArtistHero";
 import { ArtistSkeleton } from "./ArtistSkeleton";
-import { About, FromYouTube, TopSongs } from "./ArtistSections";
+import { About, FromYouTube, TopSongs, UnofficialShelf } from "./ArtistSections";
 
 /** /artist/:id */
 export function ArtistPage() {
   const { id } = useParams<{ id: string }>();
   const q = useArtist(id);
+  const unofficial = useArtistUnofficial(id);
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
 
@@ -70,6 +71,14 @@ export function ArtistPage() {
             <AlbumCard key={a.browseId} album={a} />
           ))}
         </Shelf>
+      )}
+      {unofficial.isPending ? (
+        <ShelfSkeleton count={6} />
+      ) : (
+        unofficial.data &&
+        unofficial.data.length > 0 && (
+          <UnofficialShelf releases={unofficial.data} />
+        )
       )}
       {artist.fromYoutube.length > 0 && (
         <FromYouTube

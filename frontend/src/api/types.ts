@@ -92,6 +92,30 @@ export interface ArtistPage {
   fromYoutube: Track[];
 }
 
+/** A mixtape not on streaming services (MusicBrainz release group). GET /api/artist/{id}/unofficial */
+export interface UnofficialRelease {
+  id: string; // MusicBrainz release-group id
+  title: string;
+  year?: string | null;
+  artworkUrl?: string | null;
+}
+
+/** GET /api/unofficial/{id}: how to play it. */
+export interface UnofficialTape {
+  id: string;
+  title: string;
+  artist: string;
+  year?: string | null;
+  artworkUrl?: string | null;
+  /** streaming: open /album/{albumBrowseId}; video: open /mixtape/{videoId}; assembled: play `tracks` */
+  status: 'streaming' | 'video' | 'assembled' | 'not_found';
+  albumBrowseId?: string | null;
+  videoId?: string | null;
+  tracks: Track[];
+  /** track titles from the tracklist that were not found on YouTube */
+  missing: string[];
+}
+
 export interface AlbumPage {
   browseId: string; // albumId or playlistId
   kind: AlbumSummary['kind'];

@@ -200,6 +200,14 @@ A mixtape is a long video (a DJ set, a full album upload, a compilation) split i
 3. Tap Play to play track by track, with next and previous working as usual.
 4. To fix or add a tracklist, use the Edit tracklist button: change start times, titles and artists, reorder or remove rows, and save. Reset to detected goes back to the automatic version.
 
+## Unofficial releases
+
+Artist pages have an **Unofficial releases** row: mixtapes that are not on streaming services. The list comes from [MusicBrainz](https://musicbrainz.org), a free public music database. Tapes that are on YouTube Music are left out.
+
+Tap a tape and Bootleg finds it on YouTube. If there is a full-length upload with a tracklist, it opens in mixtape mode. Otherwise Bootleg finds each song on YouTube one by one and lists any it could not find. The first open takes a few seconds (up to about 20 for long tapes); after that it is saved for a week.
+
+Privacy note: this sends artist names and MusicBrainz ids to musicbrainz.org (and cover requests to coverartarchive.org). Nothing about you or your account is sent.
+
 ## Importing playlists
 
 Open the Import page.
@@ -211,6 +219,7 @@ Open the Import page.
 
 | Problem | What to try |
 |---|---|
+| Unofficial tapes show many "Not found" songs | YouTube may be limiting searches from your server for a while. Try again later; partial results are not saved. |
 | Songs skip, never start, or search fails | Update yt-dlp (section above). Check `node --version` works on the server. |
 | Everything fails right after install | Node.js 20+ is missing from the server's PATH. yt-dlp needs it. |
 | Music stops after the iPhone locks or after a long pause | A known iOS limit on web apps. Reopen the app and press play. Keeping the app in the background for hours is not reliable on iOS. |

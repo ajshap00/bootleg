@@ -110,3 +110,10 @@ class ShareRow(SQLModel, table=True):
     message: str | None = None
     created_at: datetime = Field(default_factory=utcnow, index=True)
     seen: bool = False
+
+
+class ExternalCache(SQLModel, table=True):
+    __tablename__ = "external_cache"
+    key: str = Field(primary_key=True)
+    value_json: str
+    fetched_at: datetime = Field(default_factory=utcnow)

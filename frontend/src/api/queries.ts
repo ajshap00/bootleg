@@ -16,6 +16,8 @@ import type {
   Share,
   Stats,
   Track,
+  UnofficialRelease,
+  UnofficialTape,
   User,
 } from './types';
 
@@ -34,6 +36,8 @@ export const qk = {
   suggest: (q: string) => ['suggest', q] as const,
   artist: (id: string) => ['artist', id] as const,
   album: (id: string) => ['album', id] as const,
+  artistUnofficial: (id: string) => ['artist', id, 'unofficial'] as const,
+  unofficial: (id: string) => ['unofficial', id] as const,
   ytPlaylist: (id: string) => ['ytplaylist', id] as const,
   track: (videoId: string) => ['track', videoId] as const,
   related: (videoId: string) => ['related', videoId] as const,
@@ -57,6 +61,8 @@ const fetchers = {
   suggest: (q: string, signal?: AbortSignal) => api.get<string[]>('/api/search/suggest', { query: { q }, signal }),
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
+  artistUnofficial: (id: string) => api.get<UnofficialRelease[]>(`/api/artist/${enc(id)}/unofficial`),
+  unofficial: (id: string) => api.get<UnofficialTape>(`/api/unofficial/${enc(id)}`),
   ytPlaylist: (id: string) => api.get<AlbumPage>(`/api/ytplaylist/${enc(id)}`),
   track: (videoId: string) => api.get<Track>(`/api/track/${enc(videoId)}`),
   related: (videoId: string) => api.get<Track[]>(`/api/related/${enc(videoId)}`),
@@ -101,6 +107,28 @@ export function useArtist(id: string | undefined) {
     enabled: !!id,
     placeholderData: keepPreviousData,
     staleTime: TEN_MIN,
+  });
+}
+
+/** Slow the first time (MusicBrainz); kept separate so the artist page never waits on it. */
+export function useArtistUnofficial(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.artistUnofficial(id ?? ''),
+    queryFn: () => fetchers.artistUnofficial(id as string),
+    enabled: !!id,
+    retry: false,
+    staleTime: 60 * 60_000,
+  });
+}
+
+/** Resolving can take ~10 s; the result is stable, so cache it for an hour. */
+export function useUnofficialTape(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.unofficial(id ?? ''),
+    queryFn: () => fetchers.unofficial(id as string),
+    enabled: !!id,
+    retry: (count, e) => !(isApiError(e) && e.status >= 400 && e.status < 500) && count < 1,
+    staleTime: 60 * 60_000,
   });
 }
 

@@ -11,7 +11,7 @@ export interface QueueItem {
 }
 
 export interface PlaybackContext {
-  kind: 'album' | 'playlist' | 'search' | 'artist' | 'mixtape' | 'liked' | 'history' | 'other';
+  kind: 'album' | 'playlist' | 'search' | 'artist' | 'mixtape' | 'unofficial' | 'liked' | 'history' | 'other';
   /** Shown as "From <label>". */
   label: string;
   route?: string;

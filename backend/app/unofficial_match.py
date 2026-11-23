@@ -1,0 +1,174 @@
+"""Pure matching rules for unofficial releases (no I/O): see docs/API.md "Unofficial releases"."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from . import schemas as s
+
+_NUM = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+        "eight": "8", "nine": "9", "ten": "10", "ii": "2", "iii": "3", "iv": "4"}
+_SYN = {"part": "pt", "volume": "vol"}
+_STOP = {"the", "a", "an", "to", "of", "and"}
+_NOISE = {"official", "audio", "video", "lyrics", "lyric", "hd", "music", "visualizer"}
+BAD = re.compile(
+    r"\b(review|reaction|snippets?|type beat|instrumentals?|reacts?|explained|ranking|432hz|"
+    r"slowed|sped up|reverb|nightcore|8d|chopped)\b", re.I)
+_EDITION = re.compile(
+    r"\s*[\(\[][^\)\]]*(deluxe|edition|remaster|expanded|version|explicit|clean|bonus|anniversary|"
+    r"reloaded|edited)[^\)\]]*[\)\]]", re.I)
+_PAREN = re.compile(r"[\(\[][^\)\]]*[\)\]]")
+_FEAT = re.compile(r"\b(feat\.?|ft\.?|featuring|prod\.?|produced by)\b.*$", re.I)
+_GENERIC = {"intro", "outro", "skit", "interlude", "prelude", "outtro"}
+
+AMBIGUOUS_SCORE = 90
+GENERIC_TOLERANCE = 0.10
+TRACK_TOLERANCE = 0.15
+TRACK_TOLERANCE_SECONDS = 20
+MIN_FULL_SECONDS = 20 * 60
+
+
+def norm(text: str | None) -> str:
+    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]", "", t.replace("&", "and").replace("$", "s"))
+
+
+def strip_edition(title: str | None) -> str:
+    return _EDITION.sub("", title or "").strip()
+
+
+def toks(text: str | None) -> list[str]:
+    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    t = t.replace("&", " and ").replace("$", "s")
+    t = re.sub(r"(?<=\w)[.'’](?=\w)", "", t)  # K.I.D.S. -> kids, don't -> dont
+    return [_SYN.get(w, w) for w in (_NUM.get(w, w) for w in re.findall(r"[a-z0-9]+", t))]
+
+
+def _core_toks(title: str | None) -> list[str]:
+    return toks(_FEAT.sub("", _PAREN.sub(" ", title or "")))
+
+
+@dataclass
+class Candidate:
+    id: str
+    title: str
+    channel: str
+    duration: float | None
+    track: s.Track | None = None
+
+
+def _artist_in(artist: str, cand: Candidate) -> bool:
+    a = norm(artist)
+    return bool(a) and a in norm(cand.title) + norm(cand.channel)
+
+
+def _bad_word(cand_title: str, wanted: str) -> bool:
+    found = BAD.search(cand_title)
+    return bool(found) and not BAD.search(wanted)
+
+
+# ---------------------------------------------------------------- full video
+
+def full_video_reject(tape: str, artist: str, total: float, cand: Candidate) -> str | None:
+    """None when `cand` is accepted as the full-tape upload, else the rejection reason."""
+    tt = [w for w in toks(strip_edition(tape)) if w not in _STOP]
+    vt = toks(cand.title)
+    if not tt or not set(tt) <= set(vt):
+        return "title"
+    last = tt[-1]
+    for i, w in enumerate(vt[:-1]):
+        nxt = vt[i + 1]
+        if w == last and ((nxt.isdigit() and len(nxt) <= 2) or nxt == "trilogy") and nxt not in tt:
+            return "sequel"
+    if not _artist_in(artist, cand):
+        return "artist"
+    if _bad_word(cand.title, tape):
+        return "bad-word"
+    d = cand.duration or 0
+    if total:
+        ok = 0.6 * total <= d <= 1.6 * total
+    else:
+        ok = d >= MIN_FULL_SECONDS
+    return None if ok else "duration"
+
+
+def pick_full_videos(tape: str, artist: str, total: float, cands: list[Candidate]) -> list[Candidate]:
+    """Accepted candidates, closest length to the MusicBrainz total first (longest when unknown)."""
+    acc = [c for c in cands if full_video_reject(tape, artist, total, c) is None]
+    if total:
+        return sorted(acc, key=lambda c: abs((c.duration or 0) - total))
+    return sorted(acc, key=lambda c: -(c.duration or 0))
+
+
+# ---------------------------------------------------------------- per track
+
+def _contains(hay: list[str], needle: list[str]) -> bool:
+    n = len(needle)
+    return n > 0 and any(hay[i:i + n] == needle for i in range(len(hay) - n + 1))
+
+
+def is_generic(want: list[str]) -> bool:
+    return len(want) == 1 and (want[0] in _GENERIC or len(want[0]) <= 3)
+
+
+def track_reject(artist: str, title: str, length: float, cand: Candidate) -> str | None:
+    want = _core_toks(title)
+    if not want:
+        return "title"
+    full_toks = toks(cand.title)
+    if not (_contains(_core_toks(cand.title), want) or _contains(full_toks, want)):
+        return "title"
+    if not _artist_in(artist, cand):
+        return "artist"
+    if _bad_word(cand.title, title):
+        return "bad-word"
+    generic = is_generic(want)
+    d = cand.duration or 0
+    if length and d:
+        tol = GENERIC_TOLERANCE * length if generic else max(TRACK_TOLERANCE * length, TRACK_TOLERANCE_SECONDS)
+        if abs(d - length) > tol:
+            return "duration"
+    if generic:
+        # "Skit" must be the whole song name, not "Michael Blackson Skit".
+        drop = set(toks(artist)) | _NOISE
+        rest = [w for w in _core_toks(cand.title) if w not in drop]
+        if rest != want:
+            return "generic"
+    return None
+
+
+def pick_track(artist: str, title: str, length: float, cands: list[Candidate]) -> Candidate | None:
+    return next((c for c in cands if track_reject(artist, title, length, c) is None), None)
+
+
+# ---------------------------------------------------------------- streaming / list / artist
+
+def is_streaming_album(tape: str, artist: str, album_title: str, album_artist: str) -> bool:
+    return norm(strip_edition(album_title)) == norm(strip_edition(tape)) and norm(artist) in norm(album_artist)
+
+
+def pick_artist(name: str, candidates: list[dict[str, Any]]) -> str | None:
+    """MusicBrainz artist id for `name`: one exact normalized match with score >= 90, else None."""
+    want = norm(name)
+    exact = [
+        c for c in candidates
+        if norm(c.get("name")) == want and int(c.get("score") or 0) >= AMBIGUOUS_SCORE
+    ]
+    return exact[0].get("id") if len(exact) == 1 else None
+
+
+def filter_release_groups(rgs: list[dict[str, Any]], official_titles: list[str]) -> list[dict[str, Any]]:
+    """Drop singles and titles the artist already has officially; dedupe; newest first."""
+    official = {norm(strip_edition(t)) for t in official_titles}
+    seen: set[str] = set()
+    kept = []
+    for rg in sorted(rgs, key=lambda r: r.get("first-release-date") or "", reverse=True):
+        key = norm(strip_edition(rg.get("title")))
+        if rg.get("primary-type") == "Single" or not key or key in official or key in seen:
+            continue
+        seen.add(key)
+        kept.append(rg)
+    # undated groups sort last
+    return sorted(kept, key=lambda r: not (r.get("first-release-date") or ""))

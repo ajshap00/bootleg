@@ -13,6 +13,7 @@ import { HistoryPage, LibraryPage, LikedSongsPage, SavedAlbumsPage, SavedArtists
 import { PlaylistPage, PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
 import { SettingsPage } from './features/settings';
 import { MixtapePage } from './features/mixtape';
+import { UnofficialPage } from './features/unofficial';
 import { ImportPage } from './features/imports';
 import { StatsPage } from './features/stats';
 import { SharesPage, ShareHost } from './features/shares';
@@ -56,6 +57,7 @@ const router = createBrowserRouter([
       { path: '/ytplaylist/:id', element: <YtPlaylistPage /> },
       { path: '/playlist/:id', element: <PlaylistPage /> },
       { path: '/mixtape/:videoId', element: <MixtapePage /> },
+      { path: '/unofficial/:id', element: <UnofficialPage /> },
       { path: '/library', element: <LibraryPage /> },
       { path: '/library/liked', element: <LikedSongsPage /> },
       { path: '/library/albums', element: <SavedAlbumsPage /> },

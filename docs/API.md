@@ -68,16 +68,74 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | GET | /api/related/{videoId} | `Track[]` (YT Music watch playlist minus the seed; for autoplay) |
 | GET | /api/lyrics?videoId=&title=&artist=&duration= | `Lyrics` (LRCLIB `/api/get` first for synced, then ytmusicapi lyrics, else 404) |
 
-Search runs YT Music (`ytmusicapi.search`) and plain YouTube (`yt-dlp` `ytsearch20:`)
-concurrently. `youtube` results exclude videoIds already in `songs`. Cache search,
-artist, album responses in memory for 10 minutes.
+Search runs YT Music (`ytmusicapi.search`: mixed, `songs`, `albums`, `artists`, `videos`
+filters) and plain YouTube (`yt-dlp` `ytsearch20:`) concurrently.
+- `albums`/`artists` = mixed results first, then the filtered searches, deduped by browseId.
+  The Top-result artist card carries its id only in `artists[0].id`.
+- `top`: YT Music's top result, except when the query normalizes equal to `artists[0].name`
+  and YT's top is not itself an exact title match: then that artist.
+- `youtube` = YT Music `videos` results first, then yt-dlp results, deduped by videoId,
+  excluding videoIds in `songs`. Loose-song promotion: when `top` is null or a track whose
+  normalized title is not contained in the normalized query, and the normalized title of
+  `youtube[0]` is contained in the normalized query, `top` becomes that track.
+Cache search, artist, album responses in memory for 10 minutes. The artist page fetches the
+full album/singles lists (`get_artist_albums`) rather than the first ~10.
+
+### Unofficial releases (mixtapes not on streaming)
+| Method | Path | Response |
+|---|---|---|
+| GET | /api/artist/{browseId}/unofficial | `UnofficialRelease[]` (empty when the artist cannot be mapped) |
+| GET | /api/unofficial/{releaseGroupId} | `UnofficialTape` |
+
+Source is MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls it).
+- Process-wide gate at 1 request / 1.1 s, retry 503 with backoff, generic User-Agent
+  `Bootleg/1.0 ( self-hosted )` with no personal data.
+- Persistent cache in SQLite table `ExternalCache(key, value_json, fetched_at)`. TTL 7 days,
+  empty results included.
+- Artist mapping: MusicBrainz artist search by name. Accept only an exact normalized name
+  match with score >= 90, and only when no other candidate also matches exactly at >= 90
+  (ambiguous names return `[]`).
+- List: browse `release-group?artist=<mbid>&type=mixtape/street` (paged). Drop primary
+  type `Single`. Drop titles matching the artist's official albums/singles after
+  normalization and stripping `(Deluxe…)`, `(Remastered…)`-style suffixes. Dedupe by
+  normalized title. Newest first.
+- `artworkUrl` = `/api/img?u=https://coverartarchive.org/release-group/<id>/front-250`.
+  The image proxy also allows `coverartarchive.org` and `archive.org` subdomains and follows
+  up to 3 redirects, re-checking the allowlist at every hop. A 404 cover returns 404 and the
+  client shows its artwork fallback.
+
+Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`):
+1. YT Music `albums` search `"<artist> <title>"`; an exact normalized title + artist match means
+   it is on streaming: `status: "streaming"`, `albumBrowseId`.
+2. Full video (`yt-dlp` search `"<artist> <title> full mixtape"` and `"<artist> <title> mixtape"`).
+   Accept rule in `backend/app/unofficial_match.py` (pure, unit tested):
+   - Every word of the normalized tape title appears in the video title. Normalize:
+     two→2, part→pt, volume→vol, dotted acronyms (`K.I.D.S.`→kids); drop the/a/of/to/and.
+   - Artist in title or channel.
+   - Reject a small number right after the title (a sequel) and "trilogy".
+   - Reject review, reaction, snippet, type beat, instrumental, 432hz, slowed, sped up,
+     reverb, nightcore, 8d, chopped.
+   - Duration 0.6–1.6× the MusicBrainz total, or >= 20 min when the total is unknown.
+     Pick the closest length.
+   - The video counts only if mixtape detection finds a tracklist (chapters or description).
+     Then `status: "video"`, `videoId`. Otherwise fall through to step 3.
+3. Assembled: MusicBrainz tracklist (the release in the group with the most tracks). Per
+   track, `yt-dlp` search `"<artist> <track>"`, then YT Music `videos` filter. 3 concurrent;
+   retry once on 0 results. A source that errors (YouTube 403 throttling) is skipped for the
+   rest of the tape. Results touched by any lookup error are returned but not cached. Accept rule:
+   - The cleaned track title is contained in the video title. Artist in title or channel.
+   - Length within ±15% or ±20 s when known; generic titles (Intro, Outro, Skit,
+     ≤3 characters) need ±10%.
+   - Same reject words as step 2.
+   Matched tracks go in `tracks` (plain videoId identity); unmatched titles go in `missing`.
+   `status: "assembled"`, or `"not_found"` when nothing matched.
 
 ### Stream + images
 | Method | Path | Notes |
 |---|---|---|
 | GET/HEAD | /api/stream/{videoId} | Relays audio. Full `Range` support: forwards the client's Range upstream, returns 206 with `Content-Range`, `Content-Length`, `Accept-Ranges: bytes`, correct `Content-Type` (`audio/mp4` for m4a). No Range: 200 with full length. Must answer Safari's `bytes=0-1` probe correctly. Resolved URLs cached in memory until `expire` query param minus 5 min; on upstream 403/410 re-resolve once and retry. Stream with an `httpx.AsyncClient`, chunked, close upstream when the client disconnects. |
 | POST | /api/stream/{videoId}/prepare | Resolves and caches the URL ahead of time. `{ok: true}` |
-| GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`. Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
+| GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`, `coverartarchive.org`, `archive.org` (redirects followed, max 3, allowlist re-checked per hop). Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
 
 ### Mixtape mode
 | Method | Path | Body | Response |

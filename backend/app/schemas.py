@@ -249,3 +249,23 @@ class VideoInfo(Camel):
 
 class ExtractionOK(Camel):
     ok: bool = True
+
+
+class UnofficialRelease(Camel):
+    id: str  # MusicBrainz release-group id
+    title: str
+    year: str | None = None
+    artwork_url: str | None = None
+
+
+class UnofficialTape(Camel):
+    id: str
+    title: str
+    artist: str
+    year: str | None = None
+    artwork_url: str | None = None
+    status: Literal["streaming", "video", "assembled", "not_found"]
+    album_browse_id: str | None = None
+    video_id: str | None = None
+    tracks: list[Track] = []
+    missing: list[str] = []

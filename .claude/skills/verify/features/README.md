@@ -24,6 +24,7 @@ Maintained source for verifying user-facing behavior. Read this, then the featur
 - [Streaming API](./streaming-api.md) - search and Range-correct audio relay. Built, `api-journey.sh`.
 - [Player](./player.md) - mini player, bar, Now Playing, queue. Built, journey `player` (needs vite dev for the hook).
 - [Search](./search.md) - search page. Built, journey `catalog`.
+- [Unofficial releases](unofficial.md)
 - [Catalog](./catalog.md) - album, artist, ytplaylist pages. Built, journey `catalog` (needs vite dev).
 - [Library](./library.md) - liked/saved/history pages. Built, journey `library` (vite dev, users alice+bob).
 - [Playlists](./playlists.md) - create, picker, reorder, undo, rename, play. Built, journey `library`.

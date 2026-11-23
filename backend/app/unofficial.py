@@ -1,0 +1,163 @@
+"""Unofficial releases: list MusicBrainz mixtapes and resolve one into something playable."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from urllib.parse import quote
+
+import httpx
+from sqlmodel import Session
+
+from . import musicbrainz as mb
+from . import schemas as s
+from . import unofficial_match as um
+from . import youtube_service as yt
+from .db import get_engine
+from .routers import mixtape
+
+log = logging.getLogger("bootleg.unofficial")
+
+TRACK_CONCURRENCY = 3
+FULL_VIDEO_TRIES = 3
+_inflight: dict[str, asyncio.Task[s.UnofficialTape]] = {}
+
+
+def artwork(rgid: str) -> str:
+    return s.proxy_url(f"https://coverartarchive.org/release-group/{rgid}/front-250") or ""
+
+
+async def list_releases(
+    client: httpx.AsyncClient, artist_name: str, official_titles: list[str]
+) -> list[s.UnofficialRelease]:
+    try:
+        mbid = await mb.find_artist(client, artist_name)
+        if not mbid:
+            return []
+        groups = await mb.list_mixtapes(client, mbid)
+    except mb.MusicBrainzError as exc:
+        log.warning("unofficial list for %r failed: %s", artist_name, exc)
+        return []
+    return [
+        s.UnofficialRelease(id=g["id"], title=g["title"], year=(g["first-release-date"] or "")[:4] or None,
+                            artwork_url=artwork(g["id"]))
+        for g in um.filter_release_groups(groups, official_titles)
+    ]
+
+
+class ReleaseNotFound(Exception):
+    """MusicBrainz has no release group with this id."""
+
+
+class _Transient:
+    """Set when a lookup failed for a temporary reason, so the result must not be cached."""
+
+    def __init__(self) -> None:
+        self.hit = False
+
+
+async def resolve(client: httpx.AsyncClient, rgid: str) -> s.UnofficialTape:
+    """Cached 7 days; concurrent identical resolves share one run."""
+    key = f"unofficial:tape:{rgid}"
+    if (hit := mb.read_cache(key)) is not None:
+        return s.UnofficialTape.model_validate(hit)
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(_resolve_and_store(client, rgid, key))
+        _inflight[key] = task
+        task.add_done_callback(lambda _t: _inflight.pop(key, None))
+    return await asyncio.shield(task)
+
+
+async def _resolve_and_store(client: httpx.AsyncClient, rgid: str, key: str) -> s.UnofficialTape:
+    flaky = _Transient()
+    tape = await _resolve(client, rgid, flaky)
+    if not flaky.hit:  # a hiccup must not pin a wrong answer for 7 days
+        mb.write_cache(key, tape.model_dump(by_alias=True))
+    return tape
+
+
+async def _resolve(client: httpx.AsyncClient, rgid: str, flaky: _Transient) -> s.UnofficialTape:
+    info = await mb.release_group(client, rgid)
+    if not info:
+        raise ReleaseNotFound(rgid)
+    title, artist = info["title"], info["artist"]
+    base = s.UnofficialTape(id=rgid, title=title, artist=artist, year=info.get("year"),
+                            artwork_url=artwork(rgid), status="not_found")
+    tracks = await mb.tracklist(client, rgid)
+    total = sum(t["length"] for t in tracks) if tracks and all(t["length"] for t in tracks) else 0.0
+
+    query = f"{artist} {title}"
+    albums, cands = await asyncio.gather(yt.search_albums(query), yt.find_full_video_candidates(artist, title))
+    for a in albums:
+        if um.is_streaming_album(title, artist, a.title, a.artist):
+            return base.model_copy(update={"status": "streaming", "album_browse_id": a.browse_id})
+
+    for cand in um.pick_full_videos(title, artist, total, cands)[:FULL_VIDEO_TRIES]:
+        if await _has_tracklist(cand.id, flaky):
+            return base.model_copy(update={"status": "video", "video_id": cand.id})
+
+    return await _assemble(base, tracks, flaky)
+
+
+async def _has_tracklist(video_id: str, flaky: _Transient) -> bool:
+    try:
+        with Session(get_engine()) as session:
+            return bool((await mixtape.build(session, video_id)).entries)
+    except yt.ExtractionError as exc:
+        log.warning("mixtape detection failed for %s: %s", video_id, exc)
+        flaky.hit = True
+        return False
+
+
+async def _search_with_retry(query: str, source: str) -> list[um.Candidate]:
+    cands = await yt.search_track_candidates(query, source)
+    return cands or await yt.search_track_candidates(query, source)
+
+
+async def _match_track(artist: str, title: str, length: float, blocked: set[str]) -> um.Candidate | None:
+    """yt-dlp first, then YT Music videos. A source that errors (e.g. YouTube 403 throttling)
+    is skipped for the rest of the tape so one block does not cost dozens more requests."""
+    query = f"{artist} {title}"
+    error: yt.ExtractionError | None = None
+    for source in ("ytdlp", "ytm_videos"):
+        if source in blocked:
+            continue
+        try:
+            found = um.pick_track(artist, title, length, await _search_with_retry(query, source))
+        except yt.ExtractionError as exc:
+            blocked.add(source)
+            error = exc
+            continue
+        if found:
+            return found
+    if error and len(blocked) == 2:
+        raise error
+    return None
+
+
+async def _assemble(base: s.UnofficialTape, tracks: list[dict], flaky: _Transient) -> s.UnofficialTape:
+    sem = asyncio.Semaphore(TRACK_CONCURRENCY)
+    failures = 0
+    blocked: set[str] = set()
+
+    async def one(t: dict) -> um.Candidate | None:
+        nonlocal failures
+        async with sem:
+            try:
+                return await _match_track(base.artist, t["title"], t["length"], blocked)
+            except yt.ExtractionError as exc:
+                failures += 1
+                log.warning("track search failed for %r: %s", t["title"], exc)
+                return None
+
+    found = await asyncio.gather(*(one(t) for t in tracks))
+    if tracks and failures == len(tracks):
+        raise yt.ExtractionError("YouTube track search failed")
+    if failures or blocked:
+        flaky.hit = True
+    matched = [c.track.model_copy(update={"album": base.title}) for c in found if c and c.track]
+    missing = [t["title"] for t, c in zip(tracks, found) if not (c and c.track)]
+    if not matched:
+        return base.model_copy(update={"missing": missing})
+    return base.model_copy(update={"status": "assembled", "tracks": matched, "missing": missing})

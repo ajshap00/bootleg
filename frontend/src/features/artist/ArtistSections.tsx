@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import type { Track } from "../../api/types";
+import type { Track, UnofficialRelease } from "../../api/types";
 import type { PlaybackContext } from "../../player/store";
 import { usePlayerStore } from "../../player/store";
 import { useNavigate } from "react-router";
 import { IconButton } from "../../ui/IconButton";
 import { Pressable } from "../../ui/Pressable";
+import { Artwork } from "../../ui/Artwork";
+import { PressableLink } from "../../ui/Pressable";
+import { Shelf } from "../cards";
 import { TrackRow } from "../tracks";
 
 const TOP_SONGS_COLLAPSED = 5;
@@ -57,6 +60,45 @@ export function TopSongs({
   );
 }
 
+function UnofficialCard({ release }: { release: UnofficialRelease }) {
+  return (
+    <PressableLink
+      to={`/unofficial/${release.id}`}
+      state={{ art: release.artworkUrl }}
+      className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left"
+    >
+      <Artwork
+        src={release.artworkUrl}
+        alt=""
+        layoutId={`art-unofficial-${release.id}`}
+        shape="md"
+      />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="truncate text-body font-semibold text-fg">
+          {release.title}
+        </span>
+        <span className="truncate text-caption text-fg-2">
+          {release.year ? `Mixtape · ${release.year}` : "Mixtape"}
+        </span>
+      </div>
+    </PressableLink>
+  );
+}
+
+export function UnofficialShelf({
+  releases,
+}: {
+  releases: readonly UnofficialRelease[];
+}) {
+  return (
+    <Shelf title="Unofficial releases" gutter="px-4 lg:px-8">
+      {releases.map((r) => (
+        <UnofficialCard key={r.id} release={r} />
+      ))}
+    </Shelf>
+  );
+}
+
 export function FromYouTube({
   tracks,
   artistName,
@@ -76,7 +118,7 @@ export function FromYouTube({
     <section className="flex flex-col gap-1">
       <SectionTitle>From YouTube</SectionTitle>
       <p className="px-4 pb-1 text-caption text-fg-3 lg:px-8">
-        Unofficial uploads, mixtapes and live sets.
+        Live sets, mixes and other uploads.
       </p>
       <ul className="px-1 lg:px-5">
         {tracks.map((t, i) => (

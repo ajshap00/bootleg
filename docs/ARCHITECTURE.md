@@ -25,6 +25,9 @@ parallel builders never edit the same file.
 | `schemas.py` | Pydantic response/request models (camelCase aliases) matching `types.ts` | single owner of the wire shapes |
 | `auth.py` | password hashing (argon2), sessions, `current_user` / `admin_user` deps, `/api/auth/*`, `/api/users`, `/api/admin/*` router | |
 | `youtube_service.py` | **only** module importing `ytmusicapi` / `yt_dlp`. search, artist, album, playlist, track, related, lyrics(ytmusic), stream URL resolve, video info (chapters, description), playlist import fetch | returns `schemas` objects; raises `ExtractionError` |
+| `musicbrainz.py` | **only** module calling MusicBrainz: 1 req/1.1 s gate, 503 backoff, `ExternalCache` (SQLite, 7 days) | artist mapping, mixtape release groups, tracklists |
+| `unofficial_match.py` | pure matching rules for unofficial tapes (full video, per track, official-title filter) | unit tested |
+| `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |
 | `titles.py` | `clean_title`, `detect_labels` | pure, unit tested |
 | `mixtape_parse.py` | `parse_timestamps(description, duration) -> list[MixtapeEntry]`, `entries_to_tracks` | pure, unit tested |
 | `stream.py` | URL cache with expiry, Range relay, `/api/stream/*`, `/api/img*` router | httpx.AsyncClient on app lifespan |
