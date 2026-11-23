@@ -4,6 +4,7 @@ import { useIsLiked } from '../../api/queries';
 import type { PlaylistEntry } from '../../api/types';
 import { formatTime } from '../../player/format';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
+import { prepareStream } from '../../player/engine';
 import { usePlayerStore } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
@@ -39,12 +40,15 @@ export interface PlaylistTrackRowProps {
 }
 
 /** Row with swipe-right to queue and the song menu (incl. remove, once the server has confirmed the entry). */
+const HOVER_PREPARE_MS = 120;
+
 function PlaylistTrackRowImpl({ entry, onPlay, onRemove }: PlaylistTrackRowProps) {
   const { track } = entry;
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
   const liked = useIsLiked(track.id);
   const confirmed = entry.entryId > 0;
+  const hoverTimer = useRef<number | undefined>(undefined);
 
   return (
     <SwipeRow actionLabel="Queue" actionIcon="queue" onCommit={() => addToQueueWithUndo(track)}>
@@ -53,6 +57,14 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove }: PlaylistTrackRowProps
           <Pressable
             pressScale={0.985}
             onClick={onPlay}
+            // Same as TrackRow: resolve while the finger or mouse is on the row; hover only for a real mouse.
+            onPointerDown={() => prepareStream(track.videoId)}
+            onPointerEnter={(e) => {
+              if (e.pointerType !== 'mouse') return;
+              window.clearTimeout(hoverTimer.current);
+              hoverTimer.current = window.setTimeout(() => prepareStream(track.videoId), HOVER_PREPARE_MS);
+            }}
+            onPointerLeave={() => window.clearTimeout(hoverTimer.current)}
             aria-label={`Play ${track.title} by ${track.artist}`}
             className="flex min-h-[60px] min-w-0 flex-1 items-center gap-3 rounded-sm py-2 pl-3 text-left"
           >
