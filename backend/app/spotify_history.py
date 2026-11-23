@@ -39,8 +39,8 @@ from .unofficial_match import norm
 log = logging.getLogger("bootleg.spotify_history")
 
 MIN_MS = 30_000  # Spotify's own threshold for counting a stream
-MAX_UPLOAD = 200 * 1024 * 1024  # all uploaded files together
-MAX_JSON = 200 * 1024 * 1024  # history JSON read, uploads and zip entries together
+MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # all uploaded files together (full exports carry video history too)
+MAX_JSON = 1024 * 1024 * 1024  # history JSON read, uploads and zip entries together
 MAX_ZIP_ENTRIES = 5000
 EXTENDED, SHORT = "spotify_import", "spotify_import_short"
 MARKERS = (EXTENDED, SHORT)
