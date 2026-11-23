@@ -1,8 +1,8 @@
-// Unit tests for src/features/playlists/filter.ts. Run: npm test
+// Unit tests for src/features/tracks/filter.ts. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Track } from '../src/api/types.ts';
-import { matchesTrack, queryWords } from '../src/features/playlists/filter.ts';
+import { matchesTrack, queryWords } from '../src/features/tracks/filter.ts';
 
 const t = (title: string, artist: string, album?: string) => ({ title, artist, album }) as Track;
 

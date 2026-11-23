@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { Track } from '../../api/types';
 
 export type CollectionKind = 'album' | 'ytplaylist' | 'playlist' | 'mixtape' | 'unofficial';
 
@@ -18,6 +19,8 @@ export interface DownloadedCollection {
   apiPath: string;
   /** Distinct audio files: `Track.videoId` (mixtape segments share their parent's). */
   videoIds: string[];
+  /** One track per audio file, kept so failed songs can be listed and played. Absent in older saves. */
+  items?: Track[];
   /** /api/img URLs kept for offline display. */
   artwork: string[];
   addedAt: number;
@@ -29,6 +32,8 @@ export interface DownloadedCollection {
 export interface TrackDownload {
   status: 'pending' | 'done' | 'error';
   bytes: number;
+  /** Short reason, set with status 'error'. */
+  error?: string;
 }
 
 interface DownloadsState {
@@ -79,4 +84,20 @@ export function useCollectionState(key: string): { status: DownloadedCollection[
   });
   const total = useDownloads((s) => s.collections[key]?.videoIds.length ?? 0);
   return { status, done, total };
+}
+
+/** Videos of a collection whose download failed. */
+export function failedIdsOf(c: DownloadedCollection, tracks: Record<string, TrackDownload>): string[] {
+  return c.videoIds.filter((id) => tracks[id]?.status === 'error');
+}
+
+export function useFailedCount(key: string): number {
+  return useDownloads((s) => {
+    const c = s.collections[key];
+    return c ? failedIdsOf(c, s.tracks).length : 0;
+  });
+}
+
+export function useTrackFailed(videoId: string): boolean {
+  return useDownloads((s) => s.tracks[videoId]?.status === 'error');
 }

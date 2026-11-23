@@ -89,6 +89,15 @@ function pump(): void {
   }
 }
 
+/** Short, human reason for a failed download. */
+function reasonOf(e: unknown): string {
+  const m = e instanceof Error ? e.message : '';
+  const http = /^HTTP (\d+)/.exec(m);
+  if (http) return `Server error (${http[1]})`;
+  if (m.startsWith('incomplete')) return 'Download was cut short';
+  return 'Network error';
+}
+
 class QuotaError extends Error {}
 
 const isQuota = (e: unknown) =>
@@ -134,7 +143,7 @@ async function runTrack(videoId: string, signal: AbortSignal): Promise<void> {
       }
       const delay = RETRY_DELAYS_MS[attempt];
       if (delay === undefined) {
-        setTrack(videoId, { status: 'error', bytes: 0 });
+        setTrack(videoId, { status: 'error', bytes: 0, error: reasonOf(e) });
         settleCollections();
         return;
       }
@@ -145,10 +154,10 @@ async function runTrack(videoId: string, signal: AbortSignal): Promise<void> {
 }
 
 function stopForQuota(): void {
-  for (const id of queue.splice(0)) setTrack(id, { status: 'error', bytes: 0 });
+  for (const id of queue.splice(0)) setTrack(id, { status: 'error', bytes: 0, error: 'Storage full' });
   for (const [id, ctrl] of active) {
     ctrl.abort();
-    setTrack(id, { status: 'error', bytes: 0 });
+    setTrack(id, { status: 'error', bytes: 0, error: 'Storage full' });
   }
   useDownloads.setState((s) => {
     const collections = { ...s.collections };
@@ -214,6 +223,7 @@ export async function downloadCollection(input: CollectionInput): Promise<void> 
     route: input.route,
     apiPath: input.apiPath,
     videoIds,
+    items: videoIds.map((id) => input.tracks.find((t) => t.videoId === id) as Track),
     artwork,
     addedAt: useDownloads.getState().collections[key]?.addedAt ?? Date.now(),
     status: 'downloading',

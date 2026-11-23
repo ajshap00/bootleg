@@ -26,9 +26,9 @@ import { Modal } from './Modal';
 import { Mosaic } from './Mosaic';
 import { mosaicFrom } from './mosaicFrom';
 import { NameForm } from './NameForm';
-import { PlaylistFilter } from './PlaylistFilter';
+import { TrackFilter } from '../tracks/TrackFilter';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
-import { matchesTrack, queryWords } from './filter';
+import { matchesTrack, queryWords } from '../tracks/filter';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
 import { DownloadButton } from '../downloads';
@@ -148,10 +148,9 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     fileRef.current?.click();
   };
 
-  const toggleEdit = () => {
-    if (!editing) setSort(CUSTOM);
-    setEditing((v) => !v);
-  };
+  // Editing keeps the current sort on screen. Removing songs leaves it alone; moving one saves the
+  // order as shown as the playlist's own order and switches the view to it (custom order).
+  const toggleEdit = () => setEditing((v) => !v);
 
   const items: ActionItem[] = [
     { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
@@ -273,7 +272,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
       ) : (
         <>
           <div className="flex items-center justify-end gap-2 px-3 lg:px-7">
-            <PlaylistFilter
+            <TrackFilter
               open={filterOpen}
               query={query}
               shown={shownRows?.length ?? entries.length}
@@ -288,7 +287,10 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
             <ReorderList
               entries={entries}
               onRemove={(entryId) => removeEntry.mutate(id, entryId)}
-              onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
+              onCommit={(entryIds, done) => {
+                if (sort.key !== CUSTOM.key) setSort(CUSTOM);
+                reorder.mutate({ playlistId: id, entryIds }, { onSettled: done });
+              }}
             />
           ) : shownRows && shownRows.length === 0 ? (
             <EmptyState

@@ -3,6 +3,7 @@ import { Artwork } from '../../ui/Artwork';
 import { IconButton } from '../../ui/IconButton';
 import { PressableLink } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
+import { FailedChip } from './FailedDownloads';
 import { removeCollection, retryCollection } from './manager';
 import { formatBytes } from './hooks';
 import { progressOf, useDownloads } from './store';
@@ -43,6 +44,7 @@ function Row({ c }: { c: DownloadedCollection }) {
           )}
         </div>
       </PressableLink>
+      <FailedChip collectionKey={c.key} />
       {c.status === 'error' && <IconButton icon="repeat" label={`Retry ${c.title}`} onClick={() => retryCollection(c.key)} />}
       <IconButton icon="close" label={`Remove ${c.title}`} onClick={() => void removeCollection(c.key)} />
     </li>

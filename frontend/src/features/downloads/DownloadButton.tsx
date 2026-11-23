@@ -5,9 +5,10 @@ import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Sheet } from '../../ui/Sheet';
 import { cn } from '../../ui/cn';
+import { FailedSheet } from './FailedDownloads';
 import { downloadCollection, downloadsSupported, removeCollection, retryCollection } from './manager';
 import type { CollectionInput } from './manager';
-import { collectionKey, useCollectionState, useDownloads } from './store';
+import { collectionKey, useCollectionState, useDownloads, useFailedCount } from './store';
 
 /** Circular progress around a small stop square, sized like the header's filled icon buttons. */
 function ProgressRing({ value }: { value: number }) {
@@ -43,9 +44,11 @@ export interface DownloadButtonProps {
 /** Header toggle: download, then a progress ring, then a filled check; tapping again offers removal. */
 export function DownloadButton({ collection, disabled, className }: DownloadButtonProps) {
   const [sheet, setSheet] = useState(false);
+  const [failedSheet, setFailedSheet] = useState(false);
   const input = collection();
   const key = collectionKey(input.kind, input.id);
   const { status, done, total } = useCollectionState(key);
+  const failed = useFailedCount(key);
   const stored = useDownloads((s) => s.collections[key]?.videoIds.join(' ') ?? null);
   const current = [...new Set(input.tracks.map((t) => t.videoId))].join(' ');
 
@@ -108,6 +111,18 @@ export function DownloadButton({ collection, disabled, className }: DownloadButt
           <p className="text-body text-fg-2">
             {input.title} · {done} of {total} songs on this device
           </p>
+          {failed > 0 && (
+            <Button
+              variant="danger"
+              className="w-full"
+              onClick={() => {
+                close();
+                setFailedSheet(true);
+              }}
+            >
+              View {failed} failed {failed === 1 ? 'song' : 'songs'}
+            </Button>
+          )}
           {status === 'error' && (
             <Button
               variant="primary"
@@ -132,6 +147,7 @@ export function DownloadButton({ collection, disabled, className }: DownloadButt
           </Button>
         </div>
       </Sheet>
+      <FailedSheet collectionKey={key} open={failedSheet} onClose={() => setFailedSheet(false)} />
     </>
   );
 }

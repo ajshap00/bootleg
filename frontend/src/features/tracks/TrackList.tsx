@@ -13,6 +13,8 @@ export interface TrackListProps {
   context: PlaybackContext | null;
   /** Per-track handlers for like / playlist / share. */
   actionsFor?: (track: Track, index: number) => TrackRowActions;
+  /** Rows shown are a subset of this list (a filter); tapping one plays this whole list from that song. */
+  playTracks?: readonly Track[];
   /** Show 1-based numbers instead of artwork. */
   numbered?: boolean;
   /** Labels to leave off the row chips. */
@@ -28,19 +30,22 @@ export function TrackList({
   tracks,
   context,
   actionsFor,
+  playTracks,
   numbered,
   hideLabels,
   scrollParent,
   className,
   rowClassName,
 }: TrackListProps) {
-  const latest = useRef({ tracks, context });
+  const latest = useRef({ tracks, playTracks, context });
   useEffect(() => {
-    latest.current = { tracks, context };
+    latest.current = { tracks, playTracks, context };
   });
   const playFrom = useCallback((index: number) => {
     const l = latest.current;
-    usePlayerStore.getState().play(l.tracks.slice(), index, l.context);
+    const queue = l.playTracks ?? l.tracks;
+    const at = l.playTracks ? l.playTracks.findIndex((t) => t.id === l.tracks[index]?.id) : index;
+    usePlayerStore.getState().play(queue.slice(), Math.max(0, at), l.context);
   }, []);
   // Key by id plus occurrence so reordering the same tracks (sorting) reuses rows instead of remounting.
   const keys = useMemo(() => {

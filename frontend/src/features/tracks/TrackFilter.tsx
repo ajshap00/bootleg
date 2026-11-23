@@ -3,19 +3,21 @@ import { Icon } from '../../ui/Icons';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 
-export interface PlaylistFilterProps {
+export interface TrackFilterProps {
   open: boolean;
   query: string;
   /** Rows matching / rows in total; shown while a query is active. */
   shown: number;
   total: number;
   disabled?: boolean;
+  /** What is being searched, e.g. "playlist" or "Liked Songs". */
+  noun?: string;
   onOpenChange: (open: boolean) => void;
   onQueryChange: (query: string) => void;
 }
 
 /** Search icon that expands to a glass field. Ctrl/Cmd+F opens it; Escape and the clear button reset and collapse it. */
-export function PlaylistFilter({ open, query, shown, total, disabled, onOpenChange, onQueryChange }: PlaylistFilterProps) {
+export function TrackFilter({ open, query, shown, total, disabled, noun = 'playlist', onOpenChange, onQueryChange }: TrackFilterProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const active = query.trim() !== '';
 
@@ -42,7 +44,7 @@ export function PlaylistFilter({ open, query, shown, total, disabled, onOpenChan
   };
 
   if (!open) {
-    return <IconButton icon="search" label="Search this playlist" disabled={disabled} onClick={() => onOpenChange(true)} />;
+    return <IconButton icon="search" label={`Search this ${noun}`} disabled={disabled} onClick={() => onOpenChange(true)} />;
   }
 
   return (
@@ -63,8 +65,8 @@ export function PlaylistFilter({ open, query, shown, total, disabled, onOpenChan
         autoComplete="off"
         autoCorrect="off"
         spellCheck={false}
-        placeholder="Find in playlist"
-        aria-label="Find in playlist"
+        placeholder={`Find in ${noun}`}
+        aria-label={`Find in ${noun}`}
         className="min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
       />
       {active && (

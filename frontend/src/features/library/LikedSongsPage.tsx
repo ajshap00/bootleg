@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { useLikes } from '../../api/queries';
@@ -10,12 +11,17 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
-import { TrackList } from '../tracks';
+import { TrackFilter, TrackList, matchesTrack, queryWords } from '../tracks';
+import { SortButton } from '../sort/SortButton';
+import { sortItems, useSort } from '../sort/sort';
+import type { SortKey } from '../sort/sort';
 import { LikedArt } from './LikedArt';
 import { pluralSongs } from './format';
 
 /** Header wash follows the heart gradient's purple, not the app accent. */
 const LIKED_TINT = { '--accent-rgb': '150 77 255' } as CSSProperties;
+
+const SORT_KEYS: readonly SortKey[] = ['title', 'artist', 'album', 'duration'];
 
 const CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '/library/liked' };
 
@@ -24,7 +30,14 @@ export function LikedSongsPage() {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const q = useLikes();
-  const tracks = q.data;
+  const [sort, setSort] = useSort('liked');
+  const data = q.data;
+  // Display order only; the server's order is the custom order.
+  const tracks = useMemo(() => data && sortItems(data, sort, (t) => t), [data, sort]);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const words = useMemo(() => queryWords(query), [query]);
+  const shown = useMemo(() => (tracks && words.length > 0 ? tracks.filter((t) => matchesTrack(t, words)) : null), [tracks, words]);
   const empty = !!tracks && tracks.length === 0;
   const subtitle = tracks ? pluralSongs(tracks.length) : undefined;
 
@@ -61,7 +74,34 @@ export function LikedSongsPage() {
       action={<Button variant="primary" icon="search" onClick={() => void navigate('/search')}>Find music</Button>}
     />
   ) : (
-    <TrackList tracks={tracks} context={CONTEXT} />
+    <>
+      <div className="flex items-center justify-end gap-2 px-3 lg:px-7">
+        <TrackFilter
+          open={filterOpen}
+          query={query}
+          shown={shown?.length ?? tracks.length}
+          total={tracks.length}
+          noun="Liked Songs"
+          onOpenChange={setFilterOpen}
+          onQueryChange={setQuery}
+        />
+        <SortButton sort={sort} onChange={setSort} keys={SORT_KEYS} compact={filterOpen} />
+      </div>
+      {shown && shown.length === 0 ? (
+        <EmptyState
+          icon="search"
+          title="Not in Liked Songs"
+          description={`Nothing matches “${query.trim()}”.`}
+          action={
+            <Button variant="accent" icon="search" onClick={() => void navigate(`/search?q=${encodeURIComponent(query.trim())}`)}>
+              Search all of Bootleg
+            </Button>
+          }
+        />
+      ) : (
+        <TrackList tracks={shown ?? tracks} playTracks={tracks} context={CONTEXT} />
+      )}
+    </>
   );
 
   if (desktop) {
