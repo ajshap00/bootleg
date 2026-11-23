@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import attribution, auth, stream
+from . import attribution, auth, spotify_history, stream
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
@@ -58,10 +58,14 @@ async def lifespan(app: FastAPI):
     )
     # Credit stored fan uploads (YouTube, SoundCloud) so old history merges in stats; low priority.
     backfill = asyncio.create_task(attribution.backfill())
+    # Imported Spotify artists not credited yet (a previous run hit its cap or YT Music errors).
+    credits = asyncio.create_task(spotify_history.credit_artists(spotify_history.LOOKUP_DELAY))
     try:
         yield
     finally:
         backfill.cancel()
+        credits.cancel()
+        spotify_history.cancel_credits()
         await app.state.http.aclose()
 
 
@@ -106,7 +110,7 @@ def create_app() -> FastAPI:
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
-              history.router, mixtape.router, imports.router, shares.router, unofficial.router):
+              history.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():
         _mount_spa(app, settings.frontend_dist)

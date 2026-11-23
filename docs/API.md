@@ -29,6 +29,11 @@ exactly those shapes (camelCase JSON keys).
 - normal track: `id = videoId`
 - SoundCloud track: `id = videoId = "sc:<numeric track id>"`, `source: "soundcloud"`
   (see "SoundCloud" below). Clients URL-encode ids in paths (`sc%3A123`).
+- imported Spotify track: `id = videoId = "spotify:<Spotify track id>"` (or `"spotify:h:<16 hex>"`, a
+  hash of normalized `artist|title`, when the export has no track URI: Account-data rows and local
+  files), `source: "spotify"`, no artwork, `duration` = longest imported play. Not playable: clients
+  call `GET /api/spotify-track/{id}/resolve` and play the returned Track instead (see "Spotify
+  listening history" below). `Source = "ytmusic" | "youtube" | "soundcloud" | "spotify"`.
 - mixtape segment: `id = "<parentVideoId>@<segmentStart as integer seconds>"`,
   `videoId = parentVideoId`, `segmentStart`/`segmentEnd` set. The parent may be a SoundCloud
   id (`sc:123@190`).
@@ -337,7 +342,12 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 | GET | /api/history?limit=100 | – | `HistoryEntry[]` (newest first) |
 | GET | /api/resume/{trackId} | – | `{position: number \| null}` |
 | PUT | /api/resume/{trackId} | `{position}` | `{ok}` (client sends for tracks > 600 s, every 10 s and on pause; position 0 clears) |
-| GET | /api/stats?days=30 | – | `Stats` |
+| GET | /api/stats?days=30 | – | `Stats` (`days` 0–3650; `days=0` = all time, no lower bound, echoed as `days: 0`) |
+
+Stats are aggregated in SQL per track (`GROUP BY track_id`, index `(user_id, played_at)`), so
+200k-row histories answer in well under a second. `totalSeconds` sums `history.seconds` (seconds
+actually played, set for imported plays) and the track's `duration` for live plays (no `seconds`).
+Stats never trigger matching or network lookups (attribution cache reads only).
 
 ### Imports
 | Method | Path | Body | Response |
@@ -345,6 +355,53 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 | POST | /api/import/youtube | `{url}` (YT or YT Music playlist URL) | `YoutubeImport` (the created `Playlist` plus `report`) |
 | POST | /api/import/spotify | multipart `file` (Exportify CSV) | `SpotifyImportPreview` |
 | POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
+| POST | /api/import/spotify-history | multipart `files` (one or more history JSON files, or the export `.zip`) | `SpotifyHistoryImport` |
+| DELETE | /api/import/spotify-history | – | `{removed: number}` (deletes this user's imported plays only) |
+| GET | /api/spotify-track/{id}/resolve | – | `Track` (playable) or 404 `no playable match found` |
+
+#### Spotify listening history (`backend/app/spotify_history.py`)
+Spotify privacy-data downloads become real play history (stats, history list) with the original
+timestamps. Nothing is matched to YouTube at import time.
+- Formats, detected per row: Extended streaming history (`Streaming_History_Audio_*.json`, older
+  `endsong_*.json`: `ts` UTC end time, `ms_played`, `master_metadata_track_name`,
+  `master_metadata_album_artist_name`, `master_metadata_album_album_name`, `spotify_track_uri`) and
+  Account data (`StreamingHistory_music_*.json`, older `StreamingHistory<n>.json`: `endTime`
+  `"YYYY-MM-DD HH:MM"` UTC, `artistName`, `trackName`, `msPlayed`).
+- Uploads: any number of JSON files, or zips. In a zip only those history file names are read
+  (by base name; video and podcast files are ignored), in memory, never extracted: at most 5000
+  entries, and at most 200 MB of history JSON is read across the whole upload (counted on the
+  decompressed bytes, so a zip bomb stops there). Total upload ≤ 200 MB (413).
+- A play counts when `ms_played ≥ 30000` (Spotify's threshold); shorter rows are
+  `playsSkippedShort`. Rows without a track name or artist (podcast episodes, audiobooks, videos)
+  and unreadable rows are `skippedOther`. No countable rows at all → 400.
+- Each distinct song is stored once as a `spotify:` Track (see Track identity); an existing Track
+  row is kept as is. Its `artistId` comes from the attribution cache (`attr:artist:<norm(artist)>`)
+  at import time. After an import, and 90 s after startup, a background task confirms uncredited
+  imported artists with YT Music (most played first, cached answers first, then at most 300
+  lookups per run, 1 s apart, stopping at the first YT Music error) and stores the `artistId` on
+  their Spotify tracks, so stats merge them with YT Music / YouTube / SoundCloud plays.
+- History rows: `played_at` = the export's timestamp (end of the play), `seconds` = ms_played /
+  1000, `source` = `"spotify_import"` (Extended) or `"spotify_import_short"` (Account data); live
+  plays keep `source` NULL. Inserted in batches of 10k rows per transaction (`INSERT OR IGNORE`).
+- Idempotent: a unique partial index on `(user_id, track_id, played_at) WHERE source IS NOT NULL`
+  drops plays already imported, so re-uploading the same files changes nothing and a newer export
+  adds only the new plays (`duplicates` counts those plus repeats inside the upload).
+- Extended history supersedes Account data: Account-data plays inside the time span covered by
+  this user's Extended plays are dropped on upload (counted in `duplicates`) and already-imported
+  ones in that span are deleted when Extended files arrive. Outside that span both formats are
+  kept; a song then appears under two Track ids (`spotify:<id>` and `spotify:h:…`), while its
+  artist still merges.
+- `SpotifyHistoryImport = {playsImported, playsSkippedShort, skippedOther, duplicates, tracks,
+  artists, range: {from: string | null, to: string | null}}`; `tracks`/`artists` count distinct
+  songs/artists among the upload's countable plays, `range` their first and last timestamps (ISO).
+- Playing an imported track: `GET /api/spotify-track/{id}/resolve` runs the playlist-import matcher
+  (`match_row`, full cascade: ISRC-less YT Music songs, videos, SoundCloud, plain YouTube) for
+  `title`/`artist`/`album`, cached 30 days in `ExternalCache`, and returns the match when its
+  confidence ≥ 0.7, else 404. The client swaps the Track before playing; the new play is then
+  recorded under the playable id (top tracks show it as a separate entry; the artist merges).
+- Schema changes for existing databases run at startup (`db.migrate`): `ALTER TABLE history ADD
+  COLUMN` for `source` / `seconds` when missing, plus `CREATE INDEX IF NOT EXISTS` for both
+  indexes.
 
 Local files: Exportify rows whose Track URI is `spotify:local:<artist>:<album>:<title>:<seconds>`
 (URL-encoded, `+` = space) are parsed from the URI when CSV columns are blank, file-name noise (track

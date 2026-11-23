@@ -16,16 +16,18 @@ from pydantic import Field
 from .. import schemas as s
 from .. import soundcloud_service as sc
 from .. import spotify_match as sm
+from .. import spotify_history as sh
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
 from ..db import run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
-from ..models import Playlist
+from ..models import Playlist, TrackRow
 from ..tracks_repo import playlist_full
 from .playlists import insert_tracks
 
 router = APIRouter(prefix="/api/import", dependencies=[Depends(current_user)])
+resolve_router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 MAX_CSV = 5 * 1024 * 1024
 MAX_ROWS = 1000
 CONCURRENCY = 4
@@ -267,3 +269,39 @@ async def import_spotify(user: CurrentUser, file: UploadFile = File(...)) -> s.S
 @router.post("/spotify/commit", response_model=s.Playlist)
 def commit_spotify(body: CommitBody, user: CurrentUser, session: DbSession) -> s.Playlist:
     return _create(session, user.id, body.name, body.tracks)
+
+
+# ---------------------------------------------------------------- Spotify listening history
+
+
+@router.post("/spotify-history", response_model=s.SpotifyHistoryImport)
+async def import_spotify_history(user: CurrentUser, files: list[UploadFile] = File(...)) -> s.SpotifyHistoryImport:
+    """Spotify privacy-data history (JSON files or the export zip) into play history. No matching."""
+    if sum(f.size or 0 for f in files) > sh.MAX_UPLOAD:
+        raise ApiError(413, f"upload must be {sh.MAX_UPLOAD // (1024 * 1024)} MB or smaller")
+    report = await run_db(sh.import_files, user.id, [(f.filename or "upload", f.file) for f in files])
+    if report.plays_imported:
+        sh.schedule_credits()
+    return report
+
+
+@router.delete("/spotify-history")
+async def undo_spotify_history(user: CurrentUser) -> dict[str, int]:
+    return {"removed": await run_db(sh.undo, user.id)}
+
+
+@resolve_router.get("/spotify-track/{track_id}/resolve", response_model=s.Track)
+async def resolve_spotify_track(track_id: str, session: DbSession) -> s.Track:
+    """A playable Track for an imported `spotify:` track, via the cached import matcher (30 days)."""
+
+    def load() -> s.Track | None:
+        row = session.get(TrackRow, track_id)
+        return s.Track.model_validate_json(row.data) if row else None
+
+    track = await run_db(load) if track_id.startswith("spotify:") else None
+    if track is None or track.source != "spotify":
+        raise ApiError(404, "unknown Spotify track")
+    result = await match_row(sm.CsvRow(track.title, track.artist, track.album, None))
+    if result.match is None or result.confidence < sm.REVIEW_THRESHOLD:
+        raise ApiError(404, "no playable match found")
+    return result.match

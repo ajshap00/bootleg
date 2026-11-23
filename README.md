@@ -257,6 +257,23 @@ Open the Import page.
 - **YouTube or YouTube Music:** paste the playlist link.
 - **Spotify:** use [Exportify](https://exportify.net) to export your playlist as a CSV file, then drop that file on the Spotify card (up to 5 MB and 1000 songs). Bootleg finds matches on YouTube Music. You review every match and can fix wrong ones before anything is saved.
 
+## Importing your Spotify listening history
+
+Bootleg can add your past Spotify plays to Stats and History, so your top artists and songs include years of listening from before you used Bootleg.
+
+1. On spotify.com, open **Account**, then **Privacy settings** (Security and privacy), then **Download your data**.
+2. Tick **Extended streaming history** and request it. Spotify emails you when it is ready. This can take up to 30 days.
+3. Upload the zip from that email (or the `Streaming_History_Audio_*.json` files in it) on the Import page.
+
+The quicker **Account data** download (a few days) also works, but it holds only the last year. If you upload both, the extended history wins where they overlap.
+
+- Only plays of 30 seconds or more count, like on Spotify. Podcasts are skipped.
+- Uploading the same files again does not double-count. A newer export adds only the new plays.
+- You can undo the whole import from the same card. Plays you made in Bootleg are kept.
+- Imported songs play through a YouTube Music or SoundCloud match found when you press play.
+
+Stats has an **All time** range for everything, including imported plays.
+
 ## Troubleshooting
 
 | Problem | What to try |

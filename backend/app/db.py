@@ -58,6 +58,29 @@ def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
     SQLModel.metadata.create_all(get_engine())
+    migrate(get_engine())
+
+
+# Columns added after the first release: create_all never alters an existing table.
+_ADDED_COLUMNS = {"history": {"source": "VARCHAR", "seconds": "FLOAT"}}
+_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_history_user_played ON history (user_id, played_at)",
+    # Imported plays dedupe on (user, track, time); live plays are never constrained.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_history_import ON history (user_id, track_id, played_at) "
+    "WHERE source IS NOT NULL",
+)
+
+
+def migrate(engine: Engine) -> None:
+    """Additive, idempotent schema changes for databases created by older versions."""
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            have = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            for name, sql_type in columns.items():
+                if name not in have:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+        for sql in _INDEXES:
+            conn.exec_driver_sql(sql)
 
 
 def get_session() -> Iterator[Session]:

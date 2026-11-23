@@ -7,6 +7,7 @@ name match), cached in `ExternalCache` for 30 days, misses included.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from collections import OrderedDict
@@ -211,6 +212,32 @@ def resolve_name(name: str) -> Match | None:
     """Cache-only: the confirmed YT Music artist for an artist name, if a lookup already found one."""
     hit = _cached(f"attr:artist:{norm(name)}") if norm(name) else None
     return hit if hit and hit is not _MISSING else None
+
+
+def resolve_names(names: list[str]) -> dict[str, Match | None]:
+    """Cache-only `resolve_name` for many names in a few queries; keys are `norm(name)`."""
+    from datetime import datetime, timezone
+
+    from sqlmodel import Session, col, select
+
+    from .db import get_engine
+    from .models import ExternalCache
+
+    keys = {f"attr:artist:{k}": k for k in {norm(n) for n in names} if k}
+    out: dict[str, Match | None] = {k: None for k in keys.values()}
+    todo = list(keys)
+    now = datetime.now(timezone.utc)
+    with Session(get_engine()) as session:
+        for i in range(0, len(todo), 500):
+            rows = session.exec(select(ExternalCache).where(col(ExternalCache.key).in_(todo[i:i + 500]))).all()
+            for row in rows:
+                fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+                if now - fetched > TTL:
+                    continue
+                v = json.loads(row.value_json).get("v")
+                if v:
+                    out[keys[row.key]] = (v["name"], v["id"])
+    return out
 
 
 async def attribute(

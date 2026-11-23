@@ -82,6 +82,10 @@ class HistoryRow(SQLModel, table=True):
     track_id: str = Field(foreign_key="tracks.id")
     played_at: datetime = Field(default_factory=utcnow, index=True)
     position: float | None = None
+    # Imported plays only: "spotify_import" (Extended streaming history) or "spotify_import_short"
+    # (Account data). Live plays leave it NULL. Undo deletes by it; dedupe is unique per marker.
+    source: str | None = None
+    seconds: float | None = None  # seconds actually played (imports); NULL = the track's duration
 
 
 class ResumeRow(SQLModel, table=True):

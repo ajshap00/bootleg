@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 from pydantic.alias_generators import to_camel
 
-Source = Literal["ytmusic", "youtube", "soundcloud"]
+Source = Literal["ytmusic", "youtube", "soundcloud", "spotify"]  # spotify: imported history only, not playable
 Label = Literal["official", "mixtape", "live", "remix", "sped_up", "slowed", "fan_made", "leak"]
 AlbumKind = Literal["album", "single", "ep", "playlist", "mixtape"]
 
@@ -227,6 +227,21 @@ class SpotifyMatch(Camel):
     alternatives: list[Track] = []
     confidence: float
     needs_review: bool
+
+
+class ImportRange(Camel):
+    from_: str | None = Field(None, alias="from")
+    to: str | None = None
+
+
+class SpotifyHistoryImport(Camel):
+    plays_imported: int
+    plays_skipped_short: int  # under 30 s
+    skipped_other: int  # podcasts, videos, rows without a track
+    duplicates: int  # already imported, repeated in the upload, or covered by Extended history
+    tracks: int
+    artists: int
+    range: ImportRange
 
 
 class SpotifyImportPreview(Camel):
