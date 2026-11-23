@@ -7,7 +7,6 @@ import { Pressable } from '../ui/Pressable';
 import { PlayPauseButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { useProgress } from './progress';
-import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { usePlayerStore } from './store';
 
 function ProgressLine() {
@@ -47,7 +46,7 @@ export function MiniPlayer() {
         style={{ background: 'linear-gradient(90deg, rgb(var(--np-grad-1) / 0.55), transparent 75%)' }}
       />
       <div className="relative flex h-full items-center gap-1 pr-1 pl-2">
-        {/* The open button fills the row behind the artwork and text; only the title and artist links sit above it. */}
+        {/* The open button fills the row behind the artwork and text; title and artist are plain text so any tap opens Now Playing (links live there). */}
         <div className="relative flex h-full min-w-0 flex-1 items-center gap-3">
           <Pressable
             aria-label={`Open Now Playing: ${track.title}`}
@@ -57,8 +56,8 @@ export function MiniPlayer() {
           />
           <Artwork src={track.artworkUrl} shape="sm" size={40} priority className="pointer-events-none" />
           <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
-            <TrackTitleLink track={track} className="pointer-events-auto text-body font-semibold text-fg" />
-            <TrackArtistLink track={track} className="pointer-events-auto text-caption text-fg-2" />
+            <span className="block max-w-full truncate text-body font-semibold text-fg">{track.title}</span>
+            <span className="block max-w-full truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </div>
         <PlayPauseButton size="sm" />
