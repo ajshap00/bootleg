@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { animate, AnimatePresence, motion } from 'motion/react';
 import type { AnimationPlaybackControls } from 'motion/react';
 import type { LyricLine } from '../../api/types';
@@ -9,10 +9,10 @@ import { usePlayerStore } from '../../player/store';
 import {
   getDisplayProgress,
   isPassive,
+  subscribeDisplayProgress,
   transport,
   useConnect,
   useDisplayPlaying,
-  useDisplayProgress,
   useDisplayTrack,
   usePassive,
 } from '../../player/connect';
@@ -50,27 +50,34 @@ function activeIndex(lines: LyricLine[], position: number): number {
 }
 
 /**
- * Active line, tracked per frame while playing. The progress store only moves every ~250 ms, so a
- * line keyed off it switched up to a quarter second late; reading the element each frame flips it
- * on the frame its time arrives. Re-renders only when the index changes.
+ * Active line, read from the element on every render and re-checked each frame while playing. The
+ * progress store only moves every ~250 ms, so a line keyed off it switched up to a quarter second
+ * late. Reading the position at render time (not a copy kept in state) also means a seek while
+ * paused, followed by play, never renders the line from before the seek for a frame.
+ * Re-renders only when the index changes.
  */
 function useActiveLine(lines: LyricLine[]): number {
   // While another device plays (Connect passive), follow its extrapolated position instead.
   const passive = usePassive();
   const playing = useDisplayPlaying();
-  const stored = useDisplayProgress((p) => activeIndex(lines, p.position));
-  const [live, setLive] = useState(stored);
-  useEffect(() => {
-    if (!playing) return;
-    let raf = 0;
-    const tick = () => {
-      setLive(activeIndex(lines, passive ? getDisplayProgress().position : getEngine().livePosition()));
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [playing, passive, lines]);
-  return playing ? live : stored;
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const unsubscribe = subscribeDisplayProgress(notify);
+      if (!playing) return unsubscribe;
+      let raf = requestAnimationFrame(function tick() {
+        notify();
+        raf = requestAnimationFrame(tick);
+      });
+      return () => {
+        unsubscribe();
+        cancelAnimationFrame(raf);
+      };
+    },
+    [playing],
+  );
+  return useSyncExternalStore(subscribe, () =>
+    activeIndex(lines, passive ? getDisplayProgress().position : getEngine().livePosition()),
+  );
 }
 
 export function LyricsView({ compact = false, className }: LyricsViewProps) {
@@ -141,22 +148,17 @@ function LyricsSkeleton({ compact, className }: { compact: boolean; className?: 
 
 type LineState = 'past' | 'active' | 'future';
 
-const LINE_LOOK: Record<LineState, { opacity: number; scale: number }> = {
-  past: { opacity: 0.28, scale: 0.92 },
-  active: { opacity: 1, scale: 1 },
-  future: { opacity: 0.5, scale: 0.92 },
-};
-/** Reduced motion: opacity only, no scale. */
-const LINE_LOOK_FLAT: Record<LineState, { opacity: number; scale: number }> = {
-  past: { ...LINE_LOOK.past, scale: 1 },
-  active: LINE_LOOK.active,
-  future: { ...LINE_LOOK.future, scale: 1 },
-};
 /**
- * One short tween for both directions, so the old line lets go on the same frames the new one
- * lights up. A spring here left the outgoing line bright for a tail after the switch.
+ * Line looks as plain CSS transitions on opacity and transform. They start from the same style
+ * change that flips `aria-current` and the browser can run them off the main thread; the motion
+ * version scaled every changed line from JS, one main-thread frame at a time.
+ * Reduced motion drops the scale.
  */
-const LINE_TRANSITION = fadeFast;
+const LINE_LOOK: Record<LineState, string> = {
+  past: 'opacity-28 motion-safe:[transform:scale(0.92)]',
+  active: 'opacity-100',
+  future: 'opacity-50 motion-safe:[transform:scale(0.92)]',
+};
 
 /** Re-renders only when its own state flips, so a line change touches two rows. */
 const LyricLineRow = memo(function LyricLineRow({
@@ -165,7 +167,6 @@ const LyricLineRow = memo(function LyricLineRow({
   text,
   state,
   sizes,
-  reduce,
   register,
   onSeek,
 }: {
@@ -174,7 +175,6 @@ const LyricLineRow = memo(function LyricLineRow({
   text: string;
   state: LineState;
   sizes: string;
-  reduce: boolean;
   register: (i: number, el: HTMLButtonElement | null) => void;
   onSeek: (t: number) => void;
 }) {
@@ -203,12 +203,16 @@ const LyricLineRow = memo(function LyricLineRow({
         onClick={(e) => {
           if (e.detail === 0) onSeek(t);
         }}
-        className={cn('block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg', sizes)}
-        initial={false}
-        animate={(reduce ? LINE_LOOK_FLAT : LINE_LOOK)[state]}
-        transition={LINE_TRANSITION}
+        className={cn('block min-h-11 w-full cursor-pointer py-2 text-left font-bold text-fg', sizes)}
       >
-        {text.trim() ? text : '♪'}
+        <span
+          className={cn(
+            'block origin-left text-balance transition-[opacity,transform] duration-150 ease-[var(--ease-out)]',
+            LINE_LOOK[state],
+          )}
+        >
+          {text.trim() ? text : '♪'}
+        </span>
       </Pressable>
     </div>
   );
@@ -271,9 +275,18 @@ function SyncedLyrics({
     [reduce],
   );
 
+  const prevActive = useRef(active);
   useEffect(() => {
+    // A jump back or past the next line is a seek (scrubber, keys, lock screen): follow the new spot
+    // even if the user had scrolled away, instead of waiting out RESUME_MS.
+    const jumped = active < prevActive.current || active > prevActive.current + 1;
+    prevActive.current = active;
+    if (jumped && !followingRef.current) {
+      window.clearTimeout(resumeTimer.current);
+      setFollowing(true);
+    }
     if (followingRef.current) scrollToActive(active, false);
-  }, [active, scrollToActive]);
+  }, [active, scrollToActive, setFollowing]);
 
   useEffect(() => {
     scrollToActive(activeIndex(lines, getDisplayProgress().position), true);
@@ -348,7 +361,6 @@ function SyncedLyrics({
             text={line.text}
             state={i === active ? 'active' : i < active ? 'past' : 'future'}
             sizes={sizes}
-            reduce={reduce}
             register={register}
             onSeek={seekTo}
           />
