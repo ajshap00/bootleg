@@ -13,6 +13,17 @@ from app import db  # noqa: E402
 from app.auth import create_user  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_artist_lookups(monkeypatch):
+    """Attribution never reaches YT Music in tests; tests that need lookups patch this again."""
+    from app import attribution
+
+    async def none(_name):
+        return []
+
+    monkeypatch.setattr(attribution, "_search_artists", none)
+
+
 @pytest.fixture()
 def client(tmp_path):
     engine = db._make_engine(f"sqlite:///{tmp_path / 'test.db'}")

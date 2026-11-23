@@ -41,6 +41,7 @@ class Track(Camel):
     segment_start: float | None = None
     segment_end: float | None = None
     parent_video_id: str | None = None
+    views: int | None = None
 
 
 class User(Camel):
@@ -107,6 +108,7 @@ class ArtistPage(Camel):
     albums: list[AlbumSummary] = []
     singles: list[AlbumSummary] = []
     from_youtube: list[Track] = []
+    unreleased: list[Track] = []
 
 
 class AlbumPage(Camel):
@@ -131,7 +133,7 @@ class LyricLine(Camel):
 class Lyrics(Camel):
     synced: list[LyricLine] | None = None
     plain: str | None = None
-    source: Literal["lrclib", "ytmusic", "genius", "azlyrics"]
+    source: Literal["lrclib", "lrcmux", "netease", "ytmusic", "genius", "azlyrics"]
 
 
 class MixtapeEntry(Camel):
@@ -181,6 +183,7 @@ class HistoryEntry(Camel):
 
 class TopArtistStat(Camel):
     artist: str
+    artist_id: str | None = None
     plays: int
     artwork_url: str | None = None
 

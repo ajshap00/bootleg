@@ -20,10 +20,12 @@ from urllib.parse import parse_qs, urlparse
 
 from starlette.concurrency import run_in_threadpool
 
+from . import attribution
 from . import schemas as s
+from .attribution import Evidence
 from .unofficial_match import Candidate
 from .errors import ApiError
-from .titles import clean_title, detect_labels
+from .titles import clean_channel, clean_title, detect_labels
 
 EXTRACTION_HINT = "try: pip install -U yt-dlp (or POST /api/admin/update-ytdlp)"
 # Progressive https only: an HLS/DASH manifest URL cannot be relayed as one audio file.
@@ -34,6 +36,7 @@ YDL_FORMAT = "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]"
 _FAST_RESOLVE_ARGS = {"youtube": {"player_client": ["visionos"], "skip": ["hls", "dash", "translated_subs"]}}
 _FALLBACK_RESOLVE_ARGS = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
 log = logging.getLogger("bootleg.youtube")
+UNRELEASED_SEARCH_SECONDS = 3.0
 _OFFICIAL_TYPES = {"MUSIC_VIDEO_TYPE_ATV", "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"}
 
 
@@ -150,6 +153,26 @@ def parse_duration(value: Any) -> float:
     return 0.0
 
 
+_VIEWS_RE = re.compile(r"([\d.,]+)\s*([KMB])?", re.IGNORECASE)
+_VIEW_SCALE = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+
+
+def parse_views(value: Any) -> int | None:
+    """YouTube view counts: 1234, "1.2M", "12K", "1,234 views"; None when unknown."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    m = _VIEWS_RE.search(value) if isinstance(value, str) else None
+    if not m:
+        return None
+    try:
+        number = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None
+    return round(number * _VIEW_SCALE.get((m.group(2) or "").lower(), 1))
+
+
 def _artists(item: dict[str, Any]) -> list[dict[str, Any]]:
     arts = item.get("artists") or item.get("artist") or []
     if isinstance(arts, dict):
@@ -179,6 +202,7 @@ def track_from_ytm(
         is_song = vtype == "MUSIC_VIDEO_TYPE_ATV" or item.get("resultType") == "song"
     official = vtype in _OFFICIAL_TYPES if vtype else bool(is_song)
     duration = parse_duration(item.get("duration_seconds") or item.get("length") or item.get("duration"))
+    artist_id = arts[0].get("id") if arts else None
     if official and is_song:
         title = raw_title
         artist = ", ".join(a["name"] for a in arts) or channel
@@ -186,6 +210,9 @@ def track_from_ytm(
         title, artist = clean_title(raw_title, channel)
         if not artist:
             artist = channel
+        # A fan upload's artist comes from its title; the uploader's id would point elsewhere.
+        if not official and attribution.norm(artist) != attribution.norm(clean_channel(channel)):
+            artist_id = None
     album = item.get("album")
     if isinstance(album, dict):
         album_name, album_id = album.get("name") or album_name, album.get("id") or album_id
@@ -201,13 +228,23 @@ def track_from_ytm(
         title=title,
         original_title=raw_title,
         artist=artist,
-        artist_id=arts[0].get("id") if arts else None,
+        artist_id=artist_id,
         album=album_name,
         album_id=album_id,
         duration=duration,
         artwork_url=best_artwork(thumbs, square=bool(is_song)),
         labels=detect_labels(raw_title, channel, "", duration, bool(is_song)),
+        views=parse_views(item.get("views")),
     )
+
+
+def ytm_evidence(item: dict[str, Any]) -> Evidence:
+    arts = _artists(item)
+    return Evidence(channel=arts[0]["name"] if arts else "", artist_channel=bool(arts and arts[0].get("id")))
+
+
+def flat_evidence(entry: dict[str, Any]) -> Evidence:
+    return Evidence(channel=entry.get("channel") or entry.get("uploader") or "", description=entry.get("description") or "")
 
 
 def track_from_flat(entry: dict[str, Any]) -> s.Track | None:
@@ -234,6 +271,7 @@ def track_from_flat(entry: dict[str, Any]) -> s.Track | None:
         duration=duration,
         artwork_url=best_artwork(thumbs, square=False),
         labels=detect_labels(raw_title, channel, entry.get("description"), duration, False),
+        views=parse_views(entry.get("view_count")),
     )
 
 
@@ -391,12 +429,14 @@ async def search(query: str) -> s.SearchResults:
         if t
     ]
     song_ids = {t.id for t in songs}
-    videos = [
-        t for t in (track_from_ytm(i, is_song=False) for i in ([] if isinstance(videos_raw, Exception) else videos_raw))
-        if t
-    ]
-    flat = [t for t in (track_from_flat(e) for e in ([] if isinstance(yt_raw, Exception) else yt_raw)) if t]
+    video_items = [] if isinstance(videos_raw, Exception) else videos_raw
+    flat_items = [] if isinstance(yt_raw, Exception) else yt_raw
+    videos = [t for t in (track_from_ytm(i, is_song=False) for i in video_items) if t]
+    flat = [t for t in (track_from_flat(e) for e in flat_items) if t]
     youtube = [t for t in _merge(videos, flat, lambda x: x.id) if t.id not in song_ids]
+    evidence = {e["id"]: flat_evidence(e) for e in flat_items if e.get("id")}
+    evidence.update({i["videoId"]: ytm_evidence(i) for i in video_items if i.get("videoId")})
+    youtube = await attribution.attribute(youtube, evidence)
     albums, artists, playlists = [], [], []
     for item in mixed_items:
         rtype = item.get("resultType")
@@ -430,6 +470,12 @@ async def search(query: str) -> s.SearchResults:
         playlists=playlists,
         youtube=youtube,
     )
+
+
+async def search_artists(query: str) -> list[s.ArtistSummary]:
+    """YT Music `artists` filter results (used to confirm fan-upload attribution)."""
+    raw = await _call("YT Music artist search failed", _ytm_search_blocking, query, "artists")
+    return [a for a in map(_artist_summary, raw) if a]
 
 
 async def suggest(query: str) -> list[str]:
@@ -466,9 +512,19 @@ def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
         return user, True
 
 
-def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:
+async def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:
+    """A plain channel's uploads (or a name search when it shows none), attributed."""
     videos = (raw.get("videos") or {}).get("results") or []
-    return [t for t in (track_from_ytm(i, is_song=False) for i in videos) if t][:25]
+    uploads = [t for t in (track_from_ytm(i, is_song=False) for i in videos) if t][:25]
+    evidence = {i["videoId"]: ytm_evidence(i) for i in videos if i.get("videoId")}
+    if not uploads:
+        try:
+            entries = await _call("YouTube search failed", _ytdlp_search_blocking, raw["name"], 15)
+        except ExtractionError:
+            entries = []
+        uploads = [t for t in (track_from_flat(e) for e in entries) if t]
+        evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
+    return await attribution.attribute(uploads, evidence)
 
 
 async def _artist_releases(block: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -488,33 +544,39 @@ async def artist(browse_id: str) -> s.ArtistPage:
     raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
     if is_channel:
         # A plain channel has uploads, not songs/albums; search by name only when it shows none.
-        uploads = _channel_uploads(raw)
-        if not uploads:
-            try:
-                entries = await _call("YouTube search failed", _ytdlp_search_blocking, raw["name"], 15)
-            except ExtractionError:
-                entries = []
-            uploads = [t for t in (track_from_flat(e) for e in entries) if t]
-        return s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=uploads)
+        return s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
     name = raw.get("name") or ""
+    known = {attribution.norm(name): (name, browse_id)}
     songs_block = raw.get("songs") or {}
-    try:
-        full = await _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId"))
-        song_items = [i for i in full if i.get("videoId")]
-    except ExtractionError:
-        song_items = []
-    if not song_items:
-        song_items = songs_block.get("results") or []
-    top_songs = [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25]
-    try:
-        yt_entries = await _call("YouTube search failed", _ytdlp_search_blocking, f"{name} mixtape", 15)
-    except ExtractionError:
-        yt_entries = []
-    known = {t.id for t in top_songs}
-    from_yt = [t for t in (track_from_flat(e) for e in yt_entries) if t and t.id not in known]
-    albums_items, singles_items = await asyncio.gather(
-        _artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))
+
+    async def top_songs_task() -> list[s.Track]:
+        try:
+            full = await _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId"))
+            song_items = [i for i in full if i.get("videoId")]
+        except ExtractionError:
+            song_items = []
+        if not song_items:
+            song_items = songs_block.get("results") or []
+        return [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25]
+
+    async def from_youtube_task() -> list[s.Track]:
+        try:
+            entries = await _call("YouTube search failed", _ytdlp_search_blocking, f"{name} mixtape", 15)
+        except ExtractionError:
+            entries = []
+        tracks = [t for t in (track_from_flat(e) for e in entries) if t]
+        evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
+        return await attribution.attribute(tracks, evidence, known=known)
+
+    top_songs, from_yt_all, unreleased_all, (albums_items, singles_items) = await asyncio.gather(
+        top_songs_task(),
+        from_youtube_task(),
+        _unreleased_candidates(name, known),
+        asyncio.gather(_artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))),
     )
+    known_ids = {t.id for t in top_songs}
+    from_yt = [t for t in from_yt_all if t.id not in known_ids]
+    unreleased = attribution.rank_unreleased(unreleased_all, browse_id, known_ids)
     albums = [a for a in (_album_summary(i, name, "album") for i in albums_items) if a]
     singles = [a for a in (_album_summary(i, name, "single") for i in singles_items) if a]
     thumbs = raw.get("thumbnails")
@@ -532,7 +594,43 @@ async def artist(browse_id: str) -> s.ArtistPage:
         albums=albums,
         singles=singles,
         from_youtube=from_yt,
+        unreleased=unreleased,
     )
+
+
+async def _unreleased_candidates(name: str, known: dict[str, attribution.Match]) -> list[s.Track]:
+    """Fan uploads for "<artist> unreleased" / "<artist> leak" (YT Music videos + yt-dlp), attributed.
+
+    Each source may fail on its own (yt-dlp search is often throttled with HTTP 403).
+    """
+    queries = [f"{name} unreleased", f"{name} leak"]
+    searches = [
+        *(asyncio.ensure_future(_call("YT Music video search failed", _ytm_search_blocking, q, "videos")) for q in queries),
+        *(asyncio.ensure_future(_call("YouTube search failed", _ytdlp_search_blocking, q, 20)) for q in queries),
+    ]
+    # A throttled yt-dlp search can take 5+ s to fail; the page does not wait for it.
+    await asyncio.wait(searches, timeout=UNRELEASED_SEARCH_SECONDS)
+    tracks: list[s.Track] = []
+    evidence: dict[str, Evidence] = {}
+    seen: set[str] = set()
+    for idx, task in enumerate(searches):
+        if not task.done():
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            log.info("unreleased search %d for %r still running, skipped", idx, name)
+            continue
+        if task.exception() is not None:
+            log.info("unreleased search failed for %r: %s", name, str(task.exception())[:200])
+            continue
+        res = task.result()
+        is_ytm = idx < len(queries)
+        for item in res:
+            t = track_from_ytm(item, is_song=False) if is_ytm else track_from_flat(item)
+            if not t or t.id in seen:
+                continue
+            seen.add(t.id)
+            tracks.append(t)
+            evidence[t.id] = ytm_evidence(item) if is_ytm else flat_evidence(item)
+    return await attribution.attribute(tracks, evidence, known=known)
 
 
 async def album(browse_id: str) -> s.AlbumPage:

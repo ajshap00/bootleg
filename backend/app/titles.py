@@ -78,6 +78,16 @@ def clean_title(raw: str, channel: str | None = None) -> tuple[str, str]:
     return title or (raw or "").strip(), artist
 
 
+# Everything from the first featured/joined artist on: "Lil Wayne ft. Drake", "A & B", "A x B", "A, B", "A/B".
+_FEATURED_RE = re.compile(r"\s*[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?.*$|\s*(?:,|&|/|\s[x×]\s).*$", re.IGNORECASE)
+
+
+def primary_artist(artist: str | None) -> str:
+    """The first credited artist with featured/joined artists removed."""
+    text = _SPACE_RE.sub(" ", artist or "").strip()
+    return _FEATURED_RE.sub("", text).strip(" -–—|·•:,") or text
+
+
 def _rx(*words: str) -> re.Pattern[str]:
     return re.compile(r"\b(?:" + "|".join(words) + r")\b", re.IGNORECASE)
 

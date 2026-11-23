@@ -1,16 +1,19 @@
 """Play history, resume positions and listening stats (per user)."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlmodel import select
 
 from .. import schemas as s
+from ..attribution import attribute_one
 from ..auth import CurrentUser, DbSession, current_user
 from ..models import HistoryRow, ResumeRow, utcnow
+from ..titles import primary_artist
 from ..tracks_repo import iso, load_tracks, upsert_track
+from ..unofficial_match import norm
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
@@ -25,10 +28,11 @@ class ResumeBody(s.Camel):
 
 
 @router.post("/history")
-def add_history(body: HistoryBody, user: CurrentUser, session: DbSession) -> dict[str, bool]:
-    upsert_track(session, body.track)
+async def add_history(body: HistoryBody, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    track = await attribute_one(body.track)  # before any write: the cache uses its own connection
+    upsert_track(session, track)
     session.flush()
-    session.add(HistoryRow(user_id=user.id, track_id=body.track.id, position=body.position))  # type: ignore[arg-type]
+    session.add(HistoryRow(user_id=user.id, track_id=track.id, position=body.position))  # type: ignore[arg-type]
     session.commit()
     return {"ok": True}
 
@@ -77,25 +81,44 @@ def stats(user: CurrentUser, session: DbSession, days: int = Query(30, ge=1, le=
         select(HistoryRow).where(HistoryRow.user_id == user.id, HistoryRow.played_at >= since)
     ).all()
     tracks = load_tracks(session, (r.track_id for r in rows))
-    plays: Counter[str] = Counter()
-    artist_plays: Counter[str] = Counter()
-    artist_art: dict[str, str | None] = {}
-    seconds = 0.0
-    for r in rows:
-        t = tracks.get(r.track_id)
-        if t is None:
-            continue
-        plays[t.id] += 1
-        artist_plays[t.artist] += 1
-        artist_art.setdefault(t.artist, t.artwork_url)
-        seconds += t.duration
+    played = [tracks[r.track_id] for r in rows if r.track_id in tracks]
+    plays: Counter[str] = Counter(t.id for t in played)
     return s.Stats(
         days=days,
-        total_plays=sum(plays.values()),
-        total_seconds=seconds,
-        top_artists=[
-            s.TopArtistStat(artist=a, plays=n, artwork_url=artist_art.get(a))
-            for a, n in artist_plays.most_common(10)
-        ],
+        total_plays=len(played),
+        total_seconds=sum(t.duration for t in played),
+        top_artists=top_artists(played),
         top_tracks=[s.TopTrackStat(track=tracks[tid], plays=n) for tid, n in plays.most_common(10)],
     )
+
+
+def top_artists(played: list[s.Track], limit: int = 10) -> list[s.TopArtistStat]:
+    """Group plays by artistId, else by normalized primary artist ("Lil Wayne ft. Drake" -> Lil Wayne).
+
+    Plays sharing a primary name share that name's most common artistId. History recorded
+    before attribution (no id, or a fan uploader's channel id) still counts toward the artist.
+    """
+    ids_by_name: defaultdict[str, Counter[str]] = defaultdict(Counter)
+    for t in played:
+        if t.artist_id:
+            ids_by_name[norm(primary_artist(t.artist))][t.artist_id] += 1
+    plays: Counter[str] = Counter()
+    labels: defaultdict[str, Counter[str]] = defaultdict(Counter)
+    art: dict[str, str | None] = {}
+    artist_ids: dict[str, str] = {}
+    for t in played:
+        name = primary_artist(t.artist)
+        known = ids_by_name.get(norm(name))
+        artist_id = known.most_common(1)[0][0] if known else None
+        key = f"id:{artist_id}" if artist_id else f"name:{norm(name) or name}"
+        if artist_id:
+            artist_ids[key] = artist_id
+        plays[key] += 1
+        labels[key][name] += 1
+        art.setdefault(key, t.artwork_url)
+    return [
+        s.TopArtistStat(
+            artist=labels[k].most_common(1)[0][0], artist_id=artist_ids.get(k), plays=n, artwork_url=art.get(k)
+        )
+        for k, n in plays.most_common(limit)
+    ]

@@ -2,20 +2,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import Any
 
 import httpx
-from sqlmodel import Session
 
+from . import external_cache
 from . import unofficial_match as um
-from .db import get_engine
-from .models import ExternalCache, utcnow
 
 log = logging.getLogger("bootleg.musicbrainz")
 
@@ -71,20 +68,10 @@ async def _fetch(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -
 
 
 def read_cache(key: str) -> Any | None:
-    with Session(get_engine()) as session:
-        row = session.get(ExternalCache, key)
-        if row is None:
-            return None
-        fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) - fetched > TTL:
-            return None
-        return json.loads(row.value_json)
+    return external_cache.read_cache(key, TTL)
 
 
-def write_cache(key: str, value: Any) -> None:
-    with Session(get_engine()) as session:
-        session.merge(ExternalCache(key=key, value_json=json.dumps(value), fetched_at=utcnow()))
-        session.commit()
+write_cache = external_cache.write_cache
 
 
 async def _cached(key: str, make: Callable[[], Awaitable[Any]]) -> Any:

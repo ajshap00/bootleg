@@ -208,6 +208,10 @@ Tap a tape and Bootleg finds it on YouTube. If there is a full-length upload wit
 
 Privacy note: this sends artist names and MusicBrainz ids to musicbrainz.org (and cover requests to coverartarchive.org). Nothing about you or your account is sent.
 
+## Lyrics sources
+
+Lyrics come from LRCLIB first. When LRCLIB has no time-synced version, Bootleg also asks Lrcmux, NetEase and YouTube Music at the same time and shows the first synced result it finds. Genius and AZLyrics are the last resort for plain lyrics. The Lrcmux and NetEase lookups are adapted from [Lyrica](https://github.com/Wilooper/Lyrica) (MIT License) and run inside the Bootleg backend, so no extra service is needed. See `backend/app/lyrics_providers/LICENSE-LYRICA`.
+
 ## Importing playlists
 
 Open the Import page.

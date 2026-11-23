@@ -9,6 +9,7 @@ from urllib.parse import quote
 import httpx
 from sqlmodel import Session
 
+from . import attribution
 from . import musicbrainz as mb
 from . import schemas as s
 from . import unofficial_match as um
@@ -156,7 +157,11 @@ async def _assemble(base: s.UnofficialTape, tracks: list[dict], flaky: _Transien
         raise yt.ExtractionError("YouTube track search failed")
     if failures or blocked:
         flaky.hit = True
-    matched = [c.track.model_copy(update={"album": base.title}) for c in found if c and c.track]
+    hits = [c for c in found if c and c.track]
+    matched = await attribution.attribute(
+        [c.track.model_copy(update={"album": base.title}) for c in hits if c.track],
+        {c.id: attribution.Evidence(channel=c.channel) for c in hits},
+    )
     missing = [t["title"] for t, c in zip(tracks, found) if not (c and c.track)]
     if not matched:
         return base.model_copy(update={"missing": missing})

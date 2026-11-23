@@ -1,6 +1,7 @@
-"""Lyrics: LRCLIB get, LRCLIB search, YT Music, Genius, AZLyrics, else nothing."""
+"""Lyrics: LRCLIB, then Lyrica-derived providers and YT Music (synced preferred), then Genius, AZLyrics."""
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 import unicodedata
@@ -10,6 +11,8 @@ import httpx
 
 from . import schemas as s
 from . import youtube_service
+from .lyrics_providers import BROWSER_UA, Matcher, lrcmux, netease
+from .lyrics_providers.lrc import parse_lrc
 from .titles import clean_title
 
 LRCLIB_URL = "https://lrclib.net/api/get"
@@ -18,26 +21,9 @@ GENIUS_SEARCH_URL = "https://genius.com/api/search/multi"
 AZ_URL = "https://www.azlyrics.com/lyrics/{artist}/{title}.html"
 AZ_BACKOFF_SECONDS = 6 * 3600
 DURATION_TOLERANCE = 3.0
-BROWSER_UA = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Safari/537.36"
-)
+PROVIDER_TIMEOUT = 6.0  # per extra provider
+SYNCED_BUDGET = 8.0  # total wait for a synced version once LRCLIB has none
 _az_blocked_until = 0.0
-_LRC_LINE = re.compile(r"^\s*((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+)\s*(.*)$")
-_LRC_TS = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
-
-
-def parse_lrc(text: str) -> list[s.LyricLine]:
-    lines: list[s.LyricLine] = []
-    for raw in text.splitlines():
-        m = _LRC_LINE.match(raw)
-        if not m:
-            continue
-        for mm, ss, frac in _LRC_TS.findall(m.group(1)):
-            fraction = int(frac) / (10 ** len(frac)) if frac else 0.0
-            lines.append(s.LyricLine(t=int(mm) * 60 + int(ss) + fraction, text=m.group(2).strip()))
-    lines.sort(key=lambda l: l.t)
-    return lines
 
 
 async def from_lrclib(
@@ -303,6 +289,50 @@ async def from_azlyrics(client: httpx.AsyncClient, title: str, artist: str) -> s
     return s.Lyrics(plain=plain, source="azlyrics") if plain else None
 
 
+def _matcher(title: str, artist: str, duration: float | None) -> Matcher:
+    """Accept a provider's track only if title, primary artist and (when both known) duration agree."""
+    want = _norm_title(title)
+
+    def matches(their_title: str, their_artist: str, their_duration: float | None) -> bool:
+        if _norm_title(their_title) != want or not _artist_matches(artist, their_artist):
+            return False
+        return not (duration and their_duration and abs(their_duration - duration) > DURATION_TOLERANCE)
+
+    return matches
+
+
+async def _guarded(coro) -> s.Lyrics | None:
+    try:
+        return await asyncio.wait_for(coro, PROVIDER_TIMEOUT)
+    except Exception:
+        return None
+
+
+async def _first_synced(coros: list, budget: float) -> tuple[s.Lyrics | None, s.Lyrics | None]:
+    """Run providers concurrently; return (first synced by list order, first plain by list order).
+
+    Order decides, not arrival: an earlier provider's synced result wins even if a later one
+    answers first. Anything still running when `budget` seconds pass counts as a miss.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + budget
+    tasks = [asyncio.create_task(_guarded(c)) for c in coros]
+    plain: s.Lyrics | None = None
+    try:
+        for task in tasks:
+            if not task.done():
+                await asyncio.wait([task], timeout=max(0.0, deadline - loop.time()))
+            found = task.result() if task.done() else None
+            if found and found.synced:
+                return found, plain
+            if found and plain is None:
+                plain = found
+        return None, plain
+    finally:
+        for task in tasks:
+            task.cancel()
+
+
 async def find_lyrics(
     client: httpx.AsyncClient,
     video_id: str | None,
@@ -310,21 +340,32 @@ async def find_lyrics(
     artist: str | None,
     duration: float | None,
 ) -> s.Lyrics | None:
+    plain: s.Lyrics | None = None
     if title and artist:
-        found = await from_lrclib(client, title, artist, duration)
-        if found:
-            return found
+        for lookup in (from_lrclib, from_lrclib_search):
+            found = await _guarded(lookup(client, title, artist, duration))
+            if found and found.synced:
+                return found
+            plain = plain or found
+
+    coros = []
     if title and artist:
-        found = await from_lrclib_search(client, title, artist, duration)
-        if found:
-            return found
+        clean, primary = lyric_title(title), _ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0] or artist
+        matches = _matcher(title, artist, duration)
+        coros += [lrcmux.fetch(client, clean, primary, matches), netease.fetch(client, clean, primary, matches)]
     if video_id:
-        found = await youtube_service.lyrics(video_id)
-        if found:
-            return found
+        coros.append(youtube_service.lyrics(video_id))
+    if coros:
+        synced, later_plain = await _first_synced(coros, SYNCED_BUDGET)
+        if synced:
+            return synced
+        plain = plain or later_plain
+    if plain:
+        return plain
+
     if title and artist:
-        found = await from_genius(client, title, artist)
+        found = await _guarded(from_genius(client, title, artist))
         if found:
             return found
-        return await from_azlyrics(client, title, artist)
+        return await _guarded(from_azlyrics(client, title, artist))
     return None

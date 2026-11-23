@@ -1,0 +1,236 @@
+"""Credit plain-YouTube tracks (fan uploads, leaks) to the real artist.
+
+`candidates()` is pure: it reads a title / channel / description and returns artist names in
+order of trust. `attribute()` confirms them with a YT Music `artists` search (exact normalized
+name match), cached in `ExternalCache` for 30 days, misses included.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+from . import schemas as s
+from .external_cache import read_cache, write_cache
+from .titles import clean_channel, primary_artist
+from .unofficial_match import norm
+
+log = logging.getLogger("bootleg.attribution")
+
+TTL = timedelta(days=30)
+CONCURRENCY = 4
+MAX_CANDIDATE_LEN = 40
+
+# Not a song by the named artist: production beats in their style, reaction videos.
+_REJECT_RE = re.compile(r"\btype\s*beats?\b|\breact(?:s|ion|ing)?\b", re.IGNORECASE)
+_LEADING_TAGS_RE = re.compile(r"^\s*(?:[\[\(【][^\]\)】]*[\]\)】]\s*)+")
+_DASH_RE = re.compile(r"\s+[-–—−]\s+|\s*[–—]\s*")
+# "Lil Wayne Unreleased Song", "Lil Wayne's unreleased song", "Lil Wayne Leak".
+_LEADING_NAME_RE = re.compile(
+    r"^([^\-–—|()\[\]]{2,40}?)(?:'s|’s)?\s+(?:unreleased|leak(?:ed)?|snippet|new\s+song|freestyle|cdq|demo)\b",
+    re.IGNORECASE,
+)
+_BY_RE = re.compile(r"\bby\s+([^()\[\]|\-–—]+)", re.IGNORECASE)
+_PROD_BEFORE_RE = re.compile(r"(?:prod(?:uced)?\.?|beat|video|edit(?:ed)?|mix(?:ed)?|uploaded)\s*$", re.IGNORECASE)
+_DESC_ARTIST_RE = re.compile(r"^\s*(?:artists?|performed by|song by)\s*[:\-–]\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+_HASHTAG_RE = re.compile(r"#(\w{3,40})")
+_GENERIC_TAGS = {
+    "unreleased", "leak", "leaked", "leaks", "music", "rap", "hiphop", "newmusic", "trap", "rnb", "shorts",
+    "short", "viral", "fyp", "explore", "snippet", "song", "songs", "lyrics", "typebeat", "beat", "beats",
+    "cdq", "og", "free", "unreleasedmusic", "rapper", "newsong", "audio", "remix",
+}
+_QUOTES = "\"'“”‘’`"
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """What the source knew about a video besides its title."""
+
+    channel: str = ""
+    description: str = ""
+    artist_channel: bool = False  # YT Music lists the uploader as an artist
+
+
+def _clean_name(raw: str) -> str:
+    name = primary_artist(raw.strip().strip(_QUOTES).strip())
+    return re.sub(r"(?:'s|’s)$", "", name).strip()
+
+
+def candidates(title: str, channel: str = "", description: str = "", artist_channel: bool = False) -> list[str]:
+    """Artist names worth confirming, most trusted first. Empty for type beats and reactions."""
+    title = title or ""
+    if _REJECT_RE.search(title):
+        return []
+    text = _LEADING_TAGS_RE.sub("", title).strip()
+    found: list[str] = []
+    parts = _DASH_RE.split(text, maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        found.append(parts[0])
+    if m := _LEADING_NAME_RE.match(text):
+        found.append(m.group(1))
+    for m in _BY_RE.finditer(text):
+        if not _PROD_BEFORE_RE.search(text[: m.start()]):
+            found.append(m.group(1))
+    found += _DESC_ARTIST_RE.findall(description or "")
+    tags = [t for t in _HASHTAG_RE.findall(f"{title}\n{description or ''}") if t.lower() not in _GENERIC_TAGS]
+    found += tags[:3]
+    if channel:
+        cleaned = clean_channel(channel)
+        if artist_channel or cleaned != channel.strip():  # YT Music artist, "- Topic" or VEVO
+            found.append(cleaned)
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in found:
+        name = _clean_name(raw)
+        key = norm(name)
+        if len(key) < 2 or len(name) > MAX_CANDIDATE_LEN or key in seen:
+            continue
+        seen.add(key)
+        out.append(name)
+    return out
+
+
+_TITLE_NOISE_RE = re.compile(
+    r"[\(\[【][^\)\]】]*[\)\]】]|\b(?:unreleased|leak(?:ed)?|snippet|cdq|hq|og|full|version|song|audio)\b",
+    re.IGNORECASE,
+)
+
+
+def title_key(title: str, artist: str = "") -> str:
+    """Dedupe key for one song across uploads: brackets, leak words and a leading artist removed."""
+    key = norm(_TITLE_NOISE_RE.sub(" ", re.split(r"\s+(?:feat|ft|featuring)\b", title or "", flags=re.IGNORECASE)[0]))
+    lead = norm(artist)
+    if lead and key.startswith(lead) and len(key) > len(lead):
+        key = key[len(lead):]
+    return key
+
+
+def rank_unreleased(tracks: list[s.Track], artist_id: str, exclude_ids: set[str], limit: int = 25) -> list[s.Track]:
+    """Keep this artist's non-official tracks, one per song (most viewed), most viewed first."""
+    best: dict[str, s.Track] = {}
+    for t in tracks:
+        if t.source != "youtube" or t.artist_id != artist_id or t.video_id in exclude_ids:
+            continue
+        key = title_key(t.title, t.artist) or t.video_id
+        if key not in best or (t.views or 0) > (best[key].views or 0):
+            best[key] = t
+    return sorted(best.values(), key=lambda t: t.views or 0, reverse=True)[:limit]
+
+
+# ---------------------------------------------------------------- confirmation
+
+Match = tuple[str, str]  # (canonical name, browseId)
+_MISSING: Any = object()
+_inflight: dict[str, asyncio.Task[Match | None]] = {}
+_sem_state: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _sem() -> asyncio.Semaphore:
+    global _sem_state
+    loop = asyncio.get_running_loop()
+    if _sem_state is None or _sem_state[0] is not loop:
+        _sem_state = (loop, asyncio.Semaphore(CONCURRENCY))
+    return _sem_state[1]
+
+
+async def _search_artists(name: str) -> list[s.ArtistSummary]:
+    from . import youtube_service as yt  # youtube_service imports this module
+
+    return await yt.search_artists(name)
+
+
+def _cached(key: str) -> Any:
+    """Cached match, None for a cached miss, `_MISSING` when not cached (or unreadable)."""
+    try:
+        hit = read_cache(key, TTL)
+    except Exception:
+        return _MISSING
+    if hit is None:
+        return _MISSING
+    v = hit.get("v")
+    return (v["name"], v["id"]) if v else None
+
+
+async def _confirm(name: str) -> Match | None:
+    """Cached exact-name artist lookup. Raises when YT Music fails (nothing cached then)."""
+    key = f"attr:artist:{norm(name)}"
+    hit = _cached(key)
+    if hit is not _MISSING:
+        return hit
+    async with _sem():
+        try:
+            results = await _search_artists(name)
+        except Exception as exc:
+            log.warning("artist lookup for %r failed: %s", name, str(exc)[:200])
+            raise
+    match = next((a for a in results if norm(a.name) == norm(name)), None)
+    write_cache(key, {"v": {"name": match.name, "id": match.browse_id} if match else None})
+    return (match.name, match.browse_id) if match else None
+
+
+def _lookup(key: str, name: str) -> asyncio.Task[Match | None]:
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(_confirm(name))
+        _inflight[key] = task
+        task.add_done_callback(lambda t: (_inflight.pop(key, None), t.cancelled() or t.exception()))
+    return task
+
+
+def _evidence_candidates(t: s.Track, ev: Evidence | None) -> list[str]:
+    ev = ev or Evidence()
+    return candidates(t.original_title or t.title, ev.channel, ev.description, ev.artist_channel)
+
+
+async def attribute(
+    tracks: list[s.Track],
+    evidence: dict[str, Evidence] | None = None,
+    *,
+    known: dict[str, Match] | None = None,
+) -> list[s.Track]:
+    """Return `tracks` with plain-YouTube ones credited to a confirmed artist. Never raises.
+
+    Cache-only: it never waits on the network. A track's first uncached candidate is looked up
+    in the background (4 at a time, deduped) so a later request finds it cached. `known` maps
+    normalized names to matches the caller already trusts (the artist page's own artist).
+    A candidate not resolved yet blocks the ones after it, so an unsure first guess never hands
+    the track to a later one.
+    """
+    evidence = evidence or {}
+    try:
+        resolved: dict[str, Any] = dict(known or {})
+        out: list[s.Track] = []
+        for t in tracks:
+            cands = _evidence_candidates(t, evidence.get(t.video_id)) if t.source == "youtube" else []
+            match = None
+            for name in cands:
+                key = norm(name)
+                r = resolved.get(key, _MISSING)
+                if r is _MISSING:
+                    r = resolved[key] = _cached(f"attr:artist:{key}")
+                if r is _MISSING:
+                    _lookup(key, name)
+                    break
+                if r is not None:
+                    match = r
+                    break
+            out.append(t.model_copy(update={"artist": match[0], "artist_id": match[1]}) if match else t)
+        return out
+    except Exception as exc:  # attribution is best effort; the page must still load
+        log.warning("attribution failed: %s", exc)
+        return tracks
+
+
+async def attribute_one(track: s.Track) -> s.Track:
+    """For tracks recorded to history/likes: credit a plain-YouTube track from its title.
+
+    Runs even when the track has an artistId: a YT Music video carries its uploader's id,
+    which for a fan upload is not the artist. A miss or an uncached name leaves the track
+    unchanged (the background lookup fills the cache for the next play).
+    """
+    if track.source != "youtube":
+        return track
+    return (await attribute([track]))[0]
