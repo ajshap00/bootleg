@@ -32,7 +32,10 @@ export type IconName =
   | 'alert'
   | 'download'
   | 'downloaded'
-  | 'offline';
+  | 'offline'
+  | 'sort'
+  | 'arrow-up'
+  | 'arrow-down';
 
 const bar = 'M17 5.5h1.8a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7H17a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7Z';
 const tri = 'M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2Z';
@@ -167,6 +170,9 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
       </>
     ),
   },
+  sort: { node: <path d="M4 7h16M4 12h11M4 17h6" /> },
+  'arrow-up': { node: <path d="M12 19V5m-6 6 6-6 6 6" /> },
+  'arrow-down': { node: <path d="M12 5v14m6-6-6 6-6-6" /> },
   'drag-handle': { node: <path d="M5 9h14M5 15h14" /> },
   check: { node: <path d="m5 12.5 4.5 4.5L19 7.5" /> },
   download: { node: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /> },

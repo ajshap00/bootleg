@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { AlbumPage, Label } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
@@ -9,6 +9,9 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
+import { SortButton } from '../sort/SortButton';
+import { sortItems, useSort } from '../sort/sort';
+import type { SortKey } from '../sort/sort';
 import { DownloadButton } from '../downloads';
 import type { CollectionInput } from '../downloads';
 import { formatTotalDuration, pluralSongs } from './format';
@@ -22,6 +25,8 @@ const KIND_LABEL: Record<AlbumPage['kind'], string> = {
   playlist: 'Playlist',
   mixtape: 'Mixtape',
 };
+
+const PLAYLIST_SORT_KEYS: readonly SortKey[] = ['title', 'artist', 'album', 'duration'];
 
 const OFFICIAL_ONLY: readonly Label[] = ['official'];
 
@@ -39,6 +44,12 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   const [more, setMore] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
   const tint = useArtworkTint(page.artworkUrl);
+  const sortable = page.kind === 'playlist';
+  const [sort, setSort] = useSort(`yt:${page.browseId}`);
+  const tracks = useMemo(
+    () => (sortable ? sortItems(page.tracks, sort, (t) => t) : page.tracks),
+    [sortable, page.tracks, sort],
+  );
   const numbered = page.kind === 'album' || page.kind === 'single' || page.kind === 'ep';
   const context: PlaybackContext = {
     kind: numbered ? 'album' : 'playlist',
@@ -50,11 +61,11 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     .filter(Boolean)
     .join(' · ');
 
-  const playAll = () => usePlayerStore.getState().play(page.tracks.slice(), 0, context);
+  const playAll = () => usePlayerStore.getState().play(tracks.slice(), 0, context);
   const shuffleAll = () => {
     const s = usePlayerStore.getState();
     s.setShuffle(true);
-    s.play(page.tracks.slice(), Math.floor(Math.random() * page.tracks.length), context);
+    s.play(tracks.slice(), Math.floor(Math.random() * tracks.length), context);
   };
   const empty = page.tracks.length === 0;
   const download = (): CollectionInput => {
@@ -153,8 +164,13 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
       )}
 
       {/* Mounted after the header so the shared-element morph is not blocked by the rows. */}
+      {sortable && !empty && (
+        <div className="flex justify-end px-3 lg:px-7">
+          <SortButton sort={sort} onChange={setSort} keys={PLAYLIST_SORT_KEYS} />
+        </div>
+      )}
         <TrackList
-          tracks={page.tracks}
+          tracks={tracks}
           context={context}
           numbered={numbered}
           hideLabels={numbered ? OFFICIAL_ONLY : undefined}

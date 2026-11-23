@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -30,7 +30,11 @@ import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
 import { DownloadButton } from '../downloads';
+import { SortButton } from '../sort/SortButton';
+import { CUSTOM, sortItems, useSort } from '../sort/sort';
+import type { SortKey } from '../sort/sort';
 
+const SORT_KEYS: readonly SortKey[] = ['title', 'artist', 'album', 'added', 'duration'];
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -89,7 +93,13 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     };
   }, [preview, uploaded, playlist.coverUrl]);
 
-  const { id, name, entries } = playlist;
+  const { id, name } = playlist;
+  const [sort, setSort] = useSort(`pl:${id}`);
+  // Display order only; the saved order (playlist.entries) is never rewritten by sorting.
+  const entries = useMemo(
+    () => sortItems(playlist.entries, sort, (e) => e.track, (e) => e.addedAt),
+    [playlist.entries, sort],
+  );
   const tracks = entries.map((e) => e.track);
   const empty = entries.length === 0;
   const syncing = entries.some((e) => e.entryId < 0);
@@ -127,6 +137,11 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     fileRef.current?.click();
   };
 
+  const toggleEdit = () => {
+    if (!editing) setSort(CUSTOM);
+    setEditing((v) => !v);
+  };
+
   const items: ActionItem[] = [
     { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
     { label: 'Change cover', icon: 'plus', onSelect: pickCover },
@@ -162,7 +177,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           variant="secondary"
           size="lg"
           className="min-w-24"
-          onClick={() => setEditing((v) => !v)}
+          onClick={toggleEdit}
           disabled={entries.length < 2 || syncing}
           aria-pressed={editing}
         >
@@ -175,7 +190,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           label={editing ? 'Done' : 'Edit'}
           variant="filled"
           className="size-12"
-          onClick={() => setEditing((v) => !v)}
+          onClick={toggleEdit}
           disabled={entries.length < 2 || syncing}
           active={editing}
         />
@@ -246,6 +261,9 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         />
       ) : (
         <>
+          <div className="flex justify-end px-3 lg:px-7">
+            <SortButton sort={sort} onChange={setSort} keys={SORT_KEYS} disabled={editing} />
+          </div>
           {editing ? (
             <ReorderList
               entries={entries}

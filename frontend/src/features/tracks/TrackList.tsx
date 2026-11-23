@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Label, Track } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
@@ -42,13 +42,22 @@ export function TrackList({
     const l = latest.current;
     usePlayerStore.getState().play(l.tracks.slice(), index, l.context);
   }, []);
+  // Key by id plus occurrence so reordering the same tracks (sorting) reuses rows instead of remounting.
+  const keys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return tracks.map((t) => {
+      const n = seen.get(t.id) ?? 0;
+      seen.set(t.id, n + 1);
+      return `${t.id}:${n}`;
+    });
+  }, [tracks]);
   return (
     <VirtualList
       items={tracks}
       estimateSize={64}
       scrollParent={scrollParent}
       className={className}
-      getKey={(t, i) => `${t.id}:${i}`}
+      getKey={(_, i) => keys[i] as string}
       renderItem={(track, i) => (
         <TrackRow
           track={track}
