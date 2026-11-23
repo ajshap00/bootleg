@@ -3,7 +3,8 @@ import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
 import { isDownloaded } from '../features/downloads/store';
-import { eqBeforePlay, registerEqElement } from './eq';
+import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
+import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
 import { isSpotifyTrack, resolveSpotify } from './spotifyResolve';
 import { usePlayerStore } from './store';
@@ -81,6 +82,8 @@ class Engine {
   private el: HTMLAudioElement;
   private loadedVideo = new WeakMap<HTMLAudioElement, string>();
   private pendingSeek = new WeakMap<HTMLAudioElement, number>();
+  /** Leveling share of `element.volume` (1 when the element's GainNode carries the gain). */
+  private levelFactor = new WeakMap<HTMLAudioElement, number>();
   private session: Session = emptySession();
   private expectPause = false;
   private handoff: { videoId: string; end: number } | null = null;
@@ -104,6 +107,8 @@ class Engine {
   constructor() {
     this.primary = this.createElement();
     this.el = this.primary;
+    setEqCaptureListener(() => this.refreshLevels(false));
+    onLoudness = (videoId) => this.refreshLevels(true, videoId);
   }
 
   private createElement(): HTMLAudioElement {
@@ -144,6 +149,7 @@ class Engine {
       if (s.current && (s.nextUp !== p.nextUp || s.queue !== p.queue || s.index !== p.index)) {
         this.prepareUpcoming(s.current.track);
       }
+      if (s.leveling !== p.leveling) this.refreshLevels(true);
       if (s.volume !== p.volume) this.applyVolume();
       if (s.seekRequest && s.seekRequest !== p.seekRequest) this.applySeek(s.seekRequest.position);
     });
@@ -243,10 +249,10 @@ class Engine {
         if (!el.paused) usePlayerStore.getState().setStatus('playing');
       }
     } else {
-      this.loadedVideo.set(el, track.videoId);
       this.pendingSeek.delete(el);
       if (start > 0) this.pendingSeek.set(el, start);
-      el.src = streamUrl(track.videoId);
+      this.setSource(el, track.videoId);
+      this.applyVolume();
       usePlayerStore.getState().setStatus('loading');
       if (playing) this.play(el);
     }
@@ -355,13 +361,51 @@ class Engine {
     }
   }
 
+  // ----- volume leveling -----
+
+  /**
+   * Set an element's leveling gain for the video it has loaded: on its GainNode when the EQ graph
+   * captured it (boost and cut), else as a cut through `element.volume`. iOS ignores `volume`, so
+   * there leveling works only with the experimental EQ on.
+   */
+  private applyLevel(el: HTMLAudioElement, ramp: boolean): void {
+    const videoId = this.loadedVideo.get(el);
+    const db = videoId && usePlayerStore.getState().leveling ? levelGainDb(loudness.get(videoId)) : 0;
+    const carried = setElementLevel(el, db, ramp && !el.paused);
+    this.levelFactor.set(el, carried ? 1 : volumeFactor(db));
+  }
+
+  /** Re-level every element (or only those playing `videoId`), then re-apply volume if any changed. */
+  private refreshLevels(ramp: boolean, videoId?: string): void {
+    let matched = false;
+    for (const el of [this.primary, this.secondary]) {
+      if (el && (videoId === undefined || this.loadedVideo.get(el) === videoId)) {
+        this.applyLevel(el, ramp);
+        matched = true;
+      }
+    }
+    if (matched) this.applyVolume();
+  }
+
+  /** Point an element at a new source, with that track's level set before any sound. */
+  private setSource(el: HTMLAudioElement, videoId: string): void {
+    this.loadedVideo.set(el, videoId);
+    if (!loudness.has(videoId)) prepareStream(videoId); // its answer carries loudnessDb
+    this.applyLevel(el, false);
+    el.src = streamUrl(videoId);
+  }
+
+  private factor(el: HTMLAudioElement): number {
+    return this.levelFactor.get(el) ?? 1;
+  }
+
   private applyVolume(): void {
     const v = usePlayerStore.getState().volume;
     if (this.fade) return; // the ramp owns volume until it ends
     for (const el of [this.primary, this.secondary]) {
       if (!el) continue;
       try {
-        el.volume = v;
+        el.volume = v * this.factor(el);
       } catch {
         /* iOS: read-only */
       }
@@ -586,15 +630,14 @@ class Engine {
 
     const other = this.el === this.primary ? (this.secondary ??= this.createElement()) : this.primary;
     const track = next.track;
-    this.loadedVideo.set(other, track.videoId);
-    this.pendingSeek.delete(other);
-    if ((track.segmentStart ?? 0) > 0) this.pendingSeek.set(other, track.segmentStart ?? 0);
     try {
       other.volume = 0;
     } catch {
       return;
     }
-    other.src = streamUrl(track.videoId);
+    this.pendingSeek.delete(other);
+    if ((track.segmentStart ?? 0) > 0) this.pendingSeek.set(other, track.segmentStart ?? 0);
+    this.setSource(other, track.videoId);
     this.play(other);
 
     s.advanced = true;
@@ -621,8 +664,8 @@ class Engine {
     const t = clamp((performance.now() - f.startedAt) / f.durationMs, 0, 1);
     const vol = usePlayerStore.getState().volume;
     try {
-      f.from.volume = vol * Math.cos((t * Math.PI) / 2);
-      f.to.volume = vol * Math.sin((t * Math.PI) / 2);
+      f.from.volume = vol * this.factor(f.from) * Math.cos((t * Math.PI) / 2);
+      f.to.volume = vol * this.factor(f.to) * Math.sin((t * Math.PI) / 2);
     } catch {
       /* ignore */
     }
@@ -770,8 +813,14 @@ class Engine {
 }
 
 const prepared = new Map<string, number>();
+/** videoId -> loudness in dB over YouTube's target, from /prepare (null = unknown, no leveling). */
+const loudness = new Map<string, number | null>();
+let onLoudness: ((videoId: string) => void) | null = null;
 
-/** Ask the server to resolve a stream URL ahead of playback; deduped per video for PREPARE_TTL_MS. */
+/**
+ * Ask the server to resolve a stream URL ahead of playback; deduped per video for PREPARE_TTL_MS.
+ * The answer's loudness is kept for volume leveling.
+ */
 export function prepareStream(videoId: string): void {
   if (videoId.startsWith('spotify:')) {
     // Pre-resolve the imported track (the engine swaps it in when it plays), then warm the match's stream.
@@ -784,7 +833,14 @@ export function prepareStream(videoId: string): void {
   const at = prepared.get(videoId);
   if (at !== undefined && now - at < PREPARE_TTL_MS) return;
   prepared.set(videoId, now);
-  api.post(`/api/stream/${encodeURIComponent(videoId)}/prepare`).catch(() => prepared.delete(videoId));
+  api
+    .post<{ loudnessDb?: number | null }>(`/api/stream/${encodeURIComponent(videoId)}/prepare`)
+    .then((r) => {
+      const known = loudness.has(videoId);
+      loudness.set(videoId, typeof r.loudnessDb === 'number' ? r.loudnessDb : null);
+      if (!known) onLoudness?.(videoId);
+    })
+    .catch(() => prepared.delete(videoId));
 }
 
 let instance: Engine | null = null;

@@ -10,6 +10,7 @@ import asyncio
 import importlib
 import importlib.metadata
 import logging
+import math
 import re
 import subprocess
 import sys
@@ -848,6 +849,9 @@ class StreamInfo:
     available_at: float = 0.0
     content_type: str = "audio/mp4"
     headers: dict[str, str] = field(default_factory=dict)
+    # dB relative to YouTube's loudness target (-14 LUFS); positive = louder. None = unknown
+    # (yt-dlp paths, SoundCloud): the player then leaves the level alone.
+    loudness_db: float | None = None
 
 
 _CONTENT_TYPES = {"m4a": "audio/mp4", "mp4": "audio/mp4", "webm": "audio/webm", "opus": "audio/ogg"}
@@ -969,8 +973,8 @@ def _audio_rank(fmt: dict[str, Any]) -> tuple[int, float, int]:
     return lang, quality, int(fmt.get("averageBitrate") or fmt.get("bitrate") or 0)
 
 
-def _pick_audio(data: dict[str, Any]) -> str:
-    """URL of the format YDL_FORMAT's first choice picks: the best audio-only m4a over https.
+def _pick_audio(data: dict[str, Any]) -> dict[str, Any]:
+    """The format YDL_FORMAT's first choice picks: the best audio-only m4a over https.
 
     Only the m4a half is mirrored (Safari needs it); anything else is left to yt-dlp.
     """
@@ -988,7 +992,29 @@ def _pick_audio(data: dict[str, Any]) -> str:
         raise DirectResolveError("format needs a signature")
     if "n" in parse_qs(urlparse(url).query):  # an unsolved n-param is throttled to a trickle
         raise DirectResolveError("format needs the n-param solved")
-    return url
+    return best
+
+
+# A track's loudness offset outside this range is a bad value, not a real master.
+_LOUDNESS_LIMIT = 40.0
+
+
+def _loudness(data: dict[str, Any], fmt: dict[str, Any]) -> float | None:
+    """Loudness of the picked format in dB over YouTube's target; None when the answer has none.
+
+    Order: the format's own `loudnessDb`, then `audioConfig.loudnessDb`, then the absolute
+    `trackAbsoluteLoudnessLkfs` minus `loudnessTargetLkfs`. `perceptualLoudnessDb` is absolute
+    LKFS (not relative), so it is never used.
+    """
+    audio = (data.get("playerConfig") or {}).get("audioConfig") or {}
+    candidates = [fmt.get("loudnessDb"), audio.get("loudnessDb")]
+    absolute, target = audio.get("trackAbsoluteLoudnessLkfs"), audio.get("loudnessTargetLkfs", -14)
+    if isinstance(absolute, (int, float)) and isinstance(target, (int, float)):
+        candidates.append(absolute - target)
+    for value in candidates:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and abs(value) <= _LOUDNESS_LIMIT:
+            return round(float(value), 2)
+    return None
 
 
 async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
@@ -1020,8 +1046,12 @@ async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
         if playability.get("status") == "LOGIN_REQUIRED":
             _visitor = None  # maybe a stale visitor ID: fetch a new one next time
         raise DirectResolveError(f"{playability.get('status')}: {playability.get('reason', '')}"[:200])
-    url = _pick_audio(data)
-    return StreamInfo(url=url, expires_at=_expiry(url), content_type="audio/mp4", headers={"User-Agent": user_agent})
+    fmt = _pick_audio(data)
+    url = fmt["url"]
+    return StreamInfo(
+        url=url, expires_at=_expiry(url), content_type="audio/mp4", headers={"User-Agent": user_agent},
+        loudness_db=_loudness(data, fmt),
+    )
 
 
 async def _direct_resolve(video_id: str) -> StreamInfo:

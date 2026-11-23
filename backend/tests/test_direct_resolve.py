@@ -30,8 +30,9 @@ STANDARD = [
 class YouTube:
     """Mock www.youtube.com: sw.js_data plus /youtubei/v1/player."""
 
-    def __init__(self, formats=STANDARD, status="OK", http_status=200, hang: int = 0):
+    def __init__(self, formats=STANDARD, status="OK", http_status=200, hang: int = 0, audio_config=None):
         self.formats, self.status, self.http_status, self.hang = formats, status, http_status, hang
+        self.audio_config = audio_config
         self.players = []
         self.visitor_fetches = 0
 
@@ -47,6 +48,8 @@ class YouTube:
         body = {"playabilityStatus": {"status": self.status, "reason": "nope"}}
         if self.status == "OK":
             body["streamingData"] = {"adaptiveFormats": self.formats}
+            if self.audio_config is not None:
+                body["playerConfig"] = {"audioConfig": self.audio_config}
         return httpx.Response(200, json=body)
 
 
@@ -86,6 +89,31 @@ def test_direct_resolve_picks_m4a_and_skips_ytdlp(yt):
     body, headers = yt["yt"].players[0]
     assert body["videoId"] == VID and body["context"]["client"]["clientName"] == "VISIONOS"
     assert headers["x-goog-visitor-id"] == "CgtWSVNJVE9SXzEyMyiA==" and headers["x-youtube-client-name"] == "101"
+
+
+def test_loudness_comes_from_the_picked_format(yt):
+    formats = [fmt(139, quality="AUDIO_QUALITY_LOW", loudnessDb=1.5), fmt(140, loudnessDb=5.71), fmt(251, 'audio/webm', loudnessDb=9.0)]
+    info = resolve(yt, YouTube(formats=formats, audio_config={"loudnessDb": 2.0, "perceptualLoudnessDb": -8.29}))
+    assert info.url == gv(140) and info.loudness_db == 5.71
+
+
+def test_loudness_falls_back_to_player_config(yt):
+    assert resolve(yt, YouTube(audio_config={"loudnessDb": -3.25})).loudness_db == -3.25
+    # Only absolute values: track loudness minus YouTube's target. perceptualLoudnessDb is absolute LKFS, never used.
+    absolute = {"perceptualLoudnessDb": -13.01, "trackAbsoluteLoudnessLkfs": -13.01, "loudnessTargetLkfs": -14}
+    assert resolve(yt, YouTube(audio_config=absolute)).loudness_db == 0.99
+    assert resolve(yt, YouTube(audio_config={"perceptualLoudnessDb": -13.01})).loudness_db is None
+
+
+def test_missing_or_bad_loudness_is_unknown(yt):
+    assert resolve(yt).loudness_db is None
+    bad = [fmt(140, loudnessDb=float("nan"))]
+    assert resolve(yt, YouTube(formats=bad, audio_config={"loudnessDb": 99.0})).loudness_db is None
+    assert resolve(yt, YouTube(formats=[fmt(140, loudnessDb="loud")])).loudness_db is None
+
+
+def test_ytdlp_resolve_has_no_loudness(yt):
+    assert resolve(yt, YouTube(status="LOGIN_REQUIRED")).loudness_db is None
 
 
 def test_visitor_id_is_cached(yt):

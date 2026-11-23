@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { fade } from '../../design/motion';
 import { crossfadeAvailable } from '../../player/engine';
+import { isIOS, useEq } from '../../player/eq';
 import { SleepTimerPicker } from '../../player/SleepTimerControls';
 import { usePlayerStore } from '../../player/store';
 import { Button } from '../../ui/Button';
@@ -44,6 +45,11 @@ export function SettingsPage() {
   const crossfade = usePlayerStore((s) => s.crossfadeSeconds);
   const setCrossfade = usePlayerStore((s) => s.setCrossfade);
   const canCrossfade = crossfadeAvailable();
+  const leveling = usePlayerStore((s) => s.leveling);
+  const setLeveling = usePlayerStore((s) => s.setLeveling);
+  const eqOn = useEq((s) => s.enabled);
+  // iOS ignores element volume: leveling needs the Web Audio graph, which only the experimental EQ starts there.
+  const levelingNote = isIOS() && !eqOn ? ' On this device it needs the experimental equalizer turned on.' : '';
   const user = me.data;
 
   return (
@@ -69,6 +75,9 @@ export function SettingsPage() {
       <Section title="Playback">
         <Row label="Autoplay related songs" detail="Keep playing similar music when the queue ends.">
           <Toggle label="Autoplay related songs" checked={autoplay} onChange={setAutoplay} />
+        </Row>
+        <Row label="Volume leveling" detail={`Evens out loudness between songs.${levelingNote}`}>
+          <Toggle label="Volume leveling" checked={leveling} onChange={setLeveling} />
         </Row>
         <div className={`px-4 py-2 ${INSET_DIVIDER}`}>
           <div className="flex min-h-11 items-center justify-between gap-4">

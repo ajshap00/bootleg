@@ -50,6 +50,8 @@ interface PlayerData {
   repeat: RepeatMode;
   autoplay: boolean;
   crossfadeSeconds: number;
+  /** Volume leveling: play every track at YouTube's reference loudness. */
+  leveling: boolean;
 }
 
 interface PlayerActions {
@@ -84,6 +86,7 @@ interface PlayerActions {
   setVolume: (v: number) => void;
   setAutoplay: (on: boolean) => void;
   setCrossfade: (seconds: number) => void;
+  setLeveling: (on: boolean) => void;
   setStatus: (status: PlayerStatus) => void;
   /** Tracks that will play after the current one, in order (Next Up first). */
   getUpcoming: (limit?: number) => QueueItem[];
@@ -146,6 +149,7 @@ const initial: PlayerData = {
   repeat: 'off',
   autoplay: true,
   crossfadeSeconds: 0,
+  leveling: true,
 };
 
 export const usePlayerStore = create<PlayerState>()(
@@ -350,6 +354,7 @@ export const usePlayerStore = create<PlayerState>()(
         if (on) get().fillAutoplay();
       },
       setCrossfade: (seconds) => set({ crossfadeSeconds: Math.min(12, Math.max(0, Math.round(seconds))) }),
+      setLeveling: (leveling) => set({ leveling }),
       setStatus: (status) => {
         if (get().status !== status) set({ status });
       },
@@ -398,6 +403,7 @@ export const usePlayerStore = create<PlayerState>()(
         repeat: s.repeat,
         autoplay: s.autoplay,
         crossfadeSeconds: s.crossfadeSeconds,
+        leveling: s.leveling,
         // Restored paused on launch: the engine loads the track on first play.
         current: s.current,
         queue: s.queue,

@@ -401,15 +401,16 @@ def _check_id(video_id: str) -> None:
 
 
 @router.post("/stream/{video_id}/prepare")
-async def prepare(video_id: str, request: Request) -> dict[str, bool]:
+async def prepare(video_id: str, request: Request) -> dict[str, bool | float | None]:
+    """Resolve ahead of playback. `loudnessDb` feeds the player's volume leveling (null = unknown)."""
     _check_id(video_id)
     if video_id.startswith("sc:") and await sc_stream.is_hls(video_id):
         await sc_stream.prepare(video_id)
-        return {"ok": True}
+        return {"ok": True, "loudnessDb": None}
     info = await get_stream_info(video_id)
     if not video_id.startswith("sc:"):
         _start_head_fetch(_client(request), video_id, info)  # in the background: never delays this answer
-    return {"ok": True}
+    return {"ok": True, "loudnessDb": info.loudness_db}
 
 
 # ------------------------------------------------------------------ stream head cache

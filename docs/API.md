@@ -361,8 +361,26 @@ skipped). The steps are the same for both:
 | Method | Path | Notes |
 |---|---|---|
 | GET/HEAD | /api/stream/{videoId} | Relays audio (`sc:<id>`: see "SoundCloud" for HLS assembly). Full `Range` support: forwards the client's Range upstream, returns 206 with `Content-Range`, `Content-Length`, `Accept-Ranges: bytes`, correct `Content-Type` (`audio/mp4` for m4a). No Range: 200 with full length. Must answer Safari's `bytes=0-1` probe correctly. Resolved URLs cached in memory until `expire` query param minus 5 min; on upstream 403/410 re-resolve once and retry. Stream with an `httpx.AsyncClient`, chunked, close upstream when the client disconnects. |
-| POST | /api/stream/{videoId}/prepare | Resolves and caches the URL ahead of time. `{ok: true}` |
+| POST | /api/stream/{videoId}/prepare | Resolves and caches the URL ahead of time. `{ok: true, loudnessDb: number \| null}`: see "Volume leveling" |
 | GET | /api/img?u= | Proxies artwork. Allow only hosts ending in `ytimg.com`, `googleusercontent.com`, `ggpht.com`, `coverartarchive.org`, `sndcdn.com`, `archive.org` (redirects followed, max 3, allowlist re-checked per hop). Sets `Cache-Control: public, max-age=604800`. Also serves uploaded playlist covers via `/api/img/cover/{file}`. |
+
+#### Volume leveling
+- `loudnessDb` is the track's loudness in dB relative to YouTube's target (-14 LUFS); positive
+  means louder. It comes from the direct visionos `/player` answer: the picked m4a format's
+  `loudnessDb`, else `playerConfig.audioConfig.loudnessDb`, else `trackAbsoluteLoudnessLkfs -
+  loudnessTargetLkfs`. `perceptualLoudnessDb` is absolute LKFS and is never used. Values outside
+  ±40 dB are dropped. It is stored with the cached stream URL (`StreamInfo.loudness_db`).
+- `null` when unknown: a yt-dlp resolve (yt-dlp does not expose loudness), SoundCloud, or a cache
+  row written before this field existed.
+- Player (`frontend/src/player/leveling.ts`, `engine.ts`): gain = `-loudnessDb` clamped to
+  [-12, +6] dB; unknown = 0 dB. The engine calls `/prepare` for a track whose loudness it does not
+  know yet. Setting: Settings → Playback → "Volume leveling" (default on, `bootleg-player`
+  storage).
+  - Element in the EQ's Web Audio graph (EQ turned on): per-element GainNode, boost and cut,
+    ~50 ms ramp, limiter at -1 dBFS at the end of the chain.
+  - Otherwise: cut only, multiplied into `element.volume`. iOS ignores `element.volume`, so there
+    leveling works only with the experimental EQ on. The app does not build a Web Audio graph for
+    leveling alone.
 
 ### Mixtape mode
 | Method | Path | Body | Response |

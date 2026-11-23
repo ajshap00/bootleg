@@ -9,6 +9,9 @@ import { persist } from 'zustand/middleware';
  * after that point means every gain at 0 dB (a transparent chain), not a removed graph.
  * On iOS this routing can get the context suspended in the background, which is why the UI keeps
  * the EQ behind an opt-in switch there.
+ *
+ * Each captured element also gets its own GainNode for volume leveling (`setElementLevel`), and a
+ * limiter ends the chain so a leveling boost cannot clip.
  */
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
@@ -20,6 +23,14 @@ const PEAK_Q = 1.0;
 const RAMP_S = 0.015;
 /** Share of the curve's peak boost taken back by the preamp, to keep loud masters from clipping. */
 const PREAMP_SHARE = 0.7;
+/** Leveling gain ramp time constant: ~95% of the way in 50 ms, so level changes do not click. */
+const LEVEL_RAMP_S = 0.016;
+// Limiter: catches only peaks above -1 dBFS. The compressor adds automatic makeup gain of
+// (1 / gain at 0 dBFS)^0.6 (Web Audio spec, same in Chromium, Gecko and WebKit); LIMITER_TRIM
+// takes it back so audio below the threshold passes unchanged.
+const LIMITER_THRESHOLD_DB = -1;
+const LIMITER_RATIO = 20;
+const LIMITER_TRIM = 10 ** ((0.6 * LIMITER_THRESHOLD_DB * (1 - 1 / LIMITER_RATIO)) / 20);
 /** Sample rate for the drawn curve; the real context's rate only moves the top octave slightly. */
 const CURVE_RATE = 48000;
 
@@ -177,18 +188,24 @@ interface Graph {
   input: GainNode;
   filters: BiquadFilterNode[];
   preamp: GainNode;
+  limiter: DynamicsCompressorNode;
 }
 
 let graph: Graph | null = null;
 /** Every media element the engine owns, captured or not. */
 const elements = new Set<HTMLAudioElement>();
-const captured = new WeakSet<HTMLAudioElement>();
+/** Captured elements and their leveling gain (element -> level -> summing bus). */
+const levels = new WeakMap<HTMLAudioElement, GainNode>();
+/** Called after the graph captures elements, so their leveling moves from `volume` to the GainNode. */
+let onCapture: (() => void) | null = null;
 
 function capture(g: Graph, el: HTMLAudioElement): void {
-  if (captured.has(el)) return;
+  if (levels.has(el)) return;
   try {
-    g.ctx.createMediaElementSource(el).connect(g.input);
-    captured.add(el);
+    const source = g.ctx.createMediaElementSource(el);
+    const level = g.ctx.createGain();
+    source.connect(level).connect(g.input);
+    levels.set(el, level);
   } catch {
     /* already captured elsewhere or unsupported: the element keeps playing directly */
   }
@@ -224,9 +241,17 @@ function buildGraph(): Graph | null {
   });
   const input = ctx.createGain();
   const preamp = ctx.createGain();
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = LIMITER_THRESHOLD_DB;
+  limiter.knee.value = 0;
+  limiter.ratio.value = LIMITER_RATIO;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.25;
+  const trim = ctx.createGain();
+  trim.gain.value = LIMITER_TRIM;
   filters.reduce<AudioNode>((prev, f) => prev.connect(f), input).connect(preamp);
-  preamp.connect(ctx.destination);
-  const g: Graph = { ctx, input, filters, preamp };
+  preamp.connect(limiter).connect(trim).connect(ctx.destination);
+  const g: Graph = { ctx, input, filters, preamp, limiter };
   // iOS and Chrome suspend or interrupt the context (backgrounding, calls, autoplay policy).
   ctx.addEventListener('statechange', () => {
     if (ctx.state !== 'running' && anyPlaying()) resume();
@@ -237,6 +262,7 @@ function buildGraph(): Graph | null {
   graph = g;
   for (const el of elements) capture(g, el);
   applyGains();
+  onCapture?.();
   return g;
 }
 
@@ -244,6 +270,27 @@ function buildGraph(): Graph | null {
 export function registerEqElement(el: HTMLAudioElement): void {
   elements.add(el);
   if (graph) capture(graph, el);
+}
+
+/** Engine hook: run `fn` whenever elements get captured into the graph. */
+export function setEqCaptureListener(fn: () => void): void {
+  onCapture = fn;
+}
+
+/**
+ * Engine hook: set an element's leveling gain. Returns false when the element is not in the graph
+ * (no EQ, or capture failed); the engine then applies the cut through `element.volume` instead.
+ * `ramp` smooths a change during playback; a new source gets its gain at once.
+ */
+export function setElementLevel(el: HTMLAudioElement, gainDb: number, ramp: boolean): boolean {
+  const level = levels.get(el);
+  if (!graph || !level) return false;
+  const value = 10 ** (gainDb / 20);
+  const now = graph.ctx.currentTime;
+  level.gain.cancelScheduledValues(now);
+  if (ramp && graph.ctx.state === 'running') level.gain.setTargetAtTime(value, now, LEVEL_RAMP_S);
+  else level.gain.setValueAtTime(value, now);
+  return true;
 }
 
 /**
@@ -273,6 +320,8 @@ export function eqDebug() {
     gains: graph?.filters.map((f) => f.gain.value) ?? null,
     preamp: graph?.preamp.gain.value ?? null,
     elements: elements.size,
-    captured: [...elements].filter((el) => captured.has(el)).length,
+    captured: [...elements].filter((el) => levels.has(el)).length,
+    levels: [...elements].map((el) => levels.get(el)?.gain.value ?? null),
+    limiterReduction: graph?.limiter.reduction ?? null,
   };
 }

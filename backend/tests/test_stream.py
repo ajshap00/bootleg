@@ -164,7 +164,7 @@ def test_bad_video_id_rejected(client, upstream):
 
 
 def test_prepare_resolves_and_caches(client, upstream):
-    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": None}
     client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
     assert upstream.resolves == [VID]
 
@@ -439,6 +439,26 @@ def test_resolved_url_survives_restart_via_external_cache(client, upstream):
     assert r.status_code == 206 and upstream.resolves == [VID]
 
 
+def test_loudness_is_persisted_with_the_url_and_returned_by_prepare(client, upstream, monkeypatch):
+    async def loud_resolve(video_id):
+        upstream.resolves.append(video_id)
+        return StreamInfo(url="https://rr1.googlevideo.com/videoplayback?expire=9999999999", expires_at=9999999999.0, loudness_db=5.71)
+
+    monkeypatch.setattr(youtube_service, "resolve_stream", loud_resolve)
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": 5.71}
+    stream.url_cache._items.clear()  # a restart loses the in-memory tier
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": 5.71}
+    assert upstream.resolves == [VID]
+
+
+def test_persisted_row_without_loudness_reads_as_unknown(client):
+    from app.external_cache import write_cache
+
+    write_cache("stream-url:old", {"url": "u", "expires_at": 9999999999.0, "content_type": "audio/mp4"})
+    info = asyncio.run(stream.StreamUrlCache(persistent=True).get("old"))
+    assert info is not None and info.loudness_db is None
+
+
 def test_persisted_url_respects_expiry_margin(client):
     import time
 
@@ -551,7 +571,7 @@ def _settle():
 
 
 def _prepared(client, upstream):
-    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": None}
     _settle()
     return len(upstream.calls)
 
@@ -614,7 +634,7 @@ def test_head_cache_is_bounded(client, upstream, monkeypatch):
 
 def test_failed_head_fetch_leaves_relay_working(client, upstream):
     upstream.fail_with = 500
-    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True}
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": None}
     _settle()
     assert VID not in stream._heads and not stream._head_tasks
     upstream.fail_with = None
