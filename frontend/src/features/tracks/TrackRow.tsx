@@ -15,6 +15,7 @@ import { Artwork } from '../../ui/Artwork';
 import { ContextMenu } from '../../ui/ContextMenu';
 import type { ContextMenuItem } from '../../ui/ContextMenu';
 import { LabelChip } from '../../ui/LabelChip';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Pressable } from '../../ui/Pressable';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { toast } from '../../ui/toast';
@@ -145,8 +146,9 @@ function TrackRowImpl({
             </span>
           )}
           <span className="min-w-0 flex-1">
-            <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>
-              {track.title}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
+              <ExplicitBadge explicit={track.explicit} />
             </span>
             <span className="flex items-center gap-1.5">
               {track.labels.filter((l) => !hideLabels.includes(l)).slice(0, 2).map((l) => (

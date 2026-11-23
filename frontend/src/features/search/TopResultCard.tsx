@@ -7,6 +7,7 @@ import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { LabelChip } from '../../ui/LabelChip';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 
 interface View {
   title: string;
@@ -56,7 +57,13 @@ export function TopResultCard({ top, context, onInteract }: { top: TopResult; co
       >
         <Artwork src={v.art} alt="" shape={v.round ? 'full' : 'md'} size={96} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-title font-extrabold text-fg">{v.title}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-title font-extrabold text-fg">{v.title}</span>
+            <ExplicitBadge
+              size="md"
+              explicit={top.type === 'track' ? top.track.explicit : top.type === 'album' ? top.album.explicit : false}
+            />
+          </span>
           <span className="mt-1 flex items-center gap-1.5">
             {top.type === 'track' && top.track.labels.filter((l) => l !== 'official').slice(0, 2).map((l) => <LabelChip key={l} label={l} />)}
             <span className="truncate text-body text-fg-2">{v.subtitle}</span>

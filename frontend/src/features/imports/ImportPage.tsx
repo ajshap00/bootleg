@@ -3,6 +3,7 @@ import { IconButton } from '../../ui/IconButton';
 import { toast } from '../../ui/toast';
 import { useImportStore } from './importStore';
 import { ReviewScreen } from './ReviewScreen';
+import { SpotifyHistoryCard } from './SpotifyHistoryCard';
 import { SpotifyImportCard } from './SpotifyImportCard';
 import { YoutubeImportCard } from './YoutubeImportCard';
 
@@ -32,6 +33,7 @@ export function ImportPage() {
       <div className="grid gap-4 px-4 pt-2 lg:max-w-5xl lg:grid-cols-2 lg:px-8">
         <YoutubeImportCard />
         <SpotifyImportCard />
+        <SpotifyHistoryCard />
       </div>
     </div>
   );

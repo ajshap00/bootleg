@@ -7,6 +7,8 @@ import { IconButton } from './IconButton';
 export interface CollapsingHeaderProps {
   title: string;
   subtitle?: string;
+  /** Inline node after the expanded title, e.g. <ExplicitBadge/>. */
+  titleBadge?: ReactNode;
   /** Big artwork shown while expanded (usually <Artwork/>). */
   artwork?: ReactNode;
   /** Buttons shown on the right of the compact bar. */
@@ -29,6 +31,7 @@ const BAR_H = 52;
 export function CollapsingHeader({
   title,
   subtitle,
+  titleBadge,
   artwork,
   actions,
   onBack,
@@ -88,7 +91,10 @@ export function CollapsingHeader({
           </motion.div>
         )}
         <motion.div className="mt-5 w-full" style={{ opacity: titleOpacity }}>
-          <h1 className={`line-clamp-2 font-extrabold text-balance text-fg ${title.length > 40 ? 'text-sub' : 'text-title'}`}>{title}</h1>
+          <h1 className={`line-clamp-2 font-extrabold text-balance text-fg ${title.length > 40 ? 'text-sub' : 'text-title'}`}>
+            {title}
+            {titleBadge && <span className="ml-2 inline-flex align-middle">{titleBadge}</span>}
+          </h1>
           {subtitle && <p className="mt-1 text-body text-fg-2">{subtitle}</p>}
         </motion.div>
         {children}

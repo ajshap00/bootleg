@@ -16,8 +16,9 @@ import { cn } from '../../ui/cn';
 import { TrackRow } from '../tracks';
 import { formatListening } from './format';
 
-const RANGES = [7, 30, 90, 180, 365] as const;
-const RANGE_LABEL: Record<(typeof RANGES)[number], string> = { 7: '1W', 30: '1M', 90: '3M', 180: '6M', 365: '1Y' };
+/** `0` = all time (the API's `days=0`). */
+const RANGES = [7, 30, 90, 180, 365, 0] as const;
+const RANGE_LABEL: Record<(typeof RANGES)[number], string> = { 7: '1W', 30: '1M', 90: '3M', 180: '6M', 365: '1Y', 0: 'All' };
 type Range = (typeof RANGES)[number];
 
 function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) => void }) {
@@ -31,7 +32,7 @@ function RangeToggle({ value, onChange }: { value: Range; onChange: (r: Range) =
             key={r}
             role="radio"
             aria-checked={on}
-            aria-label={`Last ${r} days`}
+            aria-label={r === 0 ? 'All time' : `Last ${r} days`}
             pressScale={0.95}
             onClick={() => onChange(r)}
             className={cn(
@@ -169,14 +170,14 @@ export function StatsPage() {
         <EmptyState
           icon="clock"
           title="Nothing to show yet"
-          description={`You have not played anything in the last ${days} days.`}
+          description={days === 0 ? "You haven't played anything yet." : `You have not played anything in the last ${days} days.`}
           action={<Button variant="primary" icon="search" onClick={() => void navigate('/search')}>Find music</Button>}
         />
       ) : (
         <div className={cn('flex flex-col gap-8 transition-opacity duration-150', refreshing && 'opacity-60')}>
           {q.isError && (
             <div role="alert" className="mx-4 flex items-center justify-between gap-3 rounded-md bg-danger/15 px-4 py-3 text-caption text-danger lg:mx-8">
-              <span>Couldn&apos;t load the last {days} days. Showing earlier numbers.</span>
+              <span>Couldn&apos;t load {days === 0 ? 'all-time stats' : `the last ${days} days`}. Showing earlier numbers.</span>
               <button type="button" onClick={() => void q.refetch()} className="min-h-11 shrink-0 px-2 font-semibold underline">
                 Retry
               </button>

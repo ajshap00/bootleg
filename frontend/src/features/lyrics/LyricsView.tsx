@@ -14,6 +14,9 @@ import { Skeleton } from '../../ui/Skeleton';
 import { lyricsParams } from './params';
 
 const RESUME_MS = 4000;
+/** A tap, not a scroll: the pointer moved less than this many px and lifted within TAP_MS. */
+const TAP_SLOP_PX = 10;
+const TAP_MS = 500;
 
 export interface LyricsViewProps {
   /** Smaller type for the desktop side panel. */
@@ -130,13 +133,31 @@ const LyricLineRow = memo(function LyricLineRow({
   register: (i: number, el: HTMLButtonElement | null) => void;
   onSeek: (t: number) => void;
 }) {
+  // Seek on pointerup instead of click: iOS Safari drops the click when the line moves under the
+  // finger (scale animation, auto-scroll). Keyboard activation still arrives as a click (detail 0).
+  const down = useRef<{ x: number; y: number; at: number; id: number } | null>(null);
   return (
     <div role="listitem">
       <Pressable
         ref={(el: HTMLButtonElement | null) => register(index, el)}
         pressScale={0.98}
         aria-current={state === 'active' ? 'true' : undefined}
-        onClick={() => onSeek(t)}
+        onPointerDown={(e) => {
+          if (e.button === 0) down.current = { x: e.clientX, y: e.clientY, at: performance.now(), id: e.pointerId };
+        }}
+        onPointerUp={(e) => {
+          const d = down.current;
+          down.current = null;
+          if (!d || d.id !== e.pointerId) return;
+          const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+          if (moved < TAP_SLOP_PX && performance.now() - d.at < TAP_MS) onSeek(t);
+        }}
+        onPointerCancel={() => {
+          down.current = null;
+        }}
+        onClick={(e) => {
+          if (e.detail === 0) onSeek(t);
+        }}
         className={cn('block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg', sizes)}
         initial={false}
         animate={LINE_LOOK[state]}
@@ -235,7 +256,10 @@ function SyncedLyrics({
 
   const seekTo = useCallback(
     (t: number) => {
-      usePlayerStore.getState().seek(t);
+      // Like Apple Music: a tapped line plays from there, also when paused or freshly relaunched.
+      const player = usePlayerStore.getState();
+      player.seek(t);
+      if (!player.playing) player.resume();
       window.clearTimeout(resumeTimer.current);
       setFollowing(true);
     },
@@ -251,6 +275,8 @@ function SyncedLyrics({
     <div className={cn('relative h-full', className)}>
       <div
         ref={scroller}
+        // A finger on the lyrics stops the follow animation, so nothing moves under a tap.
+        onPointerDown={() => anim.current?.stop()}
         onWheel={onUserScroll}
         onTouchMove={onUserScroll}
         onKeyDown={(e) => {

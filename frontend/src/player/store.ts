@@ -70,6 +70,8 @@ interface PlayerActions {
   /** Reorder the upcoming part of the source queue (everything after the current index). */
   reorderQueue: (upcoming: QueueItem[]) => void;
   clearNextUp: () => void;
+  /** Swap the track of one queue entry everywhere it appears (imported Spotify track → playable match). */
+  replaceTrack: (uid: string, track: Track) => void;
   /** Drops the queue and current track (keeps settings). Used on sign-out. */
   resetSession: () => void;
   setShuffle: (on: boolean) => void;
@@ -277,6 +279,16 @@ export const usePlayerStore = create<PlayerState>()(
         set({ queue: [...s.queue.slice(0, s.index + 1), ...upcoming] });
       },
       clearNextUp: () => set({ nextUp: [] }),
+      replaceTrack: (uid, track) => {
+        const s = get();
+        const swap = (i: QueueItem) => (i.uid === uid ? { uid, track } : i);
+        set({
+          queue: s.queue.map(swap),
+          nextUp: s.nextUp.map(swap),
+          unshuffled: s.unshuffled ? s.unshuffled.map(swap) : null,
+          current: s.current ? swap(s.current) : null,
+        });
+      },
       resetSession: () =>
         set({ queue: [], index: 0, nextUp: [], current: null, fromNextUp: false, unshuffled: null, context: null, playing: false }),
 

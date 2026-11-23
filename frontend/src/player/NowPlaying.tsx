@@ -19,6 +19,7 @@ import { useNowPlayingUi } from './nowPlayingStore';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
 import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
+import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
 import { usePlayerStore } from './store';
 
@@ -163,7 +164,10 @@ function Overlay() {
           {view === 'art' && (
             <div className="mb-2 flex items-center gap-2">
               <div className="flex min-w-0 flex-1 flex-col items-start">
-                <TrackTitleLink track={track} closeOverlay className="-my-1 py-1 text-title font-bold text-fg" />
+                <div className="flex max-w-full items-center gap-2">
+                  <TrackTitleLink track={track} closeOverlay className="-my-1 min-w-0 py-1 text-title font-bold text-fg" />
+                  <ExplicitBadge explicit={track.explicit} size="md" />
+                </div>
                 <div className="flex max-w-full items-center gap-2">
                   <TrackArtistLink track={track} closeOverlay className="-my-1.5 min-w-0 py-1.5 text-sub text-fg-2" />
                   {track.labels.slice(0, 2).map((l) => (

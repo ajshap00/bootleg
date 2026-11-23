@@ -5,6 +5,7 @@ import { isOffline } from '../api/connectivity';
 import { isDownloaded } from '../features/downloads/store';
 import { eqBeforePlay, registerEqElement } from './eq';
 import { setProgress, useProgress } from './progress';
+import { isSpotifyTrack, resolveSpotify } from './spotifyResolve';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
@@ -95,6 +96,8 @@ class Engine {
   private restorePosition: { uid: string; position: number } | null = null;
   private failures = 0;
   private started = false;
+  /** Token of a load waiting for its imported Spotify track to resolve; the element is idle meanwhile. */
+  private resolvingToken: number | null = null;
 
   constructor() {
     this.primary = this.createElement();
@@ -189,6 +192,11 @@ class Engine {
   // ----- loading -----
 
   private load(item: QueueItem, token: number): void {
+    this.resolvingToken = null;
+    if (isSpotifyTrack(item.track)) {
+      this.resolveThenLoad(item, token);
+      return;
+    }
     const adopt = this.crossfadeUid === item.uid;
     this.crossfadeUid = null;
     if (!adopt) this.finishFade();
@@ -241,13 +249,55 @@ class Engine {
       if (playing) this.play(el);
     }
 
+    const restore = this.restorePosition;
+    this.restorePosition = null;
+    if (restore?.uid === item.uid) this.applySeek(restore.position);
     if (playing) this.armStall();
     this.startResume(track);
     this.prepareUpcoming(track);
     if (this.raf === 0 && playing) this.startFrameLoop();
   }
 
+  /** Imported Spotify tracks have no audio: swap in the server's playable match, then load that. */
+  private resolveThenLoad(item: QueueItem, token: number): void {
+    this.finishFade();
+    this.clearTimers();
+    this.pauseEl(this.el);
+    this.handoff = null;
+    this.resolvingToken = token;
+    this.session = { ...emptySession(), token, item, duration: item.track.duration };
+    setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
+    usePlayerStore.getState().setStatus('loading');
+    const stillWanted = () => this.resolvingToken === token && this.session.token === token;
+    resolveSpotify(item.track.videoId)
+      .then((match) => {
+        if (!stillWanted()) return;
+        if (!match) return this.skipUnresolved(item, `Couldn't find ${item.track.title} to play`);
+        const store = usePlayerStore.getState();
+        store.replaceTrack(item.uid, match);
+        this.load({ uid: item.uid, track: match }, token);
+      })
+      .catch(() => {
+        if (stillWanted()) this.skipUnresolved(item, `Couldn't play ${item.track.title} — skipped`);
+      });
+  }
+
+  private skipUnresolved(item: QueueItem, message: string): void {
+    this.resolvingToken = null;
+    // Nothing loaded for this item: a later play retries the resolve instead of resuming the old source.
+    this.session = emptySession();
+    toast(message);
+    this.failures += 1;
+    if (this.failures >= MAX_CONSECUTIVE_FAILURES || isOffline()) {
+      this.failures = 0;
+      usePlayerStore.setState({ playing: false, status: 'paused' });
+      return;
+    }
+    if (usePlayerStore.getState().current?.uid === item.uid) usePlayerStore.getState().next(false);
+  }
+
   private stopAll(): void {
+    this.resolvingToken = null;
     this.finishFade();
     this.clearTimers();
     this.pauseEl(this.el);
@@ -279,14 +329,12 @@ class Engine {
   }
 
   private applyPlaying(playing: boolean): void {
+    if (this.resolvingToken !== null) return; // load() reads `playing` once the match arrives
     if (!this.session.item) {
       // Restored from a previous launch: nothing loaded yet, so load on first play.
       const st = usePlayerStore.getState();
       if (!playing || !st.current) return;
-      this.load(st.current, st.loadToken);
-      const r = this.restorePosition;
-      this.restorePosition = null;
-      if (r && r.uid === st.current.uid) st.seek(r.position);
+      this.load(st.current, st.loadToken); // applies restorePosition
       return;
     }
     if (playing) {
@@ -319,7 +367,17 @@ class Engine {
 
   private applySeek(position: number): void {
     const s = this.session;
-    if (!s.item) return;
+    if (!s.item || this.resolvingToken !== null) {
+      // Nothing loaded yet (track restored from the last launch, or a Spotify match still resolving):
+      // remember the spot, show it, and start there once the track loads.
+      const cur = usePlayerStore.getState().current;
+      if (!cur) return;
+      const dur = s.item ? s.duration : cur.track.segmentEnd != null ? cur.track.segmentEnd - (cur.track.segmentStart ?? 0) : cur.track.duration;
+      const pos = clamp(position, 0, Math.max(0, dur));
+      this.restorePosition = { uid: cur.uid, position: pos };
+      setProgress({ position: pos });
+      return;
+    }
     const target = s.start + clamp(position, 0, Math.max(0, s.duration));
     const el = this.el;
     this.handoff = null;
@@ -387,7 +445,8 @@ class Engine {
   }
 
   private onPause(el: HTMLAudioElement): void {
-    if (el !== this.el || this.expectPause || el.ended) return;
+    // A pause queued by resolveThenLoad arrives after expectPause is reset; it is not the user's.
+    if (el !== this.el || this.expectPause || el.ended || this.resolvingToken !== null) return;
     // Paused from outside (headset, OS, lock screen): reflect it in the store.
     const s = usePlayerStore.getState();
     if (s.playing) usePlayerStore.setState({ playing: false });
@@ -408,7 +467,7 @@ class Engine {
 
   private onTimeUpdate(el: HTMLAudioElement): void {
     const s = this.session;
-    if (!s.item) return;
+    if (!s.item || this.resolvingToken !== null) return;
     const t = el.currentTime;
     const delta = t - s.lastTime;
     if (delta > 0 && delta < 1.5) s.playedSec += delta;
@@ -508,7 +567,7 @@ class Engine {
     const remaining = mediaEnd - el.currentTime;
     if (remaining <= 0.5 || remaining > cf) return;
     const next = store.peekNext();
-    if (!next || next.track.videoId === s.item.track.videoId || store.repeat === 'one') return;
+    if (!next || isSpotifyTrack(next.track) || next.track.videoId === s.item.track.videoId || store.repeat === 'one') return;
 
     const other = this.el === this.primary ? (this.secondary ??= this.createElement()) : this.primary;
     const track = next.track;
@@ -673,7 +732,12 @@ class Engine {
   private prepareUpcoming(current: Track): void {
     if (!this.session.started) return;
     for (const item of usePlayerStore.getState().getUpcoming(2)) {
-      if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
+      if (isSpotifyTrack(item.track)) {
+        // Swap the match into the queue now: Up Next shows its artwork and the stream gets prepared.
+        resolveSpotify(item.track.videoId)
+          .then((match) => match && usePlayerStore.getState().replaceTrack(item.uid, match))
+          .catch(() => undefined);
+      } else if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
     }
   }
 
@@ -694,6 +758,13 @@ const prepared = new Map<string, number>();
 
 /** Ask the server to resolve a stream URL ahead of playback; deduped per video for PREPARE_TTL_MS. */
 export function prepareStream(videoId: string): void {
+  if (videoId.startsWith('spotify:')) {
+    // Pre-resolve the imported track (the engine swaps it in when it plays), then warm the match's stream.
+    resolveSpotify(videoId)
+      .then((match) => match && prepareStream(match.videoId))
+      .catch(() => undefined);
+    return;
+  }
   const now = Date.now();
   const at = prepared.get(videoId);
   if (at !== undefined && now - at < PREPARE_TTL_MS) return;

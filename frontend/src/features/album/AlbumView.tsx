@@ -4,6 +4,7 @@ import type { AlbumPage, Label } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
@@ -111,6 +112,8 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     </div>
   );
 
+  // Releases only: one explicit song should not badge a whole YouTube playlist.
+  const explicit = page.kind !== 'playlist' && page.tracks.some((t) => t.explicit === true);
   const tintStyle = tint ? ({ '--accent-rgb': tint } as React.CSSProperties) : undefined;
 
   return (
@@ -123,7 +126,10 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           <Artwork src={page.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">{KIND_LABEL[page.kind]}</p>
-            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{page.title}</h1>
+            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">
+              {page.title}
+              {explicit && <ExplicitBadge explicit size="md" className="ml-3 align-middle" />}
+            </h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               {artist}
               <span aria-hidden="true">·</span>
@@ -137,6 +143,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           <CollapsingHeader
             title={page.title}
             subtitle={undefined}
+            titleBadge={explicit ? <ExplicitBadge explicit size="md" /> : undefined}
             onBack={() => void navigate(-1)}
             artwork={<Artwork src={page.artworkUrl} alt="" shape="lg" priority />}
           >

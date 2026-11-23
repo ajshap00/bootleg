@@ -6,6 +6,7 @@ import { useIsDesktop } from '../../layout/useMediaQuery';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
@@ -63,6 +64,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
 
   const none = mixtape.source === 'none' || mixtape.tracks.length === 0;
   const tracks = none ? [wholeTrack(mixtape)] : mixtape.tracks;
+  const explicit = tracks.some((t) => t.explicit === true);
   const context: PlaybackContext = { kind: 'mixtape', label: mixtape.title, route };
   const subtitle = [
     none ? 'Mixtape' : `Mixtape · ${tracks.length} tracks`,
@@ -128,7 +130,10 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
           <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
-            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{mixtape.title}</h1>
+            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">
+              {mixtape.title}
+              {explicit && <ExplicitBadge explicit size="md" className="ml-3 align-middle" />}
+            </h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               {artist}
               <span aria-hidden="true">·</span>
@@ -140,7 +145,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
         </header>
       ) : (
         <div style={tint ? ({ '--accent-rgb': tint } as React.CSSProperties) : undefined}>
-          <CollapsingHeader title={mixtape.title} onBack={() => void navigate(-1)} artwork={art}>
+          <CollapsingHeader title={mixtape.title} titleBadge={explicit ? <ExplicitBadge explicit size="md" /> : undefined} onBack={() => void navigate(-1)} artwork={art}>
             <div className="flex flex-col items-center">
               {artist}
               <p className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-caption text-fg-2">

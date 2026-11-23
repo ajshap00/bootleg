@@ -14,6 +14,7 @@ export { SwipeRow } from './SwipeRow';
 export { VirtualList } from './VirtualList';
 export { CollapsingHeader } from './CollapsingHeader';
 export { LabelChip } from './LabelChip';
+export { ExplicitBadge } from './ExplicitBadge';
 export { EmptyState } from './EmptyState';
 export { ErrorState } from './ErrorState';
 export { cn } from './cn';

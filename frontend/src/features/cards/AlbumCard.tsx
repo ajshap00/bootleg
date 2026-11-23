@@ -2,6 +2,7 @@ import { memo } from 'react';
 import type { AlbumSummary } from '../../api/types';
 import { prefetchAlbum, prefetchYtPlaylist } from '../../api/queries';
 import { Artwork } from '../../ui/Artwork';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { PressableLink } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
 import { usePrefetchHandlers } from './usePrefetchHandlers';
@@ -35,7 +36,10 @@ function AlbumCardImpl({ album, className }: { album: AlbumSummary; className?: 
     >
       <Artwork src={album.artworkUrl} alt="" shape="md" />
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-body font-semibold text-fg">{album.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-body font-semibold text-fg">{album.title}</span>
+          <ExplicitBadge explicit={album.explicit} />
+        </span>
         <span className="truncate text-caption text-fg-2">{albumSubtitle(album)}</span>
       </div>
     </PressableLink>

@@ -1,6 +1,6 @@
 // Shared API shapes. Must match docs/API.md and the backend's response models.
 
-export type Source = 'ytmusic' | 'youtube' | 'soundcloud';
+export type Source = 'ytmusic' | 'youtube' | 'soundcloud' | 'spotify';
 
 export type Label =
   | 'official'
@@ -31,6 +31,8 @@ export interface Track {
   parentVideoId?: string | null;
   /** YouTube view count when known (fan uploads; used to rank Unreleased) */
   views?: number | null;
+  /** Marked explicit by the source (YT Music "E" badge) */
+  explicit?: boolean;
 }
 
 export interface User {
@@ -46,6 +48,7 @@ export interface AlbumSummary {
   year?: string | null;
   artworkUrl?: string | null;
   kind: 'album' | 'single' | 'ep' | 'playlist' | 'mixtape';
+  explicit?: boolean;
 }
 
 export interface ArtistSummary {
@@ -235,6 +238,23 @@ export interface YoutubeImportReport {
 
 export interface YoutubeImport extends Playlist {
   report: YoutubeImportReport;
+}
+
+/** First and last play timestamps (ISO) of an import. */
+export interface ImportRange {
+  from: string | null;
+  to: string | null;
+}
+
+/** POST /api/import/spotify-history */
+export interface SpotifyHistoryImport {
+  playsImported: number;
+  playsSkippedShort: number;
+  skippedOther: number;
+  duplicates: number;
+  tracks: number;
+  artists: number;
+  range: ImportRange;
 }
 
 export interface SpotifyImportPreview {

@@ -5,6 +5,7 @@ import type { UnofficialTape } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Button } from '../../ui/Button';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
@@ -22,6 +23,7 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
   const desktop = useIsDesktop();
   const context: PlaybackContext = { kind: 'unofficial', label: tape.title, route: `/unofficial/${id}` };
   const empty = tape.tracks.length === 0;
+  const explicit = tape.tracks.some((t) => t.explicit === true);
   const playAll = () => usePlayerStore.getState().play(tape.tracks.slice(), 0, context);
   const shuffleAll = () => {
     const s = usePlayerStore.getState();
@@ -59,7 +61,10 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
           <Artwork src={tape.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
-            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{tape.title}</h1>
+            <h1 className="mt-1 text-display font-extrabold text-balance text-fg">
+              {tape.title}
+              {explicit && <ExplicitBadge explicit size="md" className="ml-3 align-middle" />}
+            </h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               <span className="font-semibold text-fg">{tape.artist}</span>
               {tape.year && (
@@ -76,6 +81,7 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
       ) : (
         <CollapsingHeader
           title={tape.title}
+          titleBadge={explicit ? <ExplicitBadge explicit size="md" /> : undefined}
           onBack={() => void navigate(-1)}
           artwork={<Artwork src={tape.artworkUrl} alt="" shape="lg" priority />}
         >
