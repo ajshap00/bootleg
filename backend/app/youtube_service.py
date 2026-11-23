@@ -352,6 +352,16 @@ def _merge(primary: list[Any], extra: list[Any], key) -> list[Any]:
     return primary + [x for x in extra if key(x) not in seen and not seen.add(key(x))]
 
 
+def _top_title(top: s.TopResult) -> str:
+    if top.type == "track" and top.track:
+        return top.track.title
+    if top.type == "album" and top.album:
+        return top.album.title
+    if top.type == "playlist" and top.playlist:
+        return top.playlist.title
+    return ""
+
+
 async def search(query: str) -> s.SearchResults:
     mixed, songs_raw, yt_raw, albums_raw, artists_raw = await asyncio.gather(
         _call("YT Music search failed", _ytm_search_blocking, query, None),
@@ -390,8 +400,9 @@ async def search(query: str) -> s.SearchResults:
         albums = _merge(albums, [a for a in (_album_summary(i) for i in albums_raw) if a], lambda a: a.browse_id)
     top = _top_result(mixed_items, songs)
     # Searching an artist's name should open with that artist, whatever YT Music ranked first.
-    match = next((a for a in artists if _norm(a.name) == _norm(query)), None)
-    if match and not (top and top.type == "artist"):
+    # Only when YT Music's own pick is not itself an exact title match ("halo" the song stays).
+    match = artists[0] if artists and _norm(artists[0].name) == _norm(query) else None
+    if match and not (top and (top.type == "artist" or _norm(_top_title(top)) == _norm(query))):
         top = s.TopResult(type="artist", artist=match)
     if top is None and artists and _norm(query) in _norm(artists[0].name):
         top = s.TopResult(type="artist", artist=artists[0])
