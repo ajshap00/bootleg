@@ -21,6 +21,11 @@ def upsert_track(session: Session, track: s.Track) -> None:
     if row is None:
         session.add(TrackRow(id=track.id, data=payload))
     elif row.data != payload:
+        # A client copy saved before `explicit` existed says false; keep the stored answer.
+        if not track.explicit and s.Track.model_validate_json(row.data).explicit:
+            payload = track.model_copy(update={"explicit": True}).model_dump_json(by_alias=True)
+            if row.data == payload:
+                return
         row.data = payload
         row.updated_at = utcnow()
         session.add(row)
