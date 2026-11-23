@@ -81,6 +81,21 @@ filters) and plain YouTube (`yt-dlp` `ytsearch20:`) concurrently.
 Cache search, artist, album responses in memory for 10 minutes. The artist page fetches the
 full album/singles lists (`get_artist_albums`) rather than the first ~10.
 
+### Speed contract (2026-11-22)
+- `GET /api/search?q=` answers from YT Music only (mixed, songs, albums, artists, videos), each
+  call time-boxed to 4 s; a call that fails or times out yields an empty section. `youtube` holds
+  the YT Music `videos` results (attributed cache-only). Fully successful responses are cached
+  10 min; responses with any failed/timed-out call are cached 30 s only.
+- `GET /api/search/youtube?q=` → `Track[]`: the plain-YouTube (yt-dlp) results, time-boxed 6 s,
+  attributed cache-only, cached like above. The client loads it after `/api/search` renders,
+  shows its own skeleton, and drops videoIds already shown in `songs`/`youtube`.
+- Stream resolve: the fast `visionos` client is time-boxed to 3 s, then the default clients run.
+  Resolved stream URLs are also stored in `ExternalCache` until 5 min before expiry, so they
+  survive restarts.
+- Client prefetch of upcoming tracks starts only after the current track fires `playing`.
+- Responses are gzip-compressed except `/api/stream/*` and `/api/img*`.
+- Lyrics for the current track are prefetched when it starts.
+
 ### Artist attribution for fan uploads (`backend/app/attribution.py`)
 Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when evidence allows.
 - Candidates, in order: the primary artist of a `"Artist - Title"` split (feat./ft./&/x/, removed);
