@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import youtube_service
+from . import artwork, youtube_service
 from .auth import current_user
 from .config import settings
 from .external_cache import delete_cache, read_cache, write_cache
@@ -382,11 +382,16 @@ async def _fetch_image(request: Request, url: str) -> httpx.Response:
 
 
 @router.get("/img")
-async def image_proxy(u: str, request: Request) -> Response:
+async def image_proxy(u: str, request: Request, s: int | None = None) -> Response:
     if not host_allowed(u):
         raise HTTPException(400, "image host not allowed")
     try:
-        resp = await _fetch_image(request, u)
+        # `s` rewrites within the same host family, so the allowlist verdict on `u` still holds.
+        tries = artwork.candidates(u, s)
+        for url in tries:
+            resp = await _fetch_image(request, url)
+            if resp.status_code != 404:
+                break
         if resp.status_code == 404 and _HI_RES_THUMB.search(u):
             # maxresdefault/hq720 do not exist for every upload; hqdefault always does.
             resp = await _fetch_image(request, _HI_RES_THUMB.sub("hqdefault.jpg", u.split("?")[0]))

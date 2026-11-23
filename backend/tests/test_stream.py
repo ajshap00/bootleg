@@ -475,3 +475,57 @@ def test_stream_and_img_never_gzipped_but_json_is(client, upstream, monkeypatch)
         client.post("/api/playlists", json={"name": f"{i}" + "P" * 150})
     j = client.get("/api/playlists", headers=gz)
     assert j.headers.get("content-encoding") == "gzip"
+
+
+# ------------------------------------------------------------------ image size hint
+
+from app import artwork  # noqa: E402
+
+_YT = "https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=x&rs=y"
+
+
+@pytest.mark.parametrize(
+    "url,size,first",
+    [
+        ("https://lh3.googleusercontent.com/a=w544-h544-l90-rj", 1080, "https://lh3.googleusercontent.com/a=w1080-h1080-l90-rj"),
+        ("https://lh3.googleusercontent.com/a=w544-h544-l90-rj", 99999, "https://lh3.googleusercontent.com/a=w1200-h1200-l90-rj"),
+        ("https://lh3.googleusercontent.com/a=w544-h544-l90-rj", 120, "https://lh3.googleusercontent.com/a=w120-h120-l90-rj"),
+        ("https://yt3.ggpht.com/a=s88-c-k", 480, "https://yt3.ggpht.com/a=s480-c-k"),
+        (_YT, 1080, "https://i.ytimg.com/vi/abc/maxresdefault.jpg"),
+        (_YT, 120, "https://i.ytimg.com/vi/abc/mqdefault.jpg"),
+        (_YT, 300, "https://i.ytimg.com/vi/abc/hqdefault.jpg"),
+        ("https://coverartarchive.org/release-group/r/front-250", 1080, "https://coverartarchive.org/release-group/r/front-1200"),
+        ("https://coverartarchive.org/release-group/r/front-250", 400, "https://coverartarchive.org/release-group/r/front-500"),
+        ("https://coverartarchive.org/release-group/r/front-250", 120, "https://coverartarchive.org/release-group/r/front-250"),
+        ("https://i1.sndcdn.com/artworks-x-large.jpg", 700, "https://i1.sndcdn.com/artworks-x-t500x500.jpg"),
+        ("https://i1.sndcdn.com/artworks-x-t300x300.jpg", 700, "https://i1.sndcdn.com/artworks-x-t500x500.jpg"),
+    ],
+)
+def test_artwork_rewrite(url, size, first):
+    out = artwork.candidates(url, size)
+    assert out[0] == first and out[-1] == url
+
+
+def test_artwork_ytimg_chain_and_passthrough():
+    assert [u.rsplit("/", 1)[1] for u in artwork.candidates(_YT, 1080)] == [
+        "maxresdefault.jpg", "hq720.jpg", "sddefault.jpg", "hqdefault.jpg", "hqdefault.jpg?sqp=x&rs=y",
+    ]
+    for url in ["https://lh3.googleusercontent.com/plain", "https://i.ytimg.com/vi/a/weird.jpg", "https://evil.com/a=w10-h10"]:
+        assert artwork.candidates(url, 1080) == [url]
+    assert artwork.candidates(_YT, None) == [_YT]
+
+
+def test_img_size_hint_fallback_and_allowlist(client, upstream):
+    seen = []
+
+    def img(request):
+        seen.append(str(request.url))
+        if "maxresdefault" in str(request.url) or "hq720" in str(request.url):
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"\xff\xd8x", headers={"content-type": "image/jpeg"})
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(img))
+    r = client.get("/api/img", params={"u": "https://i.ytimg.com/vi/x/hqdefault.jpg", "s": 1080})
+    assert r.status_code == 200 and seen[-1].endswith("/sddefault.jpg") and len(seen) == 3
+    assert client.get("/api/img", params={"u": "https://evil.com/a.jpg", "s": 1080}).status_code == 400
+    assert len(seen) == 3

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { motion } from 'motion/react';
 import { cn } from './cn';
@@ -29,9 +29,17 @@ export interface ArtworkProps {
 /** Srcs that have loaded once: remounted instances (recycled rows, remounts) show them instantly. */
 const loadedSrcs = new Set<string>();
 
+const BUCKETS = [120, 240, 480, 720, 1080];
+
+/** Round a device-pixel need up to a bucket, so a few variants cover every size and caches stay warm. */
+function bucketFor(cssPx: number): number {
+  const need = Math.ceil(cssPx * Math.min(window.devicePixelRatio || 1, 3));
+  return BUCKETS.find((b) => b >= need) ?? 1080;
+}
+
 /** Image in a reserved box: gradient placeholder, fades the image in when loaded. */
 export function Artwork({
-  src,
+  src: rawSrc,
   alt = '',
   shape = 'md',
   aspect = 1,
@@ -40,15 +48,26 @@ export function Artwork({
   style,
   priority,
 }: ArtworkProps) {
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(() => (src && loadedSrcs.has(src) ? src : null));
+  const boxRef = useRef<HTMLDivElement>(null);
+  // Fill-the-parent boxes are measured once, before paint, so the image is requested once at the right size.
+  const [measured, setMeasured] = useState(0);
+  useLayoutEffect(() => {
+    if (!size && boxRef.current) setMeasured(boxRef.current.offsetWidth || 480);
+  }, [size]);
+  const px = size ?? measured;
+  const sized = !!rawSrc && rawSrc.startsWith('/api/img') && !rawSrc.includes('&s=');
+  const src = !rawSrc ? null : !sized ? rawSrc : px > 0 ? `${rawSrc}&s=${bucketFor(px)}` : null;
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showImage = !!src && failedSrc !== src;
-  const loaded = !!src && loadedSrc === src;
-  // Cached at mount: paint at full opacity from frame 1, no fade.
-  const [instant] = useState(() => !!src && loadedSrcs.has(src));
+  const loaded = !!src && (loadedSrc === src || loadedSrcs.has(src));
+  // Cached when first requested: paint at full opacity from frame 1, no fade.
+  const [instant, setInstant] = useState<boolean | null>(null);
+  if (instant === null && src) setInstant(loadedSrcs.has(src));
 
   return (
     <motion.div
+      ref={boxRef}
       className={cn('relative shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
       style={{ aspectRatio: aspect, width: size, ...style }}
     >
