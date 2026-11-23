@@ -1,6 +1,7 @@
 import { api } from '../api/client';
 import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
+import { eqBeforePlay, registerEqElement } from './eq';
 import { setProgress, useProgress } from './progress';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
@@ -119,6 +120,7 @@ class Engine {
     on('seeking', (el) => el === this.el && this.clearEndTimer());
     on('ended', (el) => el === this.el && this.onEnded());
     on('error', (el) => this.onError(el));
+    registerEqElement(a);
     return a;
   }
 
@@ -254,6 +256,7 @@ class Engine {
 
   private play(el: HTMLAudioElement): void {
     const token = this.session.token;
+    eqBeforePlay();
     const p = el.play();
     p?.catch((err: unknown) => {
       if (!(err instanceof DOMException)) return;

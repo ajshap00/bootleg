@@ -1,4 +1,5 @@
 import { getEngine } from './engine';
+import { eqDebug } from './eq';
 import { startColorWatcher } from './color';
 import { startMediaSession } from './mediaSession';
 import { useProgress } from './progress';
@@ -21,6 +22,7 @@ export function initPlayer(): void {
       store: usePlayerStore,
       progress: useProgress,
       engine: getEngine(),
+      eq: eqDebug,
     };
   }
 }

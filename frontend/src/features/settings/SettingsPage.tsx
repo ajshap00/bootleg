@@ -10,6 +10,7 @@ import { useLogout, useMe } from '../auth';
 import { PageHeader } from '../library';
 import pkg from '../../../package.json';
 import { AdminSection } from './AdminSection';
+import { EqualizerSection } from './EqualizerSection';
 import { INSET_DIVIDER, Row, Section } from './Section';
 import { Slider } from './Slider';
 import { Toggle } from './Toggle';
@@ -93,6 +94,8 @@ export function SettingsPage() {
           <SleepTimerPicker />
         </div>
       </Section>
+
+      <EqualizerSection />
 
       {user?.isAdmin && <AdminSection />}
 

@@ -1,0 +1,278 @@
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+/**
+ * 10-band equalizer on Web Audio.
+ *
+ * Nothing here touches audio until the user turns the EQ on: no AudioContext exists before that.
+ * Once an element is routed through `createMediaElementSource` it cannot be un-routed, so "off"
+ * after that point means every gain at 0 dB (a transparent chain), not a removed graph.
+ * On iOS this routing can get the context suspended in the background, which is why the UI keeps
+ * the EQ behind an opt-in switch there.
+ */
+
+export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+export const EQ_BANDS = EQ_FREQUENCIES.length;
+export const EQ_MIN_DB = -12;
+export const EQ_MAX_DB = 12;
+const PEAK_Q = 1.0;
+/** Time constant for gain ramps: short enough to feel live, long enough to avoid zipper noise. */
+const RAMP_S = 0.015;
+/** Share of the curve's peak boost taken back by the preamp, to keep loud masters from clipping. */
+const PREAMP_SHARE = 0.7;
+/** Sample rate for the drawn curve; the real context's rate only moves the top octave slightly. */
+const CURVE_RATE = 48000;
+
+export const EQ_PRESETS = {
+  flat: { label: 'Flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  bassBoost: { label: 'Bass Boost', gains: [6, 5, 4, 2.5, 1, 0, 0, 0, 0, 0] },
+  bassReducer: { label: 'Bass Reducer', gains: [-6, -5, -4, -2.5, -1, 0, 0, 0, 0, 0] },
+  trebleBoost: { label: 'Treble Boost', gains: [0, 0, 0, 0, 0, 1, 2.5, 4, 5, 6] },
+  vocal: { label: 'Vocal', gains: [-2, -2, -1, 0, 2, 3.5, 3.5, 2, 0, -1] },
+  rock: { label: 'Rock', gains: [4, 3, 2, 0, -1, -1, 0, 2, 3, 4] },
+  hipHop: { label: 'Hip-Hop', gains: [5, 4, 1.5, 3, -1, -1, 1, -0.5, 1.5, 2.5] },
+  electronic: { label: 'Electronic', gains: [4.5, 4, 1, 0, -2, 1.5, 1, 1.5, 4, 5] },
+  acoustic: { label: 'Acoustic', gains: [4, 3.5, 2.5, 1, 1.5, 1.5, 3, 3.5, 3, 2] },
+  loudness: { label: 'Loudness', gains: [6, 4, 0, 0, -2, 0, -1, -1, 5, 3] },
+} as const satisfies Record<string, { label: string; gains: readonly number[] }>;
+
+export type EqPresetId = keyof typeof EQ_PRESETS;
+export type EqSelection = EqPresetId | 'custom';
+
+const FLAT: number[] = [...EQ_PRESETS.flat.gains];
+
+/** iPhone, iPod and iPad, including iPadOS reporting a desktop Mac user agent. */
+export function isIOS(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+// ----- settings store (per device) -----
+
+interface EqState {
+  /** On iOS this is the "Experimental" switch. */
+  enabled: boolean;
+  selection: EqSelection;
+  gains: number[];
+  /** Last hand-edited curve, restored when "Custom" is picked again. */
+  custom: number[];
+  setEnabled: (on: boolean) => void;
+  select: (selection: EqSelection) => void;
+  setBand: (index: number, db: number) => void;
+  reset: () => void;
+}
+
+const clampDb = (db: number) => Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, db));
+
+export const useEq = create<EqState>()(
+  persist(
+    (set, get) => ({
+      enabled: false,
+      selection: 'flat',
+      gains: FLAT,
+      custom: FLAT,
+      setEnabled: (enabled) => set({ enabled }),
+      select: (selection) =>
+        set({ selection, gains: selection === 'custom' ? get().custom : [...EQ_PRESETS[selection].gains] }),
+      setBand: (index, db) => {
+        const gains = get().gains.slice();
+        gains[index] = clampDb(db);
+        set({ gains, custom: gains, selection: 'custom' });
+      },
+      reset: () => set({ selection: 'flat', gains: FLAT }),
+    }),
+    {
+      name: 'bootleg-eq',
+      version: 1,
+      partialize: (s) => ({ enabled: s.enabled, selection: s.selection, gains: s.gains, custom: s.custom }),
+    },
+  ),
+);
+
+// ----- frequency response (analytic, matches BiquadFilterNode's formulas) -----
+
+type BandType = 'lowshelf' | 'peaking' | 'highshelf';
+const bandType = (i: number): BandType => (i === 0 ? 'lowshelf' : i === EQ_BANDS - 1 ? 'highshelf' : 'peaking');
+
+interface Coeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a0: number;
+  a1: number;
+  a2: number;
+}
+
+/** Web Audio spec (Audio EQ Cookbook) coefficients; shelves use slope S = 1 as the spec does. */
+function coefficients(type: BandType, freq: number, gainDb: number): Coeffs {
+  const A = 10 ** (gainDb / 40);
+  const w0 = (2 * Math.PI * freq) / CURVE_RATE;
+  const cos = Math.cos(w0);
+  const sin = Math.sin(w0);
+  if (type === 'peaking') {
+    const alpha = sin / (2 * PEAK_Q);
+    return { b0: 1 + alpha * A, b1: -2 * cos, b2: 1 - alpha * A, a0: 1 + alpha / A, a1: -2 * cos, a2: 1 - alpha / A };
+  }
+  const k = 2 * Math.sqrt(A) * (sin / Math.SQRT2);
+  if (type === 'lowshelf') {
+    return {
+      b0: A * (A + 1 - (A - 1) * cos + k),
+      b1: 2 * A * (A - 1 - (A + 1) * cos),
+      b2: A * (A + 1 - (A - 1) * cos - k),
+      a0: A + 1 + (A - 1) * cos + k,
+      a1: -2 * (A - 1 + (A + 1) * cos),
+      a2: A + 1 + (A - 1) * cos - k,
+    };
+  }
+  return {
+    b0: A * (A + 1 + (A - 1) * cos + k),
+    b1: -2 * A * (A - 1 + (A + 1) * cos),
+    b2: A * (A + 1 + (A - 1) * cos - k),
+    a0: A + 1 - (A - 1) * cos + k,
+    a1: 2 * (A - 1 - (A + 1) * cos),
+    a2: A + 1 - (A - 1) * cos - k,
+  };
+}
+
+function magnitudeDb(c: Coeffs, freq: number): number {
+  const w = (2 * Math.PI * freq) / CURVE_RATE;
+  const c1 = Math.cos(w);
+  const s1 = Math.sin(w);
+  const c2 = Math.cos(2 * w);
+  const s2 = Math.sin(2 * w);
+  const nr = c.b0 + c.b1 * c1 + c.b2 * c2;
+  const ni = -(c.b1 * s1 + c.b2 * s2);
+  const dr = c.a0 + c.a1 * c1 + c.a2 * c2;
+  const di = -(c.a1 * s1 + c.a2 * s2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+/** Combined response in dB at each of `freqs`. */
+export function responseDb(gains: readonly number[], freqs: readonly number[]): number[] {
+  const bands = EQ_FREQUENCIES.map((f, i) => {
+    const g = gains[i] ?? 0;
+    return g === 0 ? null : coefficients(bandType(i), f, g);
+  });
+  return freqs.map((f) => bands.reduce((sum, c) => (c ? sum + magnitudeDb(c, f) : sum), 0));
+}
+
+/** Log-spaced frequencies from `lo` to `hi`. */
+export function logFrequencies(lo: number, hi: number, count: number): number[] {
+  return Array.from({ length: count }, (_, i) => lo * (hi / lo) ** (i / (count - 1)));
+}
+
+const PEAK_PROBE = logFrequencies(20, 20000, 96);
+
+/** Automatic preamp in dB: pulls back most of the curve's highest boost. Never boosts. */
+export function preampDb(gains: readonly number[]): number {
+  const peak = Math.max(0, ...responseDb(gains, PEAK_PROBE));
+  return peak === 0 ? 0 : -peak * PREAMP_SHARE;
+}
+
+// ----- Web Audio graph -----
+
+interface Graph {
+  ctx: AudioContext;
+  /** Summing bus: every captured element connects here (fan-in sums, stereo intact). */
+  input: GainNode;
+  filters: BiquadFilterNode[];
+  preamp: GainNode;
+}
+
+let graph: Graph | null = null;
+/** Every media element the engine owns, captured or not. */
+const elements = new Set<HTMLAudioElement>();
+const captured = new WeakSet<HTMLAudioElement>();
+
+function capture(g: Graph, el: HTMLAudioElement): void {
+  if (captured.has(el)) return;
+  try {
+    g.ctx.createMediaElementSource(el).connect(g.input);
+    captured.add(el);
+  } catch {
+    /* already captured elsewhere or unsupported: the element keeps playing directly */
+  }
+}
+
+const anyPlaying = () => [...elements].some((el) => !el.paused);
+
+function resume(): void {
+  if (graph && graph.ctx.state !== 'running') graph.ctx.resume().catch(() => undefined);
+}
+
+function applyGains(): void {
+  if (!graph) return;
+  const { enabled, gains } = useEq.getState();
+  const target = enabled ? gains : FLAT;
+  const now = graph.ctx.currentTime;
+  graph.filters.forEach((f, i) => f.gain.setTargetAtTime(target[i] ?? 0, now, RAMP_S));
+  graph.preamp.gain.setTargetAtTime(10 ** (preampDb(target) / 20), now, RAMP_S);
+}
+
+function buildGraph(): Graph | null {
+  const Ctor =
+    window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  const ctx = new Ctor({ latencyHint: 'playback' });
+  const filters = EQ_FREQUENCIES.map((freq, i) => {
+    const f = ctx.createBiquadFilter();
+    f.type = bandType(i);
+    f.frequency.value = freq;
+    f.Q.value = PEAK_Q;
+    f.gain.value = 0;
+    return f;
+  });
+  const input = ctx.createGain();
+  const preamp = ctx.createGain();
+  filters.reduce<AudioNode>((prev, f) => prev.connect(f), input).connect(preamp);
+  preamp.connect(ctx.destination);
+  const g: Graph = { ctx, input, filters, preamp };
+  // iOS and Chrome suspend or interrupt the context (backgrounding, calls, autoplay policy).
+  ctx.addEventListener('statechange', () => {
+    if (ctx.state !== 'running' && anyPlaying()) resume();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && anyPlaying()) resume();
+  });
+  graph = g;
+  for (const el of elements) capture(g, el);
+  applyGains();
+  return g;
+}
+
+/** Engine hook: every media element is announced here when created. */
+export function registerEqElement(el: HTMLAudioElement): void {
+  elements.add(el);
+  if (graph) capture(graph, el);
+}
+
+/**
+ * Engine hook, called right before `el.play()` (inside the user gesture when there is one).
+ * Builds the graph on the first play after a reload with the EQ on, and keeps the context running:
+ * a captured element plays silence while its context is suspended.
+ */
+export function eqBeforePlay(): void {
+  if (!graph && useEq.getState().enabled) buildGraph();
+  resume();
+}
+
+useEq.subscribe((s, p) => {
+  if (s.enabled && !p.enabled) {
+    // Turned on from the Settings switch: a user gesture, so the context may start now.
+    if (!graph) buildGraph();
+    resume();
+  }
+  if (s.enabled !== p.enabled || s.gains !== p.gains) applyGains();
+});
+
+/** Dev-only diagnostics for tests. */
+export function eqDebug() {
+  return {
+    graph,
+    state: graph?.ctx.state ?? null,
+    gains: graph?.filters.map((f) => f.gain.value) ?? null,
+    preamp: graph?.preamp.gain.value ?? null,
+    elements: elements.size,
+    captured: [...elements].filter((el) => captured.has(el)).length,
+  };
+}
