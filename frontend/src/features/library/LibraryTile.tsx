@@ -23,9 +23,11 @@ export interface LibraryTileProps {
   round?: boolean;
   /** Optimistic item without a server id yet: shown but not tappable. */
   pending?: boolean;
+  /** Small mark before the subtitle, e.g. the downloaded icon. */
+  badge?: ReactNode;
 }
 
-function Tile({ to, title, subtitle, view, art, round, pending }: LibraryTileProps) {
+function Tile({ to, title, subtitle, view, art, round, pending, badge }: LibraryTileProps) {
   const PressableLink = pending ? PendingBox : Link;
   if (view === 'list') {
     return (
@@ -33,7 +35,13 @@ function Tile({ to, title, subtitle, view, art, round, pending }: LibraryTilePro
         <div className={cn('size-14 shrink-0 overflow-hidden', round ? 'rounded-full' : 'rounded-xs')}>{art}</div>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="truncate text-body font-semibold text-fg">{title}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            {badge}
+            <span className={cn('flex w-full min-w-0 items-center gap-1.5', round && 'justify-center')}>
+          {badge}
           <span className="truncate text-caption text-fg-2">{subtitle}</span>
+        </span>
+          </span>
         </div>
       </PressableLink>
     );

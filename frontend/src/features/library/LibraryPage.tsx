@@ -22,6 +22,8 @@ import { LibraryTile, LibraryListSkeleton, GRID } from './LibraryTile';
 import type { LibraryView } from './LibraryTile';
 import { LikedArt } from './LikedArt';
 import { PlaylistArt } from './PlaylistArt';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
+import { collectionKey } from '../downloads/store';
 import { albumLinks, albumSubtitle } from './albumLinks';
 import { pluralSongs } from './format';
 
@@ -163,6 +165,7 @@ function renderItem(item: Item, view: LibraryView) {
           pending={p.id < 0}
           title={p.name}
           subtitle={`Playlist · ${pluralSongs(p.trackCount)}`}
+          badge={<CollectionDownloadedMark downloadKey={collectionKey('playlist', String(p.id))} />}
           art={<PlaylistArt playlist={p} shape="none" />}
         />
       );
@@ -177,6 +180,7 @@ function renderItem(item: Item, view: LibraryView) {
           to={to}
           title={a.title}
           subtitle={albumSubtitle(a)}
+          badge={<CollectionDownloadedMark downloadKey={collectionKey('album', a.browseId)} />}
           art={<Artwork src={a.artworkUrl} shape="none" />}
         />
       );

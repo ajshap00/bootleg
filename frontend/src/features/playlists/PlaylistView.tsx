@@ -32,6 +32,8 @@ import { matchesTrack, queryWords } from '../tracks/filter';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
 import { DownloadButton } from '../downloads';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
+import { collectionKey } from '../downloads/store';
 import { SortButton } from '../sort/SortButton';
 import { CUSTOM, sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
@@ -241,7 +243,10 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
                 </button>
               </h1>
             )}
-            <p className="mt-1 text-body text-fg-2">{subtitle}</p>
+            <p className="mt-1 flex items-center gap-1.5 text-body text-fg-2">
+              <CollectionDownloadedMark downloadKey={collectionKey('playlist', String(id))} />
+              {subtitle}
+            </p>
             {actions}
           </div>
         </header>
@@ -252,7 +257,10 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           artwork={<Mosaic urls={urls} shape="lg" iconSize={56} />}
         >
           <div className="flex flex-col items-center">
-            <p className="text-caption text-fg-2">{subtitle}</p>
+            <p className="flex items-center gap-1.5 text-caption text-fg-2">
+              <CollectionDownloadedMark downloadKey={collectionKey('playlist', String(id))} />
+              {subtitle}
+            </p>
             {actions}
           </div>
         </CollapsingHeader>
