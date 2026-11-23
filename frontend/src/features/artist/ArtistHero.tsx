@@ -71,7 +71,6 @@ export function ArtistHero({
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 pb-5 lg:px-8">
         <Artwork
-          layoutId={`art-artist-${artist.browseId}`}
           src={artist.artworkUrl}
           alt=""
           shape="full"

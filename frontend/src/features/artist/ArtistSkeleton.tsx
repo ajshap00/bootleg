@@ -10,7 +10,6 @@ export function ArtistSkeleton({ browseId, artworkUrl }: { browseId?: string; ar
           {browseId ? (
             <Artwork
               src={artworkUrl}
-              layoutId={`art-artist-${browseId}`}
               alt=""
               shape="full"
               className="size-24 lg:size-40"

@@ -33,7 +33,6 @@ interface QuickPick {
   title: string;
   artworkUrl?: string | null;
   to?: string;
-  layoutId?: string;
   track: Track;
 }
 
@@ -47,7 +46,7 @@ function quickPicks(tracks: Track[]): QuickPick[] {
     seen.add(key);
     out.push(
       t.albumId
-        ? { key, title: t.album ?? t.title, artworkUrl: t.artworkUrl, to: `/album/${t.albumId}`, layoutId: `art-album-${t.albumId}`, track: t }
+        ? { key, title: t.album ?? t.title, artworkUrl: t.artworkUrl, to: `/album/${t.albumId}`, track: t }
         : { key, title: t.title, artworkUrl: t.artworkUrl, track: t },
     );
     if (out.length === QUICK_COUNT) break;
@@ -76,7 +75,7 @@ function QuickTile({ pick, tracks }: { pick: QuickPick; tracks: Track[] }) {
   });
   const inner = (
     <>
-      <Artwork src={pick.artworkUrl} layoutId={pick.layoutId} shape="none" size={56} className="size-14" />
+      <Artwork src={pick.artworkUrl} shape="none" size={56} className="size-14" />
       <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{pick.title}</span>
     </>
   );

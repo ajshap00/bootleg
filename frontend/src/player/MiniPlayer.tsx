@@ -48,7 +48,7 @@ export function MiniPlayer() {
             onClick={() => useNowPlayingUi.getState().setOpen(true)}
             className="absolute inset-0 rounded-sm"
           />
-          <Artwork src={track.artworkUrl} shape="sm" size={40} layoutId="art-nowplaying" priority className="pointer-events-none" />
+          <Artwork src={track.artworkUrl} shape="sm" size={40} priority className="pointer-events-none" />
           <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
             <TrackTitleLink track={track} className="pointer-events-auto text-body font-semibold text-fg" />
             <TrackArtistLink track={track} className="pointer-events-auto text-caption text-fg-2" />

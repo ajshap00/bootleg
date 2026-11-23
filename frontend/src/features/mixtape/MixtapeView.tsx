@@ -14,7 +14,6 @@ import { toast } from '../../ui/toast';
 import { formatTotalDuration } from '../album/format';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { TrackList } from '../tracks';
-import { AfterMorph } from '../../ui/Skeleton';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
 
@@ -28,10 +27,9 @@ const SOURCE_BADGE: Record<Mixtape['source'], string> = {
 export interface MixtapeViewProps {
   mixtape: Mixtape;
   route: string;
-  layoutId: string;
 }
 
-export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
+export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const tint = useArtworkTint(mixtape.artworkUrl);
@@ -105,7 +103,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
   );
 
   const artist = <span className="inline-flex min-h-11 items-center font-semibold text-fg">{mixtape.artist}</span>;
-  const art = <Artwork src={mixtape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority />;
+  const art = <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority />;
 
   return (
     <div className="pb-8">
@@ -114,7 +112,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
           className="flex items-end gap-8 px-8 pt-12 pb-8"
           style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
         >
-          <Artwork src={mixtape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
             <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{mixtape.title}</h1>
@@ -159,9 +157,7 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
           }
         />
       ) : (
-        <AfterMorph rows={tracks.length}>
           <TrackList tracks={tracks} context={context} numbered className="px-1 lg:px-5" />
-        </AfterMorph>
       )}
 
       <TracklistEditor

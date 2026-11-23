@@ -30,7 +30,7 @@ export function PlayerBar() {
               onClick={() => useNowPlayingUi.getState().setOpen(true)}
               className="shrink-0"
             >
-              <Artwork src={track.artworkUrl} shape="sm" size={56} layoutId="art-nowplaying" priority />
+              <Artwork src={track.artworkUrl} shape="sm" size={56} priority />
             </Pressable>
             <div className="flex min-w-0 flex-col items-start">
               <TrackTitleLink track={track} closeOverlay className="text-body font-semibold text-fg" />

@@ -16,7 +16,7 @@ function ArtistCardImpl({ artist, className }: { artist: ArtistSummary; classNam
       state={{ art: artist.artworkUrl }}
       className={cn('flex w-full min-w-0 flex-col items-center gap-3 rounded-md text-center', className)}
     >
-      <Artwork src={artist.artworkUrl} alt="" layoutId={`art-artist-${artist.browseId}`} shape="full" className="w-full" />
+      <Artwork src={artist.artworkUrl} alt="" shape="full" className="w-full" />
       <div className="flex w-full min-w-0 flex-col gap-0.5">
         <span className="truncate text-body font-semibold text-fg">{artist.name}</span>
         <span className="truncate text-caption text-fg-2">{artist.subscribers ?? 'Artist'}</span>

@@ -1,19 +1,13 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { useLocation, useNavigationType } from 'react-router';
-import { noteNavigation, pageVariants } from '../design/motion';
+import { useLocation } from 'react-router';
+import { pageVariants } from '../design/motion';
 import { ScrollRestorer } from './ScrollRestorer';
 
 /**
- * Route wrapper. Deliberately applies no opacity or transform: shared-element
- * artwork (layoutId) lives inside pages and must not sit under a faded parent.
- * Also restores/resets window scroll.
+ * Route wrapper. Applies no opacity or transform. Restores/resets window scroll.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
-  const { key } = useLocation();
-  const pop = useNavigationType() === 'POP';
-  // During render, so the page below sees this navigation's start time on its first render.
-  noteNavigation(key, pop);
   return (
     <>
       {children}
@@ -25,8 +19,7 @@ export function PageTransition({ children }: { children: ReactNode }) {
 }
 
 /**
- * Opacity-only fade-in for the non-shared parts of a page. Re-keys on route
- * change. Never wrap artwork that carries a layoutId in this.
+ * Opacity-only fade-in for page content. Re-keys on route change.
  */
 export function PageSection({ children, className }: { children: ReactNode; className?: string }) {
   const { pathname } = useLocation();

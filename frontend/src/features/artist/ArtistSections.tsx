@@ -70,7 +70,6 @@ function UnofficialCard({ release }: { release: UnofficialRelease }) {
       <Artwork
         src={release.artworkUrl}
         alt=""
-        layoutId={`art-unofficial-${release.id}`}
         shape="md"
       />
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -126,7 +125,6 @@ export function FromYouTube({
             <TrackRow
               track={t}
               className="min-w-0 flex-1"
-              artLayoutId={t.labels.includes("mixtape") ? `art-mixtape-${t.parentVideoId ?? t.videoId}` : undefined}
               onPlay={() =>
                 usePlayerStore.getState().play(tracks.slice(), i, context)
               }

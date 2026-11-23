@@ -113,9 +113,7 @@ features/
 
 ### Shared-element transitions
 
-`layoutId` naming: `art-album-<browseId>`, `art-playlist-<id>`, `art-artist-<browseId>`,
-`art-mixtape-<videoId>`, `art-ytplaylist-<browseId|playlistId>` (YouTube playlists, search + `/ytplaylist/:id`), and `art-nowplaying` between MiniPlayer and NowPlaying. Wrap the
-shell in one `LayoutGroup`.
+Shared-element artwork morphs (cards to detail pages, mini player to Now Playing) were removed by owner decision (2026-11-22). Only UI indicator `layoutId`s remain: `sidebar-active`, `stats-range-pill`, `right-panel-tab`, `tab-indicator`.
 
 ## Phase ownership (parallel builders must stay inside their files)
 

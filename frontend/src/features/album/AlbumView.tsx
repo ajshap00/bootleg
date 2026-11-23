@@ -9,7 +9,6 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
-import { AfterMorph } from '../../ui/Skeleton';
 import { formatTotalDuration, pluralSongs } from './format';
 import { MoreSheet } from './MoreSheet';
 import { useArtworkTint } from './useArtworkTint';
@@ -28,13 +27,11 @@ export interface AlbumViewProps {
   page: AlbumPage;
   /** Route of this page, stored in the playback context. */
   route: string;
-  /** Shared-element id; must match the card that navigated here. */
-  layoutId: string;
   onSave?: () => void;
   saved?: boolean;
 }
 
-export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewProps) {
+export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const [more, setMore] = useState(false);
@@ -96,7 +93,7 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
           className="flex items-end gap-8 px-8 pt-12 pb-8"
           style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
         >
-          <Artwork src={page.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <Artwork src={page.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">{KIND_LABEL[page.kind]}</p>
             <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{page.title}</h1>
@@ -114,7 +111,7 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
             title={page.title}
             subtitle={undefined}
             onBack={() => void navigate(-1)}
-            artwork={<Artwork src={page.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority />}
+            artwork={<Artwork src={page.artworkUrl} alt="" shape="lg" priority />}
           >
             <div className="flex flex-col items-center">
               <div>{artist}</div>
@@ -140,7 +137,6 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
       )}
 
       {/* Mounted after the header so the shared-element morph is not blocked by the rows. */}
-      <AfterMorph rows={page.tracks.length}>
         <TrackList
           tracks={page.tracks}
           context={context}
@@ -148,7 +144,6 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
           hideLabels={numbered ? OFFICIAL_ONLY : undefined}
           className="px-1 lg:px-5"
         />
-      </AfterMorph>
       <MoreSheet page={page} open={more} onClose={() => setMore(false)} />
     </div>
   );

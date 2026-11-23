@@ -14,7 +14,6 @@ interface View {
   art?: string | null;
   round: boolean;
   to?: string;
-  layoutId?: string;
 }
 
 function describe(top: TopResult): View {
@@ -28,12 +27,11 @@ function describe(top: TopResult): View {
         art: top.album.artworkUrl,
         round: false,
         to: top.album.kind === 'playlist' ? `/ytplaylist/${top.album.browseId}` : `/album/${top.album.browseId}`,
-        layoutId: top.album.kind === 'playlist' ? `art-ytplaylist-${top.album.browseId}` : `art-album-${top.album.browseId}`,
       };
     case 'artist':
-      return { title: top.artist.name, subtitle: `Artist${top.artist.subscribers ? ` · ${top.artist.subscribers}` : ''}`, art: top.artist.artworkUrl, round: true, to: `/artist/${top.artist.browseId}`, layoutId: `art-artist-${top.artist.browseId}` };
+      return { title: top.artist.name, subtitle: `Artist${top.artist.subscribers ? ` · ${top.artist.subscribers}` : ''}`, art: top.artist.artworkUrl, round: true, to: `/artist/${top.artist.browseId}` };
     case 'playlist':
-      return { title: top.playlist.title, subtitle: `Playlist${top.playlist.author ? ` · ${top.playlist.author}` : ''}`, art: top.playlist.artworkUrl, round: false, to: `/ytplaylist/${top.playlist.playlistId}`, layoutId: `art-ytplaylist-${top.playlist.playlistId}` };
+      return { title: top.playlist.title, subtitle: `Playlist${top.playlist.author ? ` · ${top.playlist.author}` : ''}`, art: top.playlist.artworkUrl, round: false, to: `/ytplaylist/${top.playlist.playlistId}` };
   }
 }
 
@@ -56,7 +54,7 @@ export function TopResultCard({ top, context, onInteract }: { top: TopResult; co
         aria-label={top.type === 'track' ? `Play ${v.title}` : `Open ${v.title}`}
         className="relative flex w-full items-center gap-4 rounded-lg bg-surface p-4 text-left transition-colors hover:bg-surface-high lg:gap-5 lg:p-5"
       >
-        <Artwork src={v.art} alt="" layoutId={v.layoutId} shape={v.round ? 'full' : 'md'} size={96} />
+        <Artwork src={v.art} alt="" shape={v.round ? 'full' : 'md'} size={96} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-title font-extrabold text-fg">{v.title}</span>
           <span className="mt-1 flex items-center gap-1.5">

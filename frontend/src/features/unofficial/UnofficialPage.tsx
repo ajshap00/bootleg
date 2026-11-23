@@ -12,12 +12,11 @@ import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
-import { AfterMorph } from '../../ui/Skeleton';
 import { UnofficialSkeleton } from './UnofficialSkeleton';
 
 const CAPTION = 'Unofficial · pieced together from YouTube';
 
-function Assembled({ tape, id, layoutId }: { tape: UnofficialTape; id: string; layoutId: string }) {
+function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const context: PlaybackContext = { kind: 'unofficial', label: tape.title, route: `/unofficial/${id}` };
@@ -43,7 +42,7 @@ function Assembled({ tape, id, layoutId }: { tape: UnofficialTape; id: string; l
     <div>
       {desktop ? (
         <header className="flex items-end gap-8 px-8 pt-12 pb-8">
-          <Artwork src={tape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
+          <Artwork src={tape.artworkUrl} alt="" shape="lg" priority className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mixtape</p>
             <h1 className="mt-1 text-display font-extrabold text-balance text-fg">{tape.title}</h1>
@@ -64,7 +63,7 @@ function Assembled({ tape, id, layoutId }: { tape: UnofficialTape; id: string; l
         <CollapsingHeader
           title={tape.title}
           onBack={() => void navigate(-1)}
-          artwork={<Artwork src={tape.artworkUrl} alt="" layoutId={layoutId} shape="lg" priority />}
+          artwork={<Artwork src={tape.artworkUrl} alt="" shape="lg" priority />}
         >
           <div className="flex flex-col items-center">
             <span className="inline-flex min-h-11 items-center font-semibold text-fg">{tape.artist}</span>
@@ -75,9 +74,7 @@ function Assembled({ tape, id, layoutId }: { tape: UnofficialTape; id: string; l
         </CollapsingHeader>
       )}
 
-      <AfterMorph rows={tape.tracks.length}>
         <TrackList tracks={tape.tracks} context={context} numbered className="px-1 lg:px-5" />
-      </AfterMorph>
 
       {tape.missing.length > 0 && (
         <section className="flex flex-col gap-1 px-4 pt-6 pb-8 lg:px-8">
@@ -101,7 +98,6 @@ export function UnofficialPage() {
   const q = useUnofficialTape(id);
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
-  const layoutId = `art-unofficial-${id ?? ''}`;
   const tape = q.data;
 
   useEffect(() => {
@@ -111,7 +107,7 @@ export function UnofficialPage() {
 
   if (q.isError) return <ErrorState title="Couldn't load this tape" error={q.error} onRetry={() => void q.refetch()} />;
   if (!tape || tape.status === 'streaming' || tape.status === 'video') {
-    return <UnofficialSkeleton layoutId={layoutId} artworkUrl={art} />;
+    return <UnofficialSkeleton artworkUrl={art} />;
   }
   if (tape.status === 'not_found') {
     const search = `${tape.artist} ${tape.title}`.trim();
@@ -128,5 +124,5 @@ export function UnofficialPage() {
       />
     );
   }
-  return <Assembled key={tape.id} tape={tape} id={id ?? tape.id} layoutId={layoutId} />;
+  return <Assembled key={tape.id} tape={tape} id={id ?? tape.id} />;
 }

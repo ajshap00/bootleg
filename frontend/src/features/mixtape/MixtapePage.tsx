@@ -8,8 +8,7 @@ import { MixtapeView } from './MixtapeView';
 export function MixtapePage() {
   const { videoId } = useParams<{ videoId: string }>();
   const q = useMixtape(videoId);
-  const layoutId = `art-mixtape-${videoId ?? ''}`;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  if (!q.data) return <MixtapeSkeleton layoutId={layoutId} />;
-  return <MixtapeView key={q.data.videoId} mixtape={q.data} route={`/mixtape/${q.data.videoId}`} layoutId={layoutId} />;
+  if (!q.data) return <MixtapeSkeleton />;
+  return <MixtapeView key={q.data.videoId} mixtape={q.data} route={`/mixtape/${q.data.videoId}`} />;
 }

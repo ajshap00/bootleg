@@ -1,6 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { fadeFast, useAfterMorph } from '../design/motion';
+import type { CSSProperties } from 'react';
 import { Artwork } from './Artwork';
 import { cn } from './cn';
 
@@ -54,42 +52,6 @@ export function SkeletonCard({ round }: { round?: boolean }) {
         <Skeleton className="h-3.5 w-4/5" />
         <Skeleton className="h-3 w-3/5" />
       </div>
-    </div>
-  );
-}
-
-/** Row height of TrackList / playlist rows (their VirtualList estimate). */
-const LIST_ROW_H = 64;
-
-/**
- * List held back until the page's shared-artwork morph lands (see
- * `useAfterMorph`). The full list height is reserved up front, so nothing
- * below jumps and back-navigation scroll restores; skeleton rows cross-fade
- * out over the list as it fades in.
- */
-export function AfterMorph({ rows, children }: { rows: number; children: ReactNode }) {
-  const ready = useAfterMorph();
-  return (
-    <div className="relative" style={ready ? undefined : { minHeight: rows * LIST_ROW_H }}>
-      {ready && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fadeFast }}>
-          {children}
-        </motion.div>
-      )}
-      <AnimatePresence initial={false}>
-        {!ready && (
-          <motion.div
-            key="skeleton"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0"
-            exit={{ opacity: 0, transition: fadeFast }}
-          >
-            {Array.from({ length: Math.min(rows, 8) }, (_, i) => (
-              <SkeletonTrackRow key={i} />
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

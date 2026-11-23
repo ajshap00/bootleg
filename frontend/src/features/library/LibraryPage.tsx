@@ -166,7 +166,7 @@ function renderItem(item: Item, view: LibraryView) {
     }
     case 'album': {
       const a = item.data;
-      const { to, layoutId } = albumLinks(a);
+      const { to } = albumLinks(a);
       return (
         <LibraryTile
           key={item.key}
@@ -174,7 +174,7 @@ function renderItem(item: Item, view: LibraryView) {
           to={to}
           title={a.title}
           subtitle={albumSubtitle(a)}
-          art={<Artwork src={a.artworkUrl} layoutId={layoutId} shape="none" />}
+          art={<Artwork src={a.artworkUrl} shape="none" />}
         />
       );
     }
@@ -188,7 +188,7 @@ function renderItem(item: Item, view: LibraryView) {
           to={`/artist/${a.browseId}`}
           title={a.name}
           subtitle="Artist"
-          art={<Artwork src={a.artworkUrl} layoutId={`art-artist-${a.browseId}`} shape="none" />}
+          art={<Artwork src={a.artworkUrl} shape="none" />}
         />
       );
     }

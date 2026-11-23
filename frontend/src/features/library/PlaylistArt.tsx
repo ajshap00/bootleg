@@ -1,4 +1,3 @@
-import { motion } from 'motion/react';
 import type { PlaylistSummary } from '../../api/types';
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
@@ -8,7 +7,7 @@ type Shape = 'none' | 'sm' | 'md';
 
 const radius: Record<Shape, string> = { none: 'rounded-none', sm: 'rounded-xs', md: 'rounded-md' };
 
-/** Custom cover, 2x2 mosaic, single image or a note placeholder. Carries the `art-playlist-<id>` shared element. */
+/** Custom cover, 2x2 mosaic, single image or a note placeholder. */
 export function PlaylistArt({
   playlist,
   shape = 'md',
@@ -19,13 +18,11 @@ export function PlaylistArt({
   className?: string;
 }) {
   const { coverUrl, mosaic } = playlist;
-  const layoutId = playlist.id > 0 ? `art-playlist-${playlist.id}` : undefined;
   const cells = mosaic.length >= 4 ? mosaic.slice(0, 4) : null;
   const single = coverUrl ?? mosaic[0] ?? null;
 
   return (
-    <motion.div
-      layoutId={layoutId}
+    <div
       className={cn('relative aspect-square w-full shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
     >
       {!coverUrl && cells ? (
@@ -41,6 +38,6 @@ export function PlaylistArt({
           <Icon name="queue" size={shape === 'sm' ? 22 : 36} />
         </div>
       )}
-    </motion.div>
+    </div>
   );
 }

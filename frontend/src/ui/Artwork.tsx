@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { motion } from 'motion/react';
-import { springs } from '../design/motion';
 import { cn } from './cn';
 
 type Shape = 'md' | 'lg' | 'sm' | 'full' | 'none';
@@ -20,8 +19,6 @@ export interface ArtworkProps {
   shape?: Shape;
   /** width / height. Reserved before the image loads, so no layout shift. */
   aspect?: number;
-  /** Shared-element id, e.g. `art-album-<browseId>`. */
-  layoutId?: string;
   /** Fixed pixel width; omit to fill the parent. */
   size?: number;
   className?: string;
@@ -29,7 +26,7 @@ export interface ArtworkProps {
   priority?: boolean;
 }
 
-/** Srcs that have loaded once: remounted instances (layoutId targets, recycled rows) show them instantly. */
+/** Srcs that have loaded once: remounted instances (recycled rows, remounts) show them instantly. */
 const loadedSrcs = new Set<string>();
 
 /** Image in a reserved box: gradient placeholder, fades the image in when loaded. */
@@ -38,7 +35,6 @@ export function Artwork({
   alt = '',
   shape = 'md',
   aspect = 1,
-  layoutId,
   size,
   className,
   style,
@@ -53,9 +49,6 @@ export function Artwork({
 
   return (
     <motion.div
-      layoutId={layoutId}
-      // Shared-element morphs share the sheet spring with the panels they ride on.
-      transition={layoutId ? springs.sheet : undefined}
       className={cn('relative shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
       style={{ aspectRatio: aspect, width: size, ...style }}
     >

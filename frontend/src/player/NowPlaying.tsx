@@ -146,13 +146,13 @@ function Overlay() {
               transition={reduce ? fadeFast : springs.smooth}
               className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] lg:w-[min(100%,calc(100dvh-22rem),34rem)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
             >
-              <Artwork src={track.artworkUrl} shape="lg" layoutId="art-nowplaying" className="size-full" priority />
+              <Artwork src={track.artworkUrl} shape="lg" className="size-full" priority />
             </motion.div>
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col pt-3">
             <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
-              <Artwork src={track.artworkUrl} shape="sm" size={52} layoutId="art-nowplaying" priority />
+              <Artwork src={track.artworkUrl} shape="sm" size={52} priority />
               <div className="flex min-w-0 flex-col items-start">
                 <TrackTitleLink track={track} closeOverlay className="text-body font-bold text-fg" />
                 <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />

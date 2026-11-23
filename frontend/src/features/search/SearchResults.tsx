@@ -61,7 +61,6 @@ function YouTubeRows({ tracks, context, onInteract }: { tracks: Track[]; context
             <div className="min-w-0 flex-1">
               <TrackRow
                 track={t}
-                artLayoutId={isMixtapeLike(t) ? `art-mixtape-${t.parentVideoId ?? t.videoId}` : undefined}
                 onPlay={() => {
                   onInteract();
                   usePlayerStore.getState().play(tracks.slice(), i, context);
@@ -95,7 +94,7 @@ export function SearchResultsView({ data, query, onInteract }: { data: Results; 
     !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !data.youtube.length;
   if (nothing) return null;
 
-  // The top result owns its layoutId; keep it out of the shelves so no id mounts twice.
+  // The top result already shows this item; keep it out of the shelves.
   const top = data.top;
   const albums = data.albums.filter((a) => !(top?.type === 'album' && top.album.browseId === a.browseId));
   const artists = data.artists.filter((a) => !(top?.type === 'artist' && top.artist.browseId === a.browseId));

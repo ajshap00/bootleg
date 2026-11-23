@@ -29,7 +29,6 @@ import { NameForm } from './NameForm';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
-import { AfterMorph } from '../../ui/Skeleton';
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -99,7 +98,6 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   const context: PlaybackContext = { kind: 'playlist', label: name, route };
   const cover = preview ?? playlist.coverUrl;
   const urls = cover ? [cover] : mosaicFrom(tracks.map((t) => t.artworkUrl));
-  const layoutId = `art-playlist-${id}`;
   const tint = useArtworkTint(urls[0]);
   const tintStyle = tint ? ({ '--accent-rgb': tint } as CSSProperties) : undefined;
 
@@ -167,7 +165,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           className="flex items-end gap-8 px-8 pt-12 pb-8"
           style={{ background: 'linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.38), transparent)' }}
         >
-          <Mosaic urls={urls} layoutId={layoutId} shape="lg" className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={56} />
+          <Mosaic urls={urls} shape="lg" className="w-56 shadow-[0_24px_60px_rgb(0_0_0/0.5)] xl:w-64" iconSize={56} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Playlist</p>
             {inlineName ? (
@@ -198,7 +196,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         <CollapsingHeader
           title={name}
           onBack={() => void navigate(-1)}
-          artwork={<Mosaic urls={urls} layoutId={layoutId} shape="lg" iconSize={56} />}
+          artwork={<Mosaic urls={urls} shape="lg" iconSize={56} />}
         >
           <div className="flex flex-col items-center">
             <p className="text-caption text-fg-2">{subtitle}</p>
@@ -219,8 +217,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           }
         />
       ) : (
-        // Held back until the artwork morph lands; stays mounted across edit toggles.
-        <AfterMorph rows={entries.length}>
+        <>
           {editing ? (
             <ReorderList
               entries={entries}
@@ -242,7 +239,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
               )}
             />
           )}
-        </AfterMorph>
+        </>
       )}
 
       <Modal open={renameSheet} onClose={() => setRenameSheet(false)} title="Rename playlist">

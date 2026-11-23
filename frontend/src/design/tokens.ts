@@ -102,11 +102,3 @@ export const easings = {
   out: [0.16, 1, 0.3, 1],
   inOut: [0.65, 0, 0.35, 1],
 } as const;
-
-export const layoutIds = {
-  album: (id: string) => `art-album-${id}`,
-  playlist: (id: string | number) => `art-playlist-${id}`,
-  artist: (id: string) => `art-artist-${id}`,
-  mixtape: (id: string) => `art-mixtape-${id}`,
-  nowPlaying: 'art-nowplaying',
-} as const;

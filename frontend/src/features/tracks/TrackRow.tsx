@@ -34,8 +34,6 @@ export interface TrackRowProps extends TrackRowActions {
   /** Stable alternative to `onPlay`, keeps memo() effective in long lists. */
   onPlayAt?: (index: number) => void;
   index?: number;
-  /** Shared-element id for the artwork (list row to detail header). */
-  artLayoutId?: string;
   /** 1-based position shown instead of artwork (album tracklists). */
   number?: number;
   hideArtwork?: boolean;
@@ -58,7 +56,6 @@ function TrackRowImpl({
   onPlay,
   onPlayAt,
   index = 0,
-  artLayoutId,
   number,
   hideArtwork,
   hideLabels = DEFAULT_HIDDEN_LABELS,
@@ -137,7 +134,7 @@ function TrackRowImpl({
           )}
           {!hideArtwork && number === undefined && (
             <span className="relative shrink-0">
-              <Artwork src={track.artworkUrl} shape="sm" size={44} layoutId={artLayoutId} />
+              <Artwork src={track.artworkUrl} shape="sm" size={44} />
               {active && (
                 <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
                   <PlayingIndicator playing={playing} />

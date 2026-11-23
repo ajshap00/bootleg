@@ -1,4 +1,3 @@
-import { motion } from 'motion/react';
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { cn } from '../../ui/cn';
@@ -16,8 +15,6 @@ export interface MosaicProps {
   /** Artwork urls. 4+ distinct make a 2x2 grid, 1-3 distinct show the first one full, 0 shows a placeholder. */
   urls: readonly string[];
   shape?: Shape;
-  /** Shared-element id, e.g. `art-playlist-<id>`. */
-  layoutId?: string;
   /** Fixed pixel width; omit to fill the parent. */
   size?: number;
   className?: string;
@@ -26,13 +23,12 @@ export interface MosaicProps {
 }
 
 /** Square playlist cover: 2x2 grid of artwork, a single image, or a gradient placeholder. */
-export function Mosaic({ urls, shape = 'md', layoutId, size, className, iconSize = 28 }: MosaicProps) {
+export function Mosaic({ urls, shape = 'md', size, className, iconSize = 28 }: MosaicProps) {
   const distinct = [...new Set(urls)];
   // A grid with repeated covers looks broken; use it only with four different covers.
   const list = distinct.length >= 4 ? distinct.slice(0, 4) : distinct.slice(0, 1);
   return (
-    <motion.div
-      layoutId={layoutId}
+    <div
       className={cn('relative aspect-square shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
       style={{ width: size }}
     >
@@ -52,6 +48,6 @@ export function Mosaic({ urls, shape = 'md', layoutId, size, className, iconSize
           ))}
         </div>
       )}
-    </motion.div>
+    </div>
   );
 }

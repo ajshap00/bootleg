@@ -24,7 +24,6 @@ function AlbumCardImpl({ album, className }: { album: AlbumSummary; className?: 
     void (isPlaylist ? prefetchYtPlaylist(qc, album.browseId) : prefetchAlbum(qc, album.browseId)),
   );
   const to = isPlaylist ? `/ytplaylist/${album.browseId}` : `/album/${album.browseId}`;
-  const layoutId = isPlaylist ? `art-ytplaylist-${album.browseId}` : `art-album-${album.browseId}`;
 
   return (
     <PressableLink
@@ -34,7 +33,7 @@ function AlbumCardImpl({ album, className }: { album: AlbumSummary; className?: 
       state={{ art: album.artworkUrl }}
       className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md text-left', className)}
     >
-      <Artwork src={album.artworkUrl} alt="" layoutId={layoutId} shape="md" />
+      <Artwork src={album.artworkUrl} alt="" shape="md" />
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="truncate text-body font-semibold text-fg">{album.title}</span>
         <span className="truncate text-caption text-fg-2">{albumSubtitle(album)}</span>
