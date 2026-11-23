@@ -1,26 +1,29 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { prefetchAlbum, useHistory, useLikeIds, useLikes, usePlaylists } from '../../api/queries';
-import type { Track } from '../../api/types';
+import { useQueryClient } from '@tanstack/react-query';
+import { useHistory, useLikeIds, useLikes, usePlaylists, useShares } from '../../api/queries';
+import type { PlaylistSummary, Share } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
-import type { PlaybackContext } from '../../player/store';
-import { Artwork } from '../../ui/Artwork';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
-import { Pressable, PressableLink } from '../../ui/Pressable';
+import { PressableLink } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { IconButton } from '../../ui/IconButton';
 import { Shelf, ShelfSkeleton } from '../cards';
-import { usePrefetchHandlers } from '../cards/usePrefetchHandlers';
 import { SettingsButton } from '../auth';
 import { LikedArt, PlaylistArt } from '../library';
-import { SharedShelf } from '../shares/SharedShelf';
-import { artistRoute, titleRoute } from '../../player/trackLinks';
+import { useRecentSearches } from '../search/recentStore';
 import { useIsOffline } from '../../api/connectivity';
 import { OfflineDownloads } from '../downloads';
+import { preferUnseen, playedEntities, quickMix, recentCollections, scoreItems, searchEntities, topArtists } from './feed';
+import type { HomeItem } from './feed';
+import { entityRoute } from './entity';
+import { CollectionCard, QuickTile } from './HomeCards';
+import { readVisits } from './visits';
 
-const HISTORY_CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
+const SHARED_RECENT_MS = 7 * 24 * 3600 * 1000;
 const QUICK_COUNT = 6;
 const SHELF_COUNT = 14;
 
@@ -31,120 +34,41 @@ function greeting(hour = new Date().getHours()): string {
   return 'Good evening';
 }
 
-interface QuickPick {
-  key: string;
-  title: string;
-  artworkUrl?: string | null;
-  to?: string;
-  track: Track;
-}
-
-/** Newest first, one per album (or per track when it has no album). */
-function quickPicks(tracks: Track[]): QuickPick[] {
-  const seen = new Set<string>();
-  const out: QuickPick[] = [];
-  for (const t of tracks) {
-    const key = t.albumId ? `a:${t.albumId}` : `t:${t.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(
-      t.albumId
-        ? { key, title: t.album ?? t.title, artworkUrl: t.artworkUrl, to: `/album/${t.albumId}`, track: t }
-        : { key, title: t.title, artworkUrl: t.artworkUrl, track: t },
-    );
-    if (out.length === QUICK_COUNT) break;
-  }
-  return out;
-}
-
-function distinctTracks(tracks: Track[], max: number): Track[] {
-  const seen = new Set<string>();
-  const out: Track[] = [];
-  for (const t of tracks) {
-    if (seen.has(t.id)) continue;
-    seen.add(t.id);
-    out.push(t);
-    if (out.length === max) break;
-  }
-  return out;
-}
-
-const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm bg-surface-high pr-3 lg:pr-1 text-left transition-colors duration-150 hover:bg-surface-hover';
-
-/** Where tapping a song goes: its album or mixtape, else its artist. Null: nowhere to go, so it plays. */
-function listingRoute(track: Track): string | null {
-  return titleRoute(track, null) ?? artistRoute(track);
-}
-
-function playFrom(tracks: Track[], track: Track) {
-  const i = tracks.findIndex((t) => t.id === track.id);
-  usePlayerStore.getState().play(tracks.slice(), Math.max(0, i), HISTORY_CONTEXT);
-}
-
-function QuickTile({ pick, tracks }: { pick: QuickPick; tracks: Track[] }) {
-  const albumId = pick.track.albumId;
-  const { ref, onPointerEnter } = usePrefetchHandlers((qc) => {
-    if (albumId) void prefetchAlbum(qc, albumId);
-  });
-  const to = pick.to ?? listingRoute(pick.track);
-  const inner = (
-    <>
-      <Artwork src={pick.artworkUrl} shape="none" size={56} className="size-14" />
-      <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{pick.title}</span>
-    </>
-  );
+function ItemShelf({ title, items, seeAll }: { title: string; items: HomeItem[]; seeAll?: ReactNode }) {
+  if (items.length === 0) return null;
   return (
-    <div className={TILE}>
-      {to ? (
-        <PressableLink ref={ref} to={to} onPointerEnter={onPointerEnter} pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3">
-          {inner}
-        </PressableLink>
-      ) : (
-        <Pressable pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => playFrom(tracks, pick.track)}>
-          {inner}
-        </Pressable>
-      )}
-      {/* Desktop only: at phone width the button would crush the title; the cards below keep theirs. */}
-      <span className="hidden lg:block">
-        <IconButton icon="play" label={`Play ${pick.track.title}`} iconSize={18} onClick={() => playFrom(tracks, pick.track)} />
-      </span>
-    </div>
+    <Shelf title={title} seeAll={seeAll}>
+      {items.map((it) => (
+        <CollectionCard key={it.key} item={it} />
+      ))}
+    </Shelf>
   );
 }
 
-function TrackCard({ track, onPlay }: { track: Track; onPlay: () => void }) {
-  const to = listingRoute(track);
-  const body = (
-    <>
-      <Artwork src={track.artworkUrl} shape="md" />
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate text-body font-semibold text-fg">{track.title}</span>
-        <span className="truncate text-caption text-fg-2">{track.artist}</span>
-      </div>
-    </>
-  );
+function isRecentShare(s: Share): boolean {
+  return Date.now() - new Date(s.createdAt).getTime() < SHARED_RECENT_MS;
+}
+
+/** Shared playlists only: home shows no single songs, so shared songs stay in the inbox. */
+function SharedPlaylists() {
+  const { data } = useShares();
+  const shown = (data ?? []).filter((s) => s.playlist && (!s.seen || isRecentShare(s)));
+  if (shown.length === 0) return null;
   return (
-    <div className="relative w-full min-w-0">
-      {to ? (
-        <PressableLink to={to} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-          {body}
+    <Shelf
+      title="Shared with you"
+      seeAll={<PressableLink to="/shares" className="inline-flex min-h-11 items-center">Open inbox</PressableLink>}
+    >
+      {shown.map((s) => (
+        <PressableLink key={s.id} to="/shares" className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+          <PlaylistArt playlist={s.playlist!} />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate text-body font-semibold text-fg">{s.playlist!.name}</span>
+            <span className="truncate text-caption text-fg-2">{`From ${s.from.username}`}</span>
+          </div>
         </PressableLink>
-      ) : (
-        <Pressable onClick={onPlay} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-          {body}
-        </Pressable>
-      )}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2">
-        <IconButton
-          icon="play"
-          label={`Play ${track.title}`}
-          variant="accent"
-          iconSize={18}
-          className="pointer-events-auto shadow-[0_6px_16px_rgb(0_0_0/0.45)]"
-          onClick={onPlay}
-        />
-      </div>
-    </div>
+      ))}
+    </Shelf>
   );
 }
 
@@ -186,23 +110,50 @@ function HomeSkeleton() {
   );
 }
 
+function playlistItem(p: PlaylistSummary): HomeItem {
+  return { kind: 'playlist', id: String(p.id), key: `/playlist/${p.id}`, title: p.name, playlist: p, score: 0, lastAt: 0, plays: 0 };
+}
+
 /** / */
 export function HomePage() {
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const history = useHistory(100);
   const playlists = usePlaylists();
   const likeIds = useLikeIds();
+  const terms = useRecentSearches((s) => s.items);
+  // Read once per visit to home: the pages that write visits are elsewhere.
+  const [visits] = useState(readVisits);
 
-  const tracks = useMemo(() => (history.data ?? []).map((e) => e.track), [history.data]);
-  const picks = useMemo(() => quickPicks(tracks), [tracks]);
-  const recent = useMemo(() => distinctTracks(tracks, SHELF_COUNT), [tracks]);
-  const mine = (playlists.data ?? []).filter((p) => p.id > 0).slice(0, SHELF_COUNT);
+  const mine = useMemo(() => (playlists.data ?? []).filter((p) => p.id > 0), [playlists.data]);
+  const feed = useMemo(() => {
+    const plays = playedEntities(history.data ?? [], qc);
+    const searched = searchEntities(terms, qc, [...visits, ...plays.map((p) => p.entity)]);
+    const items = [...scoreItems({ plays, visits, searched, playlists: mine }).values()];
+    const searchedKeys = new Set(searched.map((e) => entityRoute(e)));
+    const byKey = new Map(items.map((i) => [i.key, i]));
+
+    const quick = quickMix(items, QUICK_COUNT, 3);
+    // A thin profile still gets a full grid: top it up with the user's own playlists.
+    for (const p of mine) {
+      if (quick.length >= QUICK_COUNT) break;
+      if (!quick.some((q) => q.key === `/playlist/${p.id}`)) quick.push(playlistItem(p));
+    }
+    const seen = new Set(quick.map((i) => i.key));
+    const jump = preferUnseen(recentCollections(items), seen).slice(0, SHELF_COUNT);
+    const artists = preferUnseen(topArtists(items), seen).slice(0, SHELF_COUNT);
+    for (const i of [...jump, ...artists]) seen.add(i.key);
+    const fromSearch = [...searchedKeys]
+      .map((k) => byKey.get(k))
+      .filter((i): i is HomeItem => !!i && !seen.has(i.key))
+      .slice(0, SHELF_COUNT);
+    return { quick, jump, artists, fromSearch };
+  }, [history.data, qc, visits, terms, mine]);
 
   const loading = !history.data && !history.isError;
-  const noHistory = !!history.data && history.data.length === 0;
   const hasLikes = (likeIds.data?.size ?? 0) > 0;
-  // The big welcome only makes sense for a truly empty account, not one with likes or playlists.
-  const firstRun = noHistory && !hasLikes && mine.length === 0;
+  // The big welcome only makes sense for a truly empty account, not one with likes, playlists or visits.
+  const firstRun = feed.quick.length === 0 && !hasLikes;
   const offline = useIsOffline();
 
   return (
@@ -220,55 +171,33 @@ export function HomePage() {
         <ErrorState error={history.error} onRetry={() => void history.refetch()} />
       ) : loading ? (
         <HomeSkeleton />
+      ) : firstRun ? (
+        <EmptyState
+          icon="search"
+          title="Let's find your sound"
+          description="Search for an artist, an album or a mixtape. What you play shows up here."
+          className="py-10"
+          action={<Button variant="primary" size="lg" icon="search" onClick={() => void navigate('/search')}>Start searching</Button>}
+        />
       ) : (
         <>
-          {firstRun ? (
-            <EmptyState
-              icon="search"
-              title="Let's find your sound"
-              description="Search for a song, an artist or a mixtape. What you play shows up here."
-              className="py-10"
-              action={<Button variant="primary" size="lg" icon="search" onClick={() => void navigate('/search')}>Start searching</Button>}
-            />
-          ) : noHistory ? null : (
-            <>
-              <div className="grid grid-cols-2 gap-2 px-4 lg:grid-cols-3">
-                {picks.map((p) => (
-                  <QuickTile key={p.key} pick={p} tracks={tracks} />
-                ))}
-              </div>
-              <Shelf
-                title="Recently played"
-                seeAll={<PressableLink to="/library/history" className="inline-flex min-h-11 items-center">See all</PressableLink>}
-              >
-                {recent.map((t) => (
-                  <TrackCard
-                    key={t.id}
-                    track={t}
-                    onPlay={() => usePlayerStore.getState().play(tracks.slice(), Math.max(0, tracks.findIndex((x) => x.id === t.id)), HISTORY_CONTEXT)}
-                  />
-                ))}
-              </Shelf>
-            </>
-          )}
-          <SharedShelf />
-          {(hasLikes || !firstRun) && <LikedShortcut />}
-          {mine.length > 0 && (
-            <Shelf
-              title="Your playlists"
-              seeAll={<PressableLink to="/library" className="inline-flex min-h-11 items-center">See all</PressableLink>}
-            >
-              {mine.map((p) => (
-                <PressableLink key={p.id} to={`/playlist/${p.id}`} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-                  <PlaylistArt playlist={p} />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate text-body font-semibold text-fg">{p.name}</span>
-                    <span className="truncate text-caption text-fg-2">{`${p.trackCount} ${p.trackCount === 1 ? 'song' : 'songs'}`}</span>
-                  </div>
-                </PressableLink>
+          {feed.quick.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 px-4 lg:grid-cols-3">
+              {feed.quick.map((it) => (
+                <QuickTile key={it.key} item={it} />
               ))}
-            </Shelf>
+            </div>
           )}
+          <ItemShelf title="Jump back in" items={feed.jump} />
+          <ItemShelf title="Your top artists" items={feed.artists} />
+          <ItemShelf title="From your searches" items={feed.fromSearch} />
+          <SharedPlaylists />
+          <LikedShortcut />
+          <ItemShelf
+            title="Your playlists"
+            items={mine.slice(0, SHELF_COUNT).map(playlistItem)}
+            seeAll={<PressableLink to="/library" className="inline-flex min-h-11 items-center">See all</PressableLink>}
+          />
         </>
       )}
     </div>

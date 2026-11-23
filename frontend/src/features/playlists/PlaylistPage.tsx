@@ -7,6 +7,7 @@ import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
 import { PlaylistSkeleton } from './PlaylistSkeleton';
 import { PlaylistView } from './PlaylistView';
+import { useRecordVisit } from '../home/visits';
 
 export interface PlaylistPageProps {
   /** Share is not built yet; pass a handler to show the menu item. */
@@ -34,6 +35,7 @@ export function PlaylistPage({ onShare }: PlaylistPageProps = {}) {
   const pid = Number(id);
   const valid = Number.isInteger(pid);
   const q = usePlaylist(valid ? pid : undefined);
+  useRecordVisit(q.data ? { kind: 'playlist', id: String(q.data.id), title: q.data.name, artworkUrl: q.data.coverUrl ?? q.data.mosaic[0] } : null);
 
   if (!valid) return <NotFound />;
 

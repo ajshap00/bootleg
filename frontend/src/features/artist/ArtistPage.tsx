@@ -9,6 +9,7 @@ import { AlbumCard, Shelf, ShelfSkeleton } from "../cards";
 import { ArtistHero } from "./ArtistHero";
 import { ArtistSkeleton } from "./ArtistSkeleton";
 import { About, FromYouTube, TopSongs, UnofficialShelf } from "./ArtistSections";
+import { useRecordVisit } from "../home/visits";
 
 /** /artist/:id */
 export function ArtistPage() {
@@ -19,6 +20,7 @@ export function ArtistPage() {
   const unreleased = unreleasedQ.data?.tracks ?? [];
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
+  useRecordVisit(id && q.data && !q.isPlaceholderData ? { kind: "artist", id, title: q.data.name, artworkUrl: q.data.artworkUrl } : null);
 
   if (q.isError)
     return (
