@@ -284,3 +284,90 @@ export interface ApiError {
   error: string;
   message: string;
 }
+
+// ---- Connect (cross-device playback); see docs/API.md "Connect" ----
+
+export type ConnectRepeat = 'off' | 'all' | 'one';
+
+export interface ConnectContext {
+  kind: string;
+  label: string;
+  route?: string | null;
+}
+
+export interface ConnectState {
+  /** Bumped on every change; ignore a state older than one already applied. */
+  version: number;
+  activeDeviceId: string | null;
+  track: Track | null;
+  /** Present when it changed since the last `state` on this stream (always from GET/transfer). */
+  queue?: Track[];
+  queueRev: number;
+  index: number;
+  context: ConnectContext | null;
+  /** Seconds at `updatedAt` (segment-relative). */
+  position: number;
+  playing: boolean;
+  rate: number;
+  shuffle: boolean;
+  repeat: ConnectRepeat;
+  /** Epoch ms (server clock) when `position` was true. */
+  updatedAt: number;
+  /** Epoch ms (server clock) when this payload was built. */
+  serverTime: number;
+}
+
+export interface ConnectDevice {
+  id: string;
+  name: string;
+  /** Has an open event stream. */
+  online: boolean;
+  isActive: boolean;
+  /** Epoch ms. */
+  lastSeen: number;
+}
+
+export interface ConnectDevices {
+  devices: ConnectDevice[];
+  activeDeviceId: string | null;
+  serverTime: number;
+}
+
+/** GET /api/connect/state */
+export interface ConnectSnapshot extends ConnectState {
+  queue: Track[];
+  devices: ConnectDevice[];
+}
+
+/** PUT /api/connect/state body */
+export interface ConnectPublish {
+  deviceId: string;
+  /** Strictly increasing per device across reloads: Math.max(Date.now(), lastSeq + 1). */
+  seq: number;
+  /** Take over from another active device (user started playback here). */
+  claim?: boolean;
+  track: Track | null;
+  /** Omit when unchanged (heartbeats). Max 200. */
+  queue?: Track[];
+  index: number;
+  context?: ConnectContext | null;
+  position: number;
+  playing: boolean;
+  rate?: number;
+  shuffle?: boolean;
+  repeat?: ConnectRepeat;
+}
+
+export type ConnectRemoteAction = 'play' | 'pause' | 'next' | 'prev' | 'seek';
+
+export type ConnectCommand =
+  | { action: ConnectRemoteAction; position?: number; fromDeviceId: string; serverTime: number }
+  | { action: 'transferAway'; fromDeviceId: string; serverTime: number }
+  | { action: 'takeOver'; fromDeviceId: string; serverTime: number; state: ConnectState & { queue: Track[] } };
+
+export type ConnectEvent =
+  | { type: 'state'; data: ConnectState }
+  | { type: 'devices'; data: ConnectDevices }
+  | { type: 'command'; data: ConnectCommand }
+  /** Server ended this stream for good: close the EventSource; reopen only on visibility/focus. */
+  | { type: 'bye'; data: { reason: 'replaced' | 'evicted' } };

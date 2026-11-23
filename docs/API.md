@@ -529,6 +529,101 @@ replacements: ImportChange[], missingTitles: string[]}`, where
 A shared playlist is copied into the recipient's playlists when they open it via
 `POST /api/shares/{id}/accept` → `Playlist`.
 
+### Connect (cross-device playback) (`backend/app/connect.py`, `backend/app/routers/connect.py`)
+
+One playback session per user, shared by all of the user's devices. Exactly one device (the
+*active* device) plays audio and publishes state. Every other device is *passive*: it shows
+what plays, extrapolates progress, sends remote commands and can take playback over.
+The session lives in server memory only. After a restart it is empty until the active device
+publishes again (within 10 s). Per-track resume (`/api/resume`) still covers a cold start.
+
+**Device identity.** The client creates `deviceId` once and keeps it in localStorage
+(pattern `^[A-Za-z0-9_-]{8,64}$`, for example `crypto.randomUUID()`). `name` (≤ 40 chars) comes
+from the user agent: "iPhone", "iPad", "Mac", "Windows PC", "Android", "Linux PC". Several tabs
+of one browser share one `deviceId`: the newest stream replaces the older one.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/connect/events?deviceId=&name= | – | `text/event-stream` (below). Registers the device. |
+| GET | /api/connect/state | – | `ConnectState` (always with `queue`) + `devices: ConnectDevice[]` |
+| PUT | /api/connect/state | `ConnectPublish` | `{accepted: bool, state: ConnectState}` (`state` without `queue`). 409 `not_active` when another device is active and `claim` is not set. |
+| POST | /api/connect/command | `{deviceId, action: "play" \| "pause" \| "next" \| "prev" \| "seek", position?}` | `{ok: true}`. Forwarded to the active device as a `command` event. 409 `no_active_device` when no device is active or the active device has no open stream. |
+| POST | /api/connect/transfer | `{deviceId, toDeviceId}` | `ConnectState` (with `queue`). 409 `device_offline` when `toDeviceId` is another device without an open stream. |
+
+All bodies are capped at 512 KB (413) and `queue` at 200 tracks (422). Shapes are in
+`types.ts` (`ConnectState`, `ConnectDevice`, `ConnectPublish`, `ConnectCommand`, `ConnectEvent`).
+
+**Event stream.** Standard SSE, consumed with `EventSource` (it sends the session cookie). The
+response is never gzip-compressed or buffered: `Cache-Control: no-cache, no-transform`,
+`X-Accel-Buffering: no`. The first line is `retry: 3000`. A comment line `: ping` arrives
+every 15 s when nothing else is sent. Events:
+- `state`: `ConnectState`. Sent on connect and after every change. `queue` is present only
+  when it changed since the last `state` on this stream (always on the first one); otherwise
+  keep the previous queue. Events are coalesced: a slow client gets the latest snapshot, never
+  a backlog. Ignore a `state` whose `version` is lower than one already applied.
+- `devices`: `{devices: ConnectDevice[], activeDeviceId, serverTime}`. Sent on connect and when
+  a device connects, disconnects, or becomes active.
+- `command`: `ConnectCommand`. Sent only to the device it targets, in order and never
+  coalesced (up to 32 pending per stream; a stream further behind than that is dead).
+  `play`/`pause`/`next`/`prev`/`seek` go to the active device. `transferAway` goes to the
+  device that lost playback: it pauses and turns passive. `takeOver` goes to the new active
+  device and carries `state`: it loads `state.track` at the extrapolated position and plays
+  when `state.playing`.
+- `bye`: `{reason: "replaced" | "evicted"}`. Last event before the server ends the stream:
+  another stream with the same `deviceId` opened (`replaced`), or the user hit the stream
+  cap (`evicted`). The client must call `EventSource.close()` and reopen only on the next
+  `visibilitychange` to visible or window focus. Otherwise two tabs would replace each other
+  every 3 s. Server shutdown ends streams without `bye`, so `EventSource` reconnects.
+
+**Times.** `updatedAt` and `serverTime` are epoch milliseconds (an exception to the ISO rule).
+`position` is seconds into the track (segment-relative for mixtape segments, as in the
+player). Every event carries `serverTime`. A client keeps `skew = serverTime - Date.now()`
+from the latest event, and shows
+`position + (Date.now() + skew - updatedAt) / 1000 * rate` while `playing`, capped at
+`track.duration`.
+
+**Publishing (active device only).**
+- Send `PUT /api/connect/state` on track change, play/pause, seek, queue change, shuffle or
+  repeat change, and every 10 s as a heartbeat while active, playing or paused.
+- Omit `queue` on heartbeats and on changes that leave the queue the same. The server keeps it.
+- `queue` is the upcoming play order flattened (Next Up folded in), at most 200 tracks: send a
+  window around the current track, with `index` relative to that window.
+- `seq` must strictly increase per device, across page reloads too. Use
+  `seq = Math.max(Date.now(), lastSeq + 1)`. A PUT with `seq` at or below the last accepted one
+  answers `accepted: false` and changes nothing.
+- A 409 `not_active` means another device took over: stop publishing and turn passive.
+
+**Becoming active.**
+- No device active (fresh session, or the old one timed out): the first device to PUT becomes
+  active.
+- Starting playback on a passive device (the user picks a song there): send the PUT with
+  `claim: true`. The device becomes active and the old one gets `transferAway`.
+- "Listen on this device" or the device picker: `POST /api/connect/transfer`. The server
+  freezes the position at its own clock, marks the target active, and sends `transferAway`
+  to the old device and `takeOver` to the target. The target's stored `seq` resets.
+
+**Liveness.** The active device stays active while it publishes. With no PUT for 30 s it
+becomes inactive: `activeDeviceId` turns `null`, `playing` turns `false`, and `position` is
+frozen at the extrapolated value. Track, queue and context stay, so any device can offer
+"Listen on this device". A dropped event stream alone does not end activity: a locked phone
+can keep playing with its stream suspended. `devices[].online` means the device has an open
+stream. A disconnected device that is not active leaves the list after 10 minutes. Each user
+can hold 10 open streams; an 11th closes the oldest. On server shutdown every stream is
+closed, so `EventSource` reconnects to the new process.
+
+**iOS and background caveats.**
+- Safari suspends `EventSource` in the background and may not report the drop. On
+  `visibilitychange` to visible (and on `online`), close and reopen the stream, and call
+  `GET /api/connect/state` at once instead of waiting for the first event. Use the same `GET`
+  as a fallback poll (every 10 s) while the stream is not open.
+- iOS only starts audio inside a user gesture. Tapping "Listen on this device" counts: in the
+  tap handler, start playback from the locally known state (track, position extrapolated)
+  first, then send the transfer request. Do not wait for the response or the `takeOver`
+  event before calling `play()`.
+- A `takeOver` that arrives without a gesture (transfer started from another device) may be
+  refused autoplay. The target then loads the track at the position, stays paused, and shows
+  "Tap to play here". It still publishes (paused) so the session stays consistent.
+
 ## Title cleaning and labels (`backend/app/titles.py`, pure functions, unit tested)
 
 `clean_title(raw, channel) -> (title, artist)`: strip `[Official Video]`, `(Official Music Video)`,

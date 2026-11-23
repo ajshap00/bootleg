@@ -15,18 +15,20 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import attribution, auth, spotify_history, stream
+from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, history, imports, library, mixtape, playlists, shares, unofficial
+from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
 
 
 # Audio relays byte ranges (Content-Range/Content-Length must match the raw bytes) and images
-# are already compressed: these paths pass through uncompressed.
-GZIP_EXEMPT_PREFIXES = ("/api/stream/", "/api/img")
+# are already compressed: these paths pass through uncompressed. The Connect event stream must
+# not be buffered by the compressor (events would arrive late or never).
+GZIP_EXEMPT_PREFIXES = ("/api/stream/", "/api/img", "/api/connect/events")
 
 
 class SelectiveGZip:
@@ -50,6 +52,7 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    install_shutdown_hook(app.state.connect)
     settings.covers_dir.mkdir(parents=True, exist_ok=True)
     app.state.http = httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, read=60.0),
@@ -107,10 +110,12 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Bootleg", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.connect = ConnectHub()
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
-              history.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router):
+              history.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
+              connect.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():
         _mount_spa(app, settings.frontend_dist)
