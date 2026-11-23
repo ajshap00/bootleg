@@ -1,28 +1,9 @@
 import { useState } from 'react';
-import { CHIPS } from './useUnifiedResults';
 import type { Chip } from './useUnifiedResults';
 
-const KEY = 'bootleg:search-chip';
-
-function readChip(): Chip {
-  try {
-    const v = sessionStorage.getItem(KEY);
-    return v && (CHIPS as readonly string[]).includes(v) ? (v as Chip) : 'all';
-  } catch {
-    return 'all';
-  }
-}
-
-/** Last picked filter, remembered for the browser session. */
-export function useSearchChip(): [Chip, (c: Chip) => void] {
-  const [chip, setChip] = useState<Chip>(readChip);
-  const set = (c: Chip) => {
-    setChip(c);
-    try {
-      sessionStorage.setItem(KEY, c);
-    } catch {
-      // Storage blocked (private mode): the choice lasts for this page only.
-    }
-  };
-  return [chip, set];
+/** Result filter; every new query starts on All. */
+export function useSearchChip(query: string): [Chip, (c: Chip) => void] {
+  const [state, setState] = useState<{ query: string; chip: Chip }>({ query, chip: 'all' });
+  const chip = state.query === query ? state.chip : 'all';
+  return [chip, (c: Chip) => setState({ query, chip: c })];
 }

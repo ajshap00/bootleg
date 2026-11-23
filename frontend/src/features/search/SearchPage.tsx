@@ -70,9 +70,17 @@ export function SearchPage() {
     { data: soundcloud.data, pending: soundcloud.isPending },
     { data: youtube.data, pending: youtube.isPending },
   );
-  const [chipPick, setChip] = useSearchChip();
-  // A remembered chip with nothing for this query shows All (the memory stays for the next one).
+  const [chipPick, setChip] = useSearchChip(q);
   const chip = results && (chipPick === 'all' || results.counts[chipPick] > 0) ? chipPick : 'all';
+  // A search that lands on an artist (top pick named like the query) becomes a direct link in recents.
+  const setRecentArtist = useRecentSearches((s) => s.setArtist);
+  const topArtist = results?.top?.kind === 'result' && results.top.top.type === 'artist' ? results.top.top.artist : null;
+  useEffect(() => {
+    if (!topArtist || !q) return;
+    const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    if (norm(topArtist.name) === norm(q))
+      setRecentArtist(q, { browseId: topArtist.browseId, name: topArtist.name, artworkUrl: topArtist.artworkUrl });
+  }, [topArtist, q, setRecentArtist]);
   const pickChip = (c: typeof chip) => {
     setChip(c);
     const scroller = pageScroller();
