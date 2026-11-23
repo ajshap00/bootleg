@@ -159,16 +159,64 @@ def pick_artist(name: str, candidates: list[dict[str, Any]]) -> str | None:
     return exact[0].get("id") if len(exact) == 1 else None
 
 
-def filter_release_groups(rgs: list[dict[str, Any]], official_titles: list[str]) -> list[dict[str, Any]]:
-    """Drop singles and titles the artist already has officially; dedupe; newest first."""
+GOOD_STATUSES = {"Official", "Promotion", "Withdrawn"}
+_TAPE_DROP = {"the", "a", "mixtape", "tape", "ep", "lp"}
+_FIRST_PART = ("1", "vol1", "pt1")
+_SUBTITLE = re.compile(r"[\(\[](?![^\)\]]*\b(?:vol|volume|pt|part)\b)[^\)\]]*[\)\]]", re.I)  # not "(Vol. 2)"
+
+
+def tape_key(title: str | None) -> str:
+    """Title as one comparable string: "The Leek, Vol. 2" == "The Leek (Vol. 2)", "GloFiles" == "Glo Files"."""
+    return "".join(w for w in toks(strip_edition(title)) if w not in _TAPE_DROP)
+
+
+def _keys_match(ka: str, kb: str) -> bool:
+    if not ka or not kb:
+        return False
+    short, long_ = sorted((ka, kb), key=len)
+    return long_ == short or (long_.startswith(short) and long_[len(short):] in _FIRST_PART)
+
+
+def same_tape(a: str | None, b: str | None) -> bool:
+    """Same tape after normalization. A missing "Vol. 1"/"Pt. 1" or a trailing "(subtitle)" is
+    allowed: "The Come Up Mixtape Vol. 1" == "The Come Up", "Dedication #1 (Gangsta Grillz)" ==
+    "The Dedication"."""
+    if _keys_match(tape_key(a), tape_key(b)):
+        return True
+    return _keys_match(tape_key(_SUBTITLE.sub(" ", a or "")), tape_key(_SUBTITLE.sub(" ", b or "")))
+
+
+def credible(rg: dict[str, Any], wiki_titles: list[str] | None) -> bool:
+    """Is this mixtape-typed group a real release by the artist?
+
+    With a Wikipedia mixtape list: it must match a listed title and not be Bootleg-only.
+    Without one: at least one release must be Official, Promotion or Withdrawn."""
+    statuses = set(rg.get("statuses") or [])
+    if wiki_titles is None:
+        return bool(statuses & GOOD_STATUSES)
+    if statuses and statuses <= {"Bootleg"}:
+        return False
+    return any(same_tape(rg.get("title"), w) for w in wiki_titles)
+
+
+def filter_release_groups(
+    rgs: list[dict[str, Any]], official_titles: list[str], wiki_titles: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """Keep credible groups (see `credible`); drop singles and titles the artist already has
+    officially; dedupe (an Official/Promotion group wins over a status-less twin); newest first."""
     official = {norm(strip_edition(t)) for t in official_titles}
     seen: set[str] = set()
     kept = []
-    for rg in sorted(rgs, key=lambda r: r.get("first-release-date") or "", reverse=True):
+    ranked = sorted(rgs, key=lambda r: (bool(set(r.get("statuses") or []) & GOOD_STATUSES),
+                                        r.get("first-release-date") or ""), reverse=True)
+    for rg in ranked:
         key = norm(strip_edition(rg.get("title")))
         if rg.get("primary-type") == "Single" or not key or key in official or key in seen:
             continue
+        if not credible(rg, wiki_titles):
+            continue
         seen.add(key)
         kept.append(rg)
+    kept.sort(key=lambda r: r.get("first-release-date") or "", reverse=True)
     # undated groups sort last
     return sorted(kept, key=lambda r: not (r.get("first-release-date") or ""))

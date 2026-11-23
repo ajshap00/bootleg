@@ -13,6 +13,7 @@ from . import attribution
 from . import musicbrainz as mb
 from . import schemas as s
 from . import unofficial_match as um
+from . import wikipedia
 from . import youtube_service as yt
 from .db import get_engine
 from .routers import mixtape
@@ -39,10 +40,16 @@ async def list_releases(
     except mb.MusicBrainzError as exc:
         log.warning("unofficial list for %r failed: %s", artist_name, exc)
         return []
+    wiki_titles = None
+    try:
+        if wikipedia.enabled():
+            wiki_titles = await wikipedia.mixtape_list(client, await mb.wikidata_id(client, mbid))
+    except (mb.MusicBrainzError, wikipedia.WikipediaError) as exc:  # fall back to MusicBrainz status alone
+        log.warning("Wikipedia mixtape list for %r failed: %s", artist_name, exc)
     return [
         s.UnofficialRelease(id=g["id"], title=g["title"], year=(g["first-release-date"] or "")[:4] or None,
                             artwork_url=artwork(g["id"]))
-        for g in um.filter_release_groups(groups, official_titles)
+        for g in um.filter_release_groups(groups, official_titles, wiki_titles)
     ]
 
 

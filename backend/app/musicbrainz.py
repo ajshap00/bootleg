@@ -96,22 +96,53 @@ async def find_artist(client: httpx.AsyncClient, name: str) -> str | None:
     return um.pick_artist(name, cands)
 
 
-async def list_mixtapes(client: httpx.AsyncClient, mbid: str) -> list[dict[str, Any]]:
-    async def make() -> list[dict[str, Any]]:
-        out: list[dict[str, Any]] = []
-        offset = 0
-        while True:
-            d = await _fetch(client, "release-group", {"artist": mbid, "type": "mixtape/street", "limit": PAGE, "offset": offset})
-            out += [
-                {"id": r["id"], "title": r.get("title") or "", "primary-type": r.get("primary-type"),
-                 "first-release-date": r.get("first-release-date") or ""}
-                for r in d.get("release-groups", [])
-            ]
-            offset += PAGE
-            if offset >= d.get("release-group-count", 0):
-                return out
+MIXTAPES_CACHE_VERSION = 2
 
-    return await _cached(f"mb:mixtapes:{mbid}", make)
+
+async def _browse(client: httpx.AsyncClient, entity: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        d = await _fetch(client, entity, {**params, "limit": PAGE, "offset": offset})
+        out += d.get(f"{entity}s", [])
+        offset += PAGE
+        if offset >= d.get(f"{entity}-count", 0):
+            return out
+
+
+async def list_mixtapes(client: httpx.AsyncClient, mbid: str) -> list[dict[str, Any]]:
+    """The artist's mixtape/street release groups, each with the statuses of its releases
+    (Official, Promotion, Bootleg, ...; "" when a release has none). Groups come from the
+    release-group browse (credited to the artist); statuses from the release browse, which
+    alone would also return other artists' groups the artist merely appears on."""
+    async def make() -> list[dict[str, Any]]:
+        params = {"artist": mbid, "type": "mixtape/street"}
+        groups = await _browse(client, "release-group", params)
+        statuses: dict[str, list[str]] = {}
+        for r in await _browse(client, "release", {**params, "inc": "release-groups"}):
+            seen = statuses.setdefault((r.get("release-group") or {}).get("id") or "", [])
+            if (r.get("status") or "") not in seen:
+                seen.append(r.get("status") or "")
+        return [
+            {"id": g["id"], "title": g.get("title") or "", "primary-type": g.get("primary-type"),
+             "first-release-date": g.get("first-release-date") or "", "statuses": statuses.get(g["id"], [])}
+            for g in groups
+        ]
+
+    return await _cached(f"mb:mixtapes:v{MIXTAPES_CACHE_VERSION}:{mbid}", make)
+
+
+async def wikidata_id(client: httpx.AsyncClient, mbid: str) -> str | None:
+    """The artist's Wikidata item ("Q204018") from its MusicBrainz URL relations."""
+    async def make() -> str:
+        d = await _fetch(client, f"artist/{mbid}", {"inc": "url-rels"})
+        for rel in d.get("relations", []):
+            url = (rel.get("url") or {}).get("resource") or ""
+            if rel.get("type") == "wikidata" and "/wiki/Q" in url:
+                return url.rsplit("/", 1)[-1]
+        return ""
+
+    return await _cached(f"mb:wikidata:{mbid}", make) or None
 
 
 async def release_group(client: httpx.AsyncClient, rgid: str) -> dict[str, Any]:

@@ -96,8 +96,9 @@ def test_streaming_album():
     assert not um.is_streaming_album("So Far Gone", "Drake", "So Far Gone 2", "Drake")
 
 
-def rg(title, date="2010-01-01", primary="Album", id_=None):
-    return {"id": id_ or title, "title": title, "primary-type": primary, "first-release-date": date}
+def rg(title, date="2010-01-01", primary="Album", id_=None, statuses=("Official",)):
+    return {"id": id_ or title, "title": title, "primary-type": primary, "first-release-date": date,
+            "statuses": list(statuses)}
 
 
 def test_official_title_filter():

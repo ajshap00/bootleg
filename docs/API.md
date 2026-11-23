@@ -120,7 +120,9 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
 | GET | /api/artist/{browseId}/unofficial | `UnofficialRelease[]` (empty when the artist cannot be mapped) |
 | GET | /api/unofficial/{releaseGroupId} | `UnofficialTape` |
 
-Source is MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls it).
+Sources are MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls it) and,
+when `BOOTLEG_WIKI_CONTACT` is set, Wikipedia/Wikidata (`backend/app/wikipedia.py`, the only
+module that calls them).
 - Process-wide gate at 1 request / 1.1 s, retry 503 with backoff, generic User-Agent
   `Bootleg/1.0 ( self-hosted )` with no personal data.
 - Persistent cache in SQLite table `ExternalCache(key, value_json, fetched_at)`. TTL 7 days,
@@ -128,10 +130,34 @@ Source is MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls 
 - Artist mapping: MusicBrainz artist search by name. Accept only an exact normalized name
   match with score >= 90, and only when no other candidate also matches exactly at >= 90
   (ambiguous names return `[]`).
-- List: browse `release-group?artist=<mbid>&type=mixtape/street` (paged). Drop primary
-  type `Single`. Drop titles matching the artist's official albums/singles after
-  normalization and stripping `(Deluxe…)`, `(Remastered…)`-style suffixes. Dedupe by
-  normalized title. Newest first.
+- List: browse `release?artist=<mbid>&type=mixtape/street&inc=release-groups` (paged) and
+  group the releases by release group, keeping each release's status (Official, Promotion,
+  Withdrawn, Bootleg, or none). Cache key `mb:mixtapes:v2:<mbid>`.
+- Which groups are real (pure rules in `unofficial_match.py`):
+  - With a Wikipedia mixtape list: keep a group only when its title matches a listed title
+    and it is not Bootleg-only. Groups with no status are allowed (old tapes often lack one).
+  - Without a list (no Wikipedia article, no mixtape section, `BOOTLEG_WIKI_CONTACT` unset,
+    or Wikipedia unreachable): keep a group only when at least one release is Official,
+    Promotion or Withdrawn.
+  - Title matching: normalized (accents, punctuation, `&`, spacing), `Volume`/`Vol.`,
+    `Part`/`Pt.`, number words; the words `the`, `a`, `mixtape`, `tape`, `EP`, `LP` are
+    ignored; a missing trailing `Vol. 1`/`Pt. 1`/`1` and a digit-free `(subtitle)` are allowed.
+- Wikipedia list: MusicBrainz artist URL relation `wikidata` -> Wikidata `P358`
+  (discography) items -> their English article (production discographies skipped), else
+  the artist article. Parse its wikitext (`action=parse&prop=wikitext&redirects=1`). The page
+  has a list only when a heading containing "mixtape" holds at least one title. Titles are
+  the italic row headers of tables and italic bullet items in sections whose heading contains
+  mixtape, EP, extended play, compilation or album. When the page has no list, follow one
+  `{{Main|... discography}}` hatnote (e.g. "Drake discography" redirects to the artist article,
+  which points to "Drake albums discography"). Cache key `wiki:mixtapes:v1:<wikidata id>`,
+  7 days, "no list" included; failures are not cached. Wikipedia titles with no MusicBrainz
+  group are not shown (playing a tape needs a release-group id).
+- Wikimedia refuses API clients whose User-Agent has no contact, so Wikipedia lookups run only
+  when the owner sets `BOOTLEG_WIKI_CONTACT` (a URL or e-mail); the User-Agent is then
+  `Bootleg/1.0 (self-hosted; <contact>)`.
+- Then drop primary type `Single`. Drop titles matching the artist's official albums/singles
+  after normalization and stripping `(Deluxe…)`, `(Remastered…)`-style suffixes. Dedupe by
+  normalized title (a group with an Official/Promotion/Withdrawn release wins). Newest first.
 - `artworkUrl` = `/api/img?u=https://coverartarchive.org/release-group/<id>/front-250`.
   The image proxy also allows `coverartarchive.org` and `archive.org` subdomains and follows
   up to 3 redirects, re-checking the allowlist at every hop. A 404 cover returns 404 and the

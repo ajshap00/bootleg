@@ -20,6 +20,7 @@ class Settings:
     host: str
     port: int
     frontend_dist: Path
+    wiki_contact: str
 
     @property
     def covers_dir(self) -> Path:
@@ -38,6 +39,7 @@ def load_settings() -> Settings:
         host=os.environ.get("BOOTLEG_HOST", "0.0.0.0"),
         port=int(os.environ.get("BOOTLEG_PORT", "8000")),
         frontend_dist=Path(dist).resolve(),
+        wiki_contact=os.environ.get("BOOTLEG_WIKI_CONTACT", "").strip(),
     )
 
 

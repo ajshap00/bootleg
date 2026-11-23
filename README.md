@@ -59,6 +59,7 @@ All optional. Set them before starting the server.
 | `BOOTLEG_HOST` | `0.0.0.0` | Address the server listens on (used by the Docker image) |
 | `BOOTLEG_PORT` | `8000` | Port (used by the Docker image) |
 | `BOOTLEG_FRONTEND_DIST` | `frontend/dist` | Where the built web app is |
+| `BOOTLEG_WIKI_CONTACT` | not set | URL or e-mail sent to Wikipedia so the Unofficial releases list can be checked against it (see [Unofficial releases](#unofficial-releases)) |
 
 Example: `BOOTLEG_DATA_DIR=/srv/bootleg-data uvicorn app.main:app --host 0.0.0.0 --port 8000`
 
@@ -202,11 +203,13 @@ A mixtape is a long video (a DJ set, a full album upload, a compilation) split i
 
 ## Unofficial releases
 
-Artist pages have an **Unofficial releases** row: mixtapes that are not on streaming services. The list comes from [MusicBrainz](https://musicbrainz.org), a free public music database. Tapes that are on YouTube Music are left out.
+Artist pages have an **Unofficial releases** row: mixtapes that are not on streaming services. The list comes from [MusicBrainz](https://musicbrainz.org), a free public music database, checked against the artist's Wikipedia discography. Only tapes the artist really released are shown: fan-made compilations and bootlegs are left out, and so are tapes that are on YouTube Music.
+
+The Wikipedia check needs a contact address, because Wikipedia refuses automated requests without one. Set `BOOTLEG_WIKI_CONTACT` to a URL or e-mail address you are happy to share with Wikipedia. Without it, Bootleg uses MusicBrainz alone and keeps only tapes that MusicBrainz marks as official or promotional releases. That list is shorter on fakes than before but can still include some fan compilations.
 
 Tap a tape and Bootleg finds it on YouTube. If there is a full-length upload with a tracklist, it opens in mixtape mode. Otherwise Bootleg finds each song on YouTube one by one and lists any it could not find. The first open takes a few seconds (up to about 20 for long tapes); after that it is saved for a week.
 
-Privacy note: this sends artist names and MusicBrainz ids to musicbrainz.org (and cover requests to coverartarchive.org). Nothing about you or your account is sent.
+Privacy note: this sends artist names and MusicBrainz ids to musicbrainz.org (and cover requests to coverartarchive.org). When `BOOTLEG_WIKI_CONTACT` is set, it also sends the artist's Wikidata id and Wikipedia article names to wikidata.org and wikipedia.org, together with the contact you set. Nothing else about you or your account is sent.
 
 ## Lyrics sources
 
