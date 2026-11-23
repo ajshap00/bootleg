@@ -5,8 +5,17 @@ import type { LyricLine } from '../../api/types';
 import { useLyrics } from '../../api/queries';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
 import { getEngine } from '../../player/engine';
-import { useProgress } from '../../player/progress';
 import { usePlayerStore } from '../../player/store';
+import {
+  getDisplayProgress,
+  isPassive,
+  transport,
+  useConnect,
+  useDisplayPlaying,
+  useDisplayProgress,
+  useDisplayTrack,
+  usePassive,
+} from '../../player/connect';
 import { cn } from '../../ui/cn';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
@@ -46,24 +55,26 @@ function activeIndex(lines: LyricLine[], position: number): number {
  * on the frame its time arrives. Re-renders only when the index changes.
  */
 function useActiveLine(lines: LyricLine[]): number {
-  const playing = usePlayerStore((s) => s.playing);
-  const stored = useProgress((s) => activeIndex(lines, s.position));
+  // While another device plays (Connect passive), follow its extrapolated position instead.
+  const passive = usePassive();
+  const playing = useDisplayPlaying();
+  const stored = useDisplayProgress((p) => activeIndex(lines, p.position));
   const [live, setLive] = useState(stored);
   useEffect(() => {
     if (!playing) return;
     let raf = 0;
     const tick = () => {
-      setLive(activeIndex(lines, getEngine().livePosition()));
+      setLive(activeIndex(lines, passive ? getDisplayProgress().position : getEngine().livePosition()));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, lines]);
+  }, [playing, passive, lines]);
   return playing ? live : stored;
 }
 
 export function LyricsView({ compact = false, className }: LyricsViewProps) {
-  const track = usePlayerStore((s) => s.current?.track);
+  const track = useDisplayTrack();
   const params = lyricsParams(track);
   const q = useLyrics(params);
 
@@ -265,7 +276,7 @@ function SyncedLyrics({
   }, [active, scrollToActive]);
 
   useEffect(() => {
-    scrollToActive(activeIndex(lines, useProgress.getState().position), true);
+    scrollToActive(activeIndex(lines, getDisplayProgress().position), true);
     return () => {
       window.clearTimeout(resumeTimer.current);
       anim.current?.stop();
@@ -278,7 +289,7 @@ function SyncedLyrics({
     window.clearTimeout(resumeTimer.current);
     resumeTimer.current = window.setTimeout(() => {
       setFollowing(true);
-      scrollToActive(activeIndex(lines, useProgress.getState().position), false);
+      scrollToActive(activeIndex(lines, getDisplayProgress().position), false);
     }, RESUME_MS);
   }, [lines, scrollToActive, setFollowing]);
 
@@ -291,9 +302,15 @@ function SyncedLyrics({
   const seekTo = useCallback(
     (t: number) => {
       // Like Apple Music: a tapped line plays from there, also when paused or freshly relaunched.
-      const player = usePlayerStore.getState();
-      player.seek(t);
-      if (!player.playing) player.resume();
+      if (isPassive()) {
+        // Another device plays: seek it, and start it if it was paused.
+        transport.seek(t);
+        if (!useConnect.getState().remote?.playing) transport.toggle();
+      } else {
+        const player = usePlayerStore.getState();
+        player.seek(t);
+        if (!player.playing) player.resume();
+      }
       window.clearTimeout(resumeTimer.current);
       setFollowing(true);
     },
