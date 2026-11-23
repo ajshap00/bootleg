@@ -13,7 +13,7 @@ function ToastView({ item }: { item: ToastItem }) {
   useEffect(() => {
     const id = window.setTimeout(() => dismiss(item.id), item.duration);
     return () => window.clearTimeout(id);
-  }, [dismiss, item.id, item.duration]);
+  }, [dismiss, item.id, item.duration, item.version]);
 
   return (
     <motion.div
@@ -24,7 +24,10 @@ function ToastView({ item }: { item: ToastItem }) {
       exit={{ opacity: 0, transition: fadeFast }}
       className="glass-float pointer-events-auto flex min-h-12 w-full max-w-md items-center gap-3 rounded-lg border py-1.5 pr-1.5 pl-4"
     >
-      <p className="min-w-0 flex-1 text-body font-medium text-fg">{item.message}</p>
+      {/* Tapping the message dismisses it, so a toast never blocks what's underneath for long. */}
+      <p className="min-w-0 flex-1 cursor-default text-body font-medium text-fg" onClick={() => dismiss(item.id)}>
+        {item.message}
+      </p>
       {item.action && (
         <Pressable
           className="min-h-11 shrink-0 rounded-full px-4 text-body font-semibold text-accent hover:bg-white/8"

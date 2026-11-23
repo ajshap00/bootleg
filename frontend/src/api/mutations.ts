@@ -303,6 +303,10 @@ export function useAddToPlaylist() {
   });
 }
 
+/** Removals closer together than this join one toast; it also auto-dismisses after this long. */
+const REMOVAL_BATCH_MS = 3500;
+let removalBatch: { playlistId: number; at: number; items: { track: Track; index: number }[] } | null = null;
+
 export function useRemoveFromPlaylist() {
   const add = useAddToPlaylist();
   const remove = useOptimistic<{ playlistId: number; entryId: number }, Playlist>({
@@ -321,14 +325,29 @@ export function useRemoveFromPlaylist() {
     const index = entries.findIndex((e) => e.entryId === entryId);
     const entry = entries[index];
     remove.mutate({ playlistId, entryId });
-    if (entry) {
-      toast('Removed from playlist', {
-        action: {
-          label: 'Undo',
-          onClick: () => add.mutate({ playlistId, tracks: [entry.track], position: index, silent: true }),
-        },
-      });
+    if (!entry) return;
+    // Quick successive removals share one toast ("Removed 3 songs") whose Undo restores them all.
+    const now = Date.now();
+    if (!removalBatch || removalBatch.playlistId !== playlistId || now - removalBatch.at > REMOVAL_BATCH_MS) {
+      removalBatch = { playlistId, at: now, items: [] };
     }
+    const batch = removalBatch;
+    batch.at = now;
+    batch.items.push({ track: entry.track, index });
+    const n = batch.items.length;
+    toast(n === 1 ? 'Removed from playlist' : `Removed ${n} songs`, {
+      group: `playlist-remove:${playlistId}`,
+      duration: REMOVAL_BATCH_MS,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          if (removalBatch === batch) removalBatch = null;
+          // Re-add newest first so each earlier position is still right when its turn comes.
+          for (const it of batch.items.slice().reverse())
+            add.mutate({ playlistId, tracks: [it.track], position: it.index, silent: true });
+        },
+      },
+    });
   };
   return { ...remove, mutate };
 }
