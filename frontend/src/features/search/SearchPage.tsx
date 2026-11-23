@@ -12,6 +12,7 @@ import { Pressable, PressableLink } from '../../ui/Pressable';
 import { RecentSearches } from './RecentSearches';
 import { SearchChips } from './SearchChips';
 import { useSearchChip } from './useSearchChip';
+import { describe, unpack } from './topResultView';
 import { SearchResultsSkeleton, SearchResultsView } from './SearchResults';
 import { useRecentSearches } from './recentStore';
 import { useDebounced } from './useDebounced';
@@ -72,15 +73,29 @@ export function SearchPage() {
   );
   const [chipPick, setChip] = useSearchChip(q);
   const chip = results && (chipPick === 'all' || results.counts[chipPick] > 0) ? chipPick : 'all';
-  // A search that lands on an artist (top pick named like the query) becomes a direct link in recents.
-  const setRecentArtist = useRecentSearches((s) => s.setArtist);
-  const topArtist = results?.top?.kind === 'result' && results.top.top.type === 'artist' ? results.top.top.artist : null;
+  // A search that names one specific thing (the top pick's title, or title + artist, equals the query)
+  // becomes a direct link in recents: artist/album/mixtape/playlist open, a song plays.
+  const setRecentEntity = useRecentSearches((s) => s.setEntity);
+  const topPick = results?.top ?? null;
   useEffect(() => {
-    if (!topArtist || !q) return;
-    const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-    if (norm(topArtist.name) === norm(q))
-      setRecentArtist(q, { browseId: topArtist.browseId, name: topArtist.name, artworkUrl: topArtist.artworkUrl });
-  }, [topArtist, q, setRecentArtist]);
+    if (!topPick || !q) return;
+    const { top } = unpack(topPick);
+    const v = describe(top);
+    const norm = (x: string) => x.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+    const who = top.type === 'track' ? top.track.artist : top.type === 'album' ? top.album.artist : '';
+    const main = who.split(/,| & | x /i)[0] ?? '';
+    const want = norm(q);
+    const names = [v.title, `${v.title} ${main}`, `${main} ${v.title}`, `${v.title} ${who}`, `${who} ${v.title}`].map(norm);
+    if (!names.includes(want)) return;
+    setRecentEntity(q, {
+      title: v.title,
+      subtitle: v.subtitle,
+      artworkUrl: v.art,
+      round: v.round,
+      to: v.to,
+      track: top.type === 'track' ? top.track : undefined,
+    });
+  }, [topPick, q, setRecentEntity]);
   const pickChip = (c: typeof chip) => {
     setChip(c);
     const scroller = pageScroller();

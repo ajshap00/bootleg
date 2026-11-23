@@ -1,21 +1,29 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { Track } from '../../api/types';
 
 export const MAX_RECENT = 15;
 
-/** A recent search whose answer was an artist: the row opens the profile directly. */
-export interface RecentArtist {
-  browseId: string;
-  name: string;
+/**
+ * A recent search whose answer was one specific thing (artist, album, mixtape, playlist or song):
+ * the row opens it (or plays the song) directly instead of re-running the search.
+ */
+export interface RecentEntity {
+  title: string;
+  subtitle: string;
   artworkUrl?: string | null;
+  round: boolean;
+  /** Page to open; absent for a song, which plays. */
+  to?: string;
+  track?: Track;
 }
 
 interface RecentState {
   items: string[];
   /** Keyed by lowercased term. */
-  artists: Record<string, RecentArtist>;
+  entities: Record<string, RecentEntity>;
   add: (q: string) => void;
-  setArtist: (q: string, artist: RecentArtist) => void;
+  setEntity: (q: string, entity: RecentEntity) => void;
   remove: (q: string) => void;
   clear: () => void;
 }
@@ -25,10 +33,14 @@ export const useRecentSearches = create<RecentState>()(
   persist(
     (set) => ({
       items: [],
-      artists: {},
-      setArtist: (q, artist) => {
+      entities: {},
+      setEntity: (q, entity) => {
         const key = q.trim().toLowerCase();
-        set((s) => (s.artists[key]?.browseId === artist.browseId ? s : { artists: { ...s.artists, [key]: artist } }));
+        set((s) => {
+          const cur = s.entities[key];
+          if (cur && cur.to === entity.to && cur.track?.id === entity.track?.id) return s;
+          return { entities: { ...s.entities, [key]: entity } };
+        });
       },
       add: (q) => {
         const term = q.trim();
@@ -38,7 +50,7 @@ export const useRecentSearches = create<RecentState>()(
         }));
       },
       remove: (q) => set((s) => ({ items: s.items.filter((i) => i !== q) })),
-      clear: () => set({ items: [], artists: {} }),
+      clear: () => set({ items: [], entities: {} }),
     }),
     { name: 'bootleg-recent-searches', version: 1 },
   ),

@@ -4,11 +4,40 @@ import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { useRecentSearches } from './recentStore';
+import type { RecentEntity } from './recentStore';
+import { usePlayerStore } from '../../player/store';
+
+const ROW = 'flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 text-left transition-colors hover:bg-white/5 lg:rounded-sm';
+
+/** A search that found one specific thing: opens it (or plays the song) in one tap. */
+function EntityRow({ entity }: { entity: RecentEntity }) {
+  const body = (
+    <>
+      <Artwork src={entity.artworkUrl} shape={entity.round ? 'full' : 'sm'} size={40} className="size-10 shrink-0" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-body font-semibold text-fg">{entity.title}</span>
+        <span className="truncate text-caption text-fg-2">{entity.subtitle}</span>
+      </span>
+    </>
+  );
+  if (entity.to)
+    return (
+      <Link to={entity.to} className={ROW}>
+        {body}
+      </Link>
+    );
+  const track = entity.track;
+  return (
+    <Pressable pressScale={0.985} onClick={() => track && usePlayerStore.getState().play([track], 0)} className={ROW}>
+      {body}
+    </Pressable>
+  );
+}
 
 /** Recent queries: tap to re-run, swipe or tap x to remove, clear all. */
 export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
   const items = useRecentSearches((s) => s.items);
-  const artists = useRecentSearches((s) => s.artists);
+  const entities = useRecentSearches((s) => s.entities);
   const remove = useRecentSearches((s) => s.remove);
   const clear = useRecentSearches((s) => s.clear);
   if (items.length === 0) return null;
@@ -26,18 +55,8 @@ export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
           <li key={q}>
             <SwipeRow actionLabel="Remove" actionIcon="close" direction="left" tone="danger" onCommit={() => remove(q)}>
               <div className="flex items-center">
-                {artists[q.toLowerCase()] ? (
-                  <Link
-                    to={`/artist/${artists[q.toLowerCase()]!.browseId}`}
-                    className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-4 text-left transition-colors hover:bg-white/5 lg:rounded-sm"
-                  >
-                    <Artwork src={artists[q.toLowerCase()]!.artworkUrl} shape="full" size={40} className="size-10 shrink-0" />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate text-body font-semibold text-fg">{artists[q.toLowerCase()]!.name}</span>
-                      <span className="truncate text-caption text-fg-2">Artist</span>
-                    </span>
-                  </Link>
-                ) : (
+                {entities[q.toLowerCase()] ? (
+                  <EntityRow entity={entities[q.toLowerCase()]!} />                ) : (
                   <Pressable
                     pressScale={0.985}
                     onClick={() => onPick(q)}
