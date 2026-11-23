@@ -65,6 +65,8 @@ def init_db() -> None:
 _ADDED_COLUMNS = {"history": {"source": "VARCHAR", "seconds": "FLOAT"}}
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_history_user_played ON history (user_id, played_at)",
+    # Covers the stats queries (GROUP BY track_id / day over a played_at range) without table reads.
+    "CREATE INDEX IF NOT EXISTS ix_history_stats ON history (user_id, played_at, track_id, seconds)",
     # Imported plays dedupe on (user, track, time); live plays are never constrained.
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_history_import ON history (user_id, track_id, played_at) "
     "WHERE source IS NOT NULL",

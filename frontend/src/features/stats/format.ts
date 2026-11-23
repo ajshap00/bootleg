@@ -7,3 +7,34 @@ export function formatListening(seconds: number): string {
   if (m > 0) return `${m}m`;
   return `${s}s`;
 }
+
+/** Whole minutes, grouped: "1,284". */
+export function minutes(seconds: number): number {
+  return Math.round(Math.max(0, seconds) / 60);
+}
+
+export function formatMinutes(seconds: number): string {
+  return `${minutes(seconds).toLocaleString()} min`;
+}
+
+export function formatStreams(n: number): string {
+  return `${n.toLocaleString()} ${n === 1 ? 'stream' : 'streams'}`;
+}
+
+/** Axis ticks: in full under 10,000, compact above (12K, 1.2M). */
+export function formatTick(n: number, max: number): string {
+  if (max < 10_000) return Math.round(n).toLocaleString();
+  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}
+
+/** "hip hop" -> "Hip Hop", "r&b" -> "R&B". */
+export function genreLabel(genre: string): string {
+  return genre
+    .replace(/(^|[\s\-/])(\p{L})/gu, (_m, sep: string, c: string) => sep + c.toUpperCase())
+    .replace(/\b(R&b|Edm|Idm|Ebm|Uk|Dj)\b/g, (w) => w.toUpperCase());
+}
+
+export function formatDate(iso: string | null): string {
+  if (!iso) return '–';
+  return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}

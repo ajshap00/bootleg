@@ -72,10 +72,10 @@ def test_extended_history_threshold_and_podcasts(login, client):
     assert len(hist) == 3 and {h["track"]["source"] for h in hist} == {"spotify"}
     t = hist[0]["track"]
     assert t["id"].startswith("spotify:") and t["id"] == t["videoId"] and t["artworkUrl"] is None
-    stats = client.get("/api/stats?days=30").json()
-    assert stats["totalPlays"] == 3 and stats["totalSeconds"] == 430  # seconds actually played
-    assert stats["topTracks"][0]["track"]["title"] == "Song A" and stats["topTracks"][0]["plays"] == 2
-    assert stats["topArtists"][0]["artist"] == "Artist X" and stats["topArtists"][0]["plays"] == 2
+    stats = client.get("/api/stats/overview?days=30").json()
+    assert stats["totals"]["streams"] == 3 and stats["totals"]["seconds"] == 430  # seconds actually played
+    assert stats["tracks"][0]["track"]["title"] == "Song A" and stats["tracks"][0]["streams"] == 2
+    assert stats["artists"][0]["name"] == "Artist X" and stats["artists"][0]["streams"] == 2
 
 
 def test_account_data_format_uses_hash_ids(login, client):
@@ -123,7 +123,7 @@ def test_reimport_is_idempotent_and_newer_export_adds_only_new(login, client):
     newer = old + [ext("A", "X", at=NOW - timedelta(days=1))]
     rep = upload(client, ("c.json", newer)).json()
     assert rep["playsImported"] == 1 and rep["duplicates"] == 3
-    assert client.get("/api/stats?days=0").json()["totalPlays"] == 4
+    assert client.get("/api/stats/overview?days=0").json()["totals"]["streams"] == 4
 
 
 def test_extended_supersedes_account_data_in_its_span(login, client):
@@ -160,11 +160,11 @@ def test_all_time_stats(login, client):
     login()
     upload(client, ("a.json", [ext("Old", "X", at=NOW - timedelta(days=800)), ext("New", "Y", at=NOW - timedelta(days=2))]))
     client.post("/api/history", json={"track": track("a1111111111", artist="Live")})
-    assert client.get("/api/stats?days=30").json()["totalPlays"] == 2
-    assert client.get("/api/stats?days=365").json()["totalPlays"] == 2
-    every = client.get("/api/stats?days=0").json()
-    assert every["days"] == 0 and every["totalPlays"] == 3 and every["totalSeconds"] == 600
-    assert client.get("/api/stats?days=-1").status_code == 422
+    assert client.get("/api/stats/overview?days=30").json()["totals"]["streams"] == 2
+    assert client.get("/api/stats/overview?days=365").json()["totals"]["streams"] == 2
+    every = client.get("/api/stats/overview?days=0").json()
+    assert every["range"]["days"] == 0 and every["totals"]["streams"] == 3 and every["totals"]["seconds"] == 600
+    assert client.get("/api/stats/overview?days=-1").status_code == 422
 
 
 WAYNE = "UCO9zJy7HWrIS3ojB4Lr7Yqw"
@@ -177,8 +177,8 @@ def test_spotify_artist_merges_with_ytmusic_artist_via_cache(login, client):
     upload(client, ("a.json", [ext("A Milli", "Lil Wayne"), ext("Lollipop", "lil wayne", at=NOW - timedelta(days=2))]))
     stored = [h["track"] for h in client.get("/api/history").json() if h["track"]["source"] == "spotify"]
     assert {t["artistId"] for t in stored} == {WAYNE}  # credited at import from the cache
-    top = client.get("/api/stats?days=0").json()["topArtists"]
-    assert [(a["artist"], a["artistId"], a["plays"]) for a in top] == [("Lil Wayne", WAYNE, 3)]
+    top = client.get("/api/stats/overview?days=0").json()["artists"]
+    assert [(a["name"], a["artistId"], a["streams"]) for a in top] == [("Lil Wayne", WAYNE, 3)]
 
 
 def test_background_credits_store_artist_ids(login, client, monkeypatch):
@@ -200,8 +200,8 @@ def test_background_credits_store_artist_ids(login, client, monkeypatch):
     looked.clear()
     assert asyncio.run(sh.credit_artists(pause=0)) == 0 and looked == []  # misses are cached too
     client.post("/api/history", json={"track": track("b2222222222", artist="Chief Keef", artistId="UCkeef")})
-    top = client.get("/api/stats?days=0").json()["topArtists"]
-    assert (top[0]["artistId"], top[0]["plays"]) == ("UCkeef", 2)
+    top = client.get("/api/stats/overview?days=0").json()["artists"]
+    assert (top[0]["artistId"], top[0]["streams"]) == ("UCkeef", 2)
 
 
 def test_sql_aggregation_matches_row_by_row(login, client):
@@ -219,10 +219,10 @@ def test_sql_aggregation_matches_row_by_row(login, client):
     for _ in range(3):
         client.post("/api/history", json={"track": track("a1111111111", artist="A0")})
     expect_plays["A0"] += 3
-    st = client.get("/api/stats?days=0").json()
-    assert st["totalPlays"] == sum(expect_plays.values())
-    assert abs(st["totalSeconds"] - (expect_secs + 600)) < 1e-6
-    got = {a["artist"]: a["plays"] for a in st["topArtists"]}
+    st = client.get("/api/stats/overview?days=0").json()
+    assert st["totals"]["streams"] == sum(expect_plays.values())
+    assert abs(st["totals"]["seconds"] - (expect_secs + 600)) < 1e-6
+    got = {a["name"]: a["streams"] for a in st["artists"]}
     assert got == expect_plays
 
 
@@ -261,7 +261,7 @@ def test_stats_never_trigger_matching(login, client, monkeypatch):
         raise AssertionError("matched")
 
     monkeypatch.setattr(imports, "match_row", boom)
-    assert client.get("/api/stats?days=0").status_code == 200
+    assert client.get("/api/stats/overview?days=0").status_code == 200
     assert client.get("/api/history").status_code == 200
 
 
@@ -305,9 +305,9 @@ def test_performance_100k_rows(login, client):
     assert rep["playsImported"] + rep["playsSkippedShort"] == 100_000
     assert took < 10, took
     t0 = time.perf_counter()
-    st = client.get("/api/stats?days=0").json()
+    st = client.get("/api/stats/overview?days=0&limit=10").json()
     took = time.perf_counter() - t0
-    assert st["totalPlays"] == rep["playsImported"] and len(st["topArtists"]) == 10
+    assert st["totals"]["streams"] == rep["playsImported"] and len(st["artists"]) == 10
     assert took < 1, took
 
 
@@ -325,5 +325,5 @@ def test_non_latin_names_get_distinct_ids_and_no_lookup(login, client, monkeypat
 
     monkeypatch.setattr(attribution, "_search_artists", search)
     assert asyncio.run(sh.credit_artists(pause=0)) == 0 and looked == []
-    top = client.get("/api/stats?days=0").json()["topArtists"]
-    assert sorted(a["artist"] for a in top) == ["Кино", "宇多田ヒカル"]
+    top = client.get("/api/stats/overview?days=0").json()["artists"]
+    assert sorted(a["name"] for a in top) == ["Кино", "宇多田ヒカル"]

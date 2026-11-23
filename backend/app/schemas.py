@@ -197,24 +197,120 @@ class HistoryEntry(Camel):
     track: Track
 
 
-class TopArtistStat(Camel):
-    artist: str
-    artist_id: str | None = None
-    plays: int
-    artwork_url: str | None = None
+class StatRange(Camel):
+    days: int | None = None  # 7/30/90/180/365, 0 = all time; None for a custom range
+    start: str | None = None  # first local day included (ISO date); None = since the first play
+    end: str  # last local day included (ISO date)
 
 
-class TopTrackStat(Camel):
+class StatTotals(Camel):
+    streams: int = 0
+    seconds: float = 0
+    tracks: int = 0
+    artists: int = 0
+    albums: int = 0
+    days_active: int = 0
+
+
+class StatPoint(Camel):
+    start: str  # ISO date of the bucket's first day
+    streams: int
+    seconds: float
+
+
+class StatTimeline(Camel):
+    bucket: Literal["day", "week", "month"]
+    points: list[StatPoint]
+
+
+class TrackStat(Camel):
+    rank: int
     track: Track
-    plays: int
+    streams: int
+    seconds: float
+    artist_key: str
+    album_key: str | None = None
 
 
-class Stats(Camel):
-    days: int
-    total_plays: int
-    total_seconds: float
-    top_artists: list[TopArtistStat] = []
-    top_tracks: list[TopTrackStat] = []
+class ArtistStat(Camel):
+    rank: int
+    key: str
+    name: str
+    artist_id: str | None = None
+    artwork_url: str | None = None
+    streams: int
+    seconds: float
+    genres: list[str] = []
+
+
+class AlbumStat(Camel):
+    rank: int
+    key: str
+    title: str
+    artist: str
+    artist_key: str
+    album_id: str | None = None
+    artwork_url: str | None = None
+    streams: int
+    seconds: float
+
+
+class GenreStat(Camel):
+    rank: int
+    genre: str
+    streams: int
+    seconds: float
+    artist_count: int
+    artists: list[str] = []  # top 3 names
+    artwork_urls: list[str] = []  # top artists' artwork, for a mosaic
+
+
+class StatsOverview(Camel):
+    range: StatRange
+    sort: Literal["streams", "minutes"]
+    totals: StatTotals
+    timeline: StatTimeline
+    tracks: list[TrackStat]
+    artists: list[ArtistStat]
+    albums: list[AlbumStat]
+    genres: list[GenreStat]
+    genres_partial: bool = False
+
+
+class ArtistStats(Camel):
+    range: StatRange
+    sort: Literal["streams", "minutes"]
+    artist: ArtistStat  # rank 0 = no plays in the range
+    artist_count: int  # artists played in the range
+    totals: StatTotals
+    first_played: str | None = None  # all time
+    last_played: str | None = None
+    timeline: StatTimeline
+    tracks: list[TrackStat]
+    albums: list[AlbumStat]
+
+
+class AlbumStats(Camel):
+    range: StatRange
+    sort: Literal["streams", "minutes"]
+    album: AlbumStat
+    album_count: int
+    totals: StatTotals
+    first_played: str | None = None
+    last_played: str | None = None
+    timeline: StatTimeline
+    tracks: list[TrackStat]
+
+
+class GenreStats(Camel):
+    range: StatRange
+    sort: Literal["streams", "minutes"]
+    genre: GenreStat
+    totals: StatTotals
+    timeline: StatTimeline
+    artists: list[ArtistStat]
+    tracks: list[TrackStat]
+    genres_partial: bool = False
 
 
 class SpotifyQuery(Camel):

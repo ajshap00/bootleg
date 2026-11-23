@@ -33,10 +33,11 @@ def test_history_resume_stats(login, client):
     client.post("/api/history", json={"track": track("b2222222222", artist="Y")})
     hist = client.get("/api/history?limit=2").json()
     assert [h["track"]["id"] for h in hist] == ["b2222222222", "a1111111111"]
-    stats = client.get("/api/stats?days=30").json()
-    assert stats["totalPlays"] == 3 and stats["totalSeconds"] == 600 and stats["days"] == 30
-    assert stats["topArtists"][0] == {"artist": "X", "artistId": None, "plays": 2, "artworkUrl": track("a1111111111")["artworkUrl"]}
-    assert stats["topTracks"][0]["plays"] == 2
+    stats = client.get("/api/stats/overview?days=30").json()
+    assert stats["totals"]["streams"] == 3 and stats["totals"]["seconds"] == 600 and stats["range"]["days"] == 30
+    top = stats["artists"][0]
+    assert (top["name"], top["artistId"], top["streams"], top["artworkUrl"]) == ("X", None, 2, track("a1111111111")["artworkUrl"])
+    assert stats["tracks"][0]["streams"] == 2
     assert client.get("/api/resume/a1111111111").json() == {"position": None}
     client.put("/api/resume/a1111111111", json={"position": 123.5})
     assert client.get("/api/resume/a1111111111").json() == {"position": 123.5}

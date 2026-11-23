@@ -10,9 +10,8 @@ from app import youtube_service as yt
 from app import unreleased
 from app.attribution import candidates
 from app.external_cache import write_cache
-from app.routers.history import top_artists
 
-from conftest import track
+from conftest import stats_top_artists as top_artists, track
 
 WAYNE = "UC4IAZ3dowcXyvVYBx4hucSQ"
 
@@ -221,8 +220,8 @@ def test_history_attributes_fan_upload_and_stats_credit_artist(login, client, ar
         assert client.post("/api/history", json={"track": body}).status_code == 200
     recorded = next(h["track"] for h in client.get("/api/history").json() if h["track"]["id"] == "f1111111111")
     assert (recorded["artist"], recorded["artistId"]) == ("Lil Wayne", WAYNE)
-    top = client.get("/api/stats").json()["topArtists"]
-    assert len(top) == 1 and top[0]["artist"] == "Lil Wayne" and top[0]["artistId"] == WAYNE and top[0]["plays"] == 3
+    top = client.get("/api/stats/overview").json()["artists"]
+    assert len(top) == 1 and top[0]["name"] == "Lil Wayne" and top[0]["artistId"] == WAYNE and top[0]["streams"] == 3
 
 
 # ---------------------------------------------------------------- stats grouping (pure)

@@ -209,14 +209,6 @@ export interface HistoryEntry {
   track: Track;
 }
 
-export interface Stats {
-  days: number;
-  totalPlays: number;
-  totalSeconds: number;
-  topArtists: { artist: string; artistId?: string | null; plays: number; artworkUrl?: string | null }[];
-  topTracks: { track: Track; plays: number }[];
-}
-
 export interface SpotifyMatch {
   row: number;
   query: { title: string; artist: string; album?: string | null; duration?: number | null; local?: boolean };

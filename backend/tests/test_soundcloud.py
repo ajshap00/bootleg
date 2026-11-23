@@ -657,7 +657,7 @@ def _t(tid, source, artist, artist_id=None, art=None):
 
 
 def test_stats_merge_one_artist_across_three_sources(client):
-    from app.routers.history import top_artists
+    from conftest import stats_top_artists as top_artists
 
     played = [_t("a", "ytmusic", "Chief Keef", "UCkeef", "/ytm.jpg"), _t("sc:1", "soundcloud", "Chief Keef", art="/sc.jpg"),
               _t("b", "youtube", "Chief Keef ft. Tadoe", art="/yt.jpg")]
@@ -666,7 +666,7 @@ def test_stats_merge_one_artist_across_three_sources(client):
 
 
 def test_stats_name_only_rows_merge_once_cache_knows_the_id(client):
-    from app.routers.history import top_artists
+    from conftest import stats_top_artists as top_artists
 
     played = [_t("sc:1", "soundcloud", "chief keef"), _t("b", "youtube", "Chief Keef")]
     assert [(r.artist_id, r.plays) for r in top_artists(played)] == [(None, 2)]  # grouped by name, no id yet

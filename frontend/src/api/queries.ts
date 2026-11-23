@@ -15,7 +15,6 @@ import type {
   SearchResults,
   Share,
   SoundCloudResults,
-  Stats,
   Track,
   UnofficialRelease,
   UnofficialTape,
@@ -54,7 +53,6 @@ export const qk = {
   playlists: ['playlists', 'list'] as const,
   playlist: (id: number) => ['playlists', 'detail', id] as const,
   history: (limit: number) => ['history', limit] as const,
-  stats: (days: number) => ['stats', days] as const,
   users: ['users'] as const,
   shares: ['shares'] as const,
 };
@@ -343,15 +341,6 @@ export function useHistory(limit = 100) {
   return useQuery({
     queryKey: qk.history(limit),
     queryFn: () => api.get<HistoryEntry[]>('/api/history', { query: { limit } }),
-    staleTime: ONE_MIN,
-  });
-}
-
-export function useStats(days = 30) {
-  return useQuery({
-    queryKey: qk.stats(days),
-    queryFn: () => api.get<Stats>('/api/stats', { query: { days } }),
-    placeholderData: keepPreviousData,
     staleTime: ONE_MIN,
   });
 }

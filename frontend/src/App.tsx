@@ -29,6 +29,9 @@ const SavedAlbumsPage = lazy(() => routeLoaders.saved().then((m) => ({ default: 
 const SavedArtistsPage = lazy(() => routeLoaders.saved().then((m) => ({ default: m.SavedArtistsPage })));
 const HistoryPage = lazy(() => routeLoaders.history().then((m) => ({ default: m.HistoryPage })));
 const StatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.StatsPage })));
+const ArtistStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.ArtistStatsPage })));
+const AlbumStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.AlbumStatsPage })));
+const GenreStatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.GenreStatsPage })));
 const ImportPage = lazy(() => routeLoaders.import().then((m) => ({ default: m.ImportPage })));
 const SharesPage = lazy(() => routeLoaders.shares().then((m) => ({ default: m.SharesPage })));
 const DownloadsPage = lazy(() => routeLoaders.downloads().then((m) => ({ default: m.DownloadsPage })));
@@ -107,6 +110,9 @@ const router = createBrowserRouter([
       { path: '/library/history', element: lazyRoute(HistoryPage) },
       { path: '/library/downloads', element: lazyRoute(DownloadsPage) },
       { path: '/stats', element: lazyRoute(StatsPage) },
+      { path: '/stats/artist/:key', element: lazyRoute(ArtistStatsPage) },
+      { path: '/stats/album/:key', element: lazyRoute(AlbumStatsPage) },
+      { path: '/stats/genre/:genre', element: lazyRoute(GenreStatsPage) },
       { path: '/import', element: lazyRoute(ImportPage) },
       { path: '/shares', element: lazyRoute(SharesPage) },
       { path: '/settings', element: lazyRoute(SettingsPage) },

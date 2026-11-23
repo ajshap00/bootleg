@@ -196,7 +196,7 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
   (that evidence is remembered in memory per `sc:` id so history/likes/playlist adds, which
   only get the client's Track, are credited the same way). History, likes and playlist adds
   attribute cache-only before writing.
-- Stats: `topArtists` group by `artistId` when present, else by normalized primary artist
+- Stats: artists group by `artistId` when present, else by normalized primary artist
   (feat. removed). A name that no play carries an id for is resolved through the attribution
   cache (`attr:artist:<name>`), so YT Music, YouTube and SoundCloud plays of one artist land on
   one row with the YT Music browseId; the label is the canonical name when known, else the most
@@ -414,12 +414,60 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 | GET | /api/history?limit=100 | – | `HistoryEntry[]` (newest first) |
 | GET | /api/resume/{trackId} | – | `{position: number \| null}` |
 | PUT | /api/resume/{trackId} | `{position}` | `{ok}` (client sends for tracks > 600 s, every 10 s and on pause; position 0 clears) |
-| GET | /api/stats?days=30 | – | `Stats` (`days` 0–3650; `days=0` = all time, no lower bound, echoed as `days: 0`) |
 
-Stats are aggregated in SQL per track (`GROUP BY track_id`, index `(user_id, played_at)`), so
-200k-row histories answer in well under a second. `totalSeconds` sums `history.seconds` (seconds
-actually played, set for imported plays) and the track's `duration` for live plays (no `seconds`).
-Stats never trigger matching or network lookups (attribution cache reads only).
+### Listening stats (`backend/app/routers/stats.py`, `stats_agg.py`, `genres.py`)
+| Method | Path | Response |
+|---|---|---|
+| GET | /api/stats/overview | `StatsOverview` |
+| GET | /api/stats/artist/{artistKey} | `ArtistStats` (404 when never played) |
+| GET | /api/stats/album/{albumKey} | `AlbumStats` (404 when never played) |
+| GET | /api/stats/genre/{genre} | `GenreStats` (empty lists for an unknown genre) |
+
+Query, all endpoints: a range, `sort=streams|minutes` (default streams; every list and every
+`rank` follows it), `tz` = the client's UTC offset in minutes east (−840…840, default 0; local days
+for custom ranges and the timeline). Overview also takes `limit` (1–1000, default 50) per list;
+drill-down lists are complete (genre tracks: top 100).
+- Range: `days` = 7, 30, 90, 180, 365 or 0 (all time), default 30; or a custom `from` + `to`
+  (local ISO dates, both inclusive, at most 10 years apart). Anything else → 422.
+  `range = {days: number | null, start: string | null, end: string}` echoes it (`start` null = all time).
+- Keys: `artistKey` = the YT Music artistId, else `name:<norm(primary artist)>`; `albumKey` = the YT
+  albumId, else `name:<norm(album)>|<norm(primary artist)>` (URL-encode them). Keys come from every
+  track the user ever played, so they are stable across ranges. A name-only album (Spotify imports)
+  merges into the albumId most tracks of the same artist with the same album name carry
+  (edition words such as "(Deluxe)" ignored). A song played from a Spotify import and from YT
+  Music is one track row (same artist key + title without "feat."), whose `track` prefers the YT
+  Music Track (an imported `spotify:` Track plays through the resolve path).
+- Metrics: a stream = one history row. `seconds` = imported plays' seconds actually played
+  (`ms_played`), plus the track's full `duration` for each live play: the client posts a live play
+  once, at the 30 s threshold, so its `position` (~30 s) is not time listened. Live minutes are
+  therefore an upper-bound approximation for skipped tracks.
+- `StatsOverview = {range, sort, totals, timeline, tracks: TrackStat[], artists: ArtistStat[],
+  albums: AlbumStat[], genres: GenreStat[], genresPartial}`;
+  `totals = {streams, seconds, tracks, artists, albums, daysActive}` (distinct songs/artists/albums
+  and local days with a play); `timeline = {bucket: 'day'|'week'|'month', points: {start, streams,
+  seconds}[]}`: days up to 92 days, ISO weeks (Monday) up to 2 years, else months, empty buckets
+  included, from the range start (all time: the first play) to its end.
+- `TrackStat = {rank, track: Track, streams, seconds, artistKey, albumKey}`;
+  `ArtistStat = {rank, key, name, artistId, artworkUrl, streams, seconds, genres}`;
+  `AlbumStat = {rank, key, title, artist, artistKey, albumId, artworkUrl, streams, seconds}`;
+  `GenreStat = {rank, genre, streams, seconds, artistCount, artists (top 3 names), artworkUrls}`.
+- `ArtistStats = {range, sort, artist (rank 0 = no plays in the range), artistCount, totals,
+  firstPlayed, lastPlayed (all time, ISO), timeline, tracks (every song of theirs played in the
+  range), albums}`. `AlbumStats` has the same shape with `album`, `albumCount` and the album's
+  tracks (only plays from that album). `GenreStats = {range, sort, genre, totals, timeline,
+  artists, tracks, genresPartial}`.
+- Genres: MusicBrainz, per artist name: `find_artist` (exact normalized name, score ≥ 90, one
+  match), then `artist/{mbid}?inc=genres+tags`; MB `genres` are the tags on MB's curated genre list,
+  so free-form tags never count; the top 3 by votes are kept, lowercase. Cached 30 days in
+  `ExternalCache` (`genres:artist:<norm(name)>`), misses as `[]`. An artist's plays count fully
+  toward each of its genres. Requests read the cache only; the 30 most-streamed artists of the
+  range without a cached entry are queued (bounded queue of 100, one sequential worker behind the
+  1 req/s MusicBrainz gate, at most `BOOTLEG_GENRE_LOOKUPS` = 1000 artists per process start).
+  `genresPartial` is true while any of them is queued, so the client refetches until it clears.
+- Speed: one `GROUP BY track_id` per period plus one `GROUP BY day` for the timeline, on the
+  covering index `ix_history_stats (user_id, played_at, track_id, seconds)`; track JSON is parsed
+  in Python once per distinct track. 100k plays answer in about 0.5 s. Stats never trigger
+  matching or network lookups on the request path.
 
 ### Imports
 | Method | Path | Body | Response |
@@ -470,7 +518,7 @@ timestamps. Nothing is matched to YouTube at import time.
   (`match_row`, full cascade: ISRC-less YT Music songs, videos, SoundCloud, plain YouTube) for
   `title`/`artist`/`album`, cached 30 days in `ExternalCache`, and returns the match when its
   confidence ≥ 0.7, else 404. The client swaps the Track before playing; the new play is then
-  recorded under the playable id (top tracks show it as a separate entry; the artist merges).
+  recorded under the playable id; stats merge both into one song row (same artist, same title without "feat.").
 - Schema changes for existing databases run at startup (`db.migrate`): `ALTER TABLE history ADD
   COLUMN` for `source` / `seconds` when missing, plus `CREATE INDEX IF NOT EXISTS` for both
   indexes.

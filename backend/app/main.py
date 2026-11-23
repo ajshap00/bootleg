@@ -14,12 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import attribution, auth, spotify_history, stream
+from . import attribution, auth, explicit_backfill, genres, spotify_history, stream
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, unofficial
+from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, stats, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -63,12 +63,16 @@ async def lifespan(app: FastAPI):
     backfill = asyncio.create_task(attribution.backfill())
     # Imported Spotify artists not credited yet (a previous run hit its cap or YT Music errors).
     credits = asyncio.create_task(spotify_history.credit_artists(spotify_history.LOOKUP_DELAY))
+    # Tracks saved before the explicit flag existed read back as not explicit; low priority.
+    explicit = asyncio.create_task(explicit_backfill.backfill())
     try:
         yield
     finally:
         backfill.cancel()
         credits.cancel()
+        explicit.cancel()
         spotify_history.cancel_credits()
+        genres.cancel()
         await app.state.http.aclose()
 
 
@@ -114,7 +118,7 @@ def create_app() -> FastAPI:
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
-              history.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
+              history.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
               connect.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():

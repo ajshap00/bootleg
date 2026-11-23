@@ -42,6 +42,30 @@ def _no_soundcloud(monkeypatch):
     soundcloud_service._track_cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _no_genre_lookups(monkeypatch):
+    """MusicBrainz genre lookups never run in tests; tests of the worker call it directly."""
+    from app import genres
+
+    monkeypatch.setattr(genres, "schedule", lambda _names: set())
+
+
+def stats_top_artists(tracks):
+    """Artist rows for Track objects played once each, grouped the way /api/stats/overview groups them."""
+    from types import SimpleNamespace
+
+    from app import stats_agg as sa
+
+    metas = {t.id: sa.Meta.from_json(t.id, t.model_dump_json(by_alias=True)) for t in tracks}
+    ident = sa.build_identity(metas.values(), {})
+    roll = sa.roll_up(ident, metas, {tid: sa.TrackAgg(1, 1, 0.0) for tid in metas})
+    return [
+        SimpleNamespace(artist=ident.artists[k].name, artist_id=ident.artists[k].artist_id, plays=acc.streams,
+                        artwork_url=ident.artists[k].artwork_url)
+        for k, acc in sa.ranked(roll.artists, "streams")
+    ]
+
+
 @pytest.fixture()
 def client(tmp_path):
     engine = db._make_engine(f"sqlite:///{tmp_path / 'test.db'}")

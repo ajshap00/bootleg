@@ -210,3 +210,9 @@ async def list_extra_groups(client: httpx.AsyncClient, mbid: str) -> list[dict[s
         return [*promo.values(), *eps]
 
     return await _cached(f"mb:extra:v{EXTRA_CACHE_VERSION}:{mbid}", make)
+
+
+async def artist_genres(client: httpx.AsyncClient, mbid: str) -> dict[str, Any]:
+    """The artist with its genres and tags (`inc=genres+tags`); not cached here: `genres.py`
+    caches the picked genres for 30 days."""
+    return await _fetch(client, f"artist/{mbid}", {"inc": "genres+tags"})
