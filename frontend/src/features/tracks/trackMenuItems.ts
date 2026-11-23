@@ -12,6 +12,7 @@ import type { ContextMenuItem } from '../../ui/ContextMenu';
 import { toast } from '../../ui/toast';
 import { pickerStore } from '../playlists/pickerStore';
 import { shareStore } from '../shares/shareStore';
+import { editDetailsStore } from './editDetails';
 
 /**
  * Append to the queue (after Next Up) with an Undo toast; while another device plays, to its queue.
@@ -126,6 +127,7 @@ export function useTrackMenuItems(track: Track, opts: TrackMenuOptions = {}): Co
       },
     });
   }
+  items.push({ label: 'Edit Details…', icon: 'edit', onSelect: () => editDetailsStore.getState().open(track) });
   items.push({
     label: 'Share…',
     icon: 'share',

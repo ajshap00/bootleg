@@ -335,6 +335,36 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
   in memory for 10 min either way. Until it is ready, the page's own songs and singles are used.
 - Concurrent requests for one artist share a run.
 
+### Track overrides (`backend/app/overrides.py`, `backend/app/routers/track_overrides.py`)
+Corrected song details, e.g. a leak credited to the uploader instead of the real artist.
+**Global**: this is a private server, so every user sees an override and any logged-in user can
+edit or reset it (the last editor is recorded).
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | /api/track-overrides/{trackId} | – | `TrackOverride` (`edited: false` and null fields when none) |
+| PUT | /api/track-overrides/{trackId} | `TrackOverrideInput` (partial) | `TrackOverride` |
+| DELETE | /api/track-overrides/{trackId} | – | `TrackOverride` (reset: back to the original) |
+
+- `TrackOverride = {trackId, edited, title, artist, artistIds, album, albumId, explicit, updatedBy
+  (username), updatedAt, original: Track | null (stored, without the override), track: Track | null
+  (what every response serves now)}`. A null field is not overridden.
+- PUT: only the fields sent change; `null` or `""` clears one; clearing every field deletes the
+  override. `track` = the client's copy: required (else 404) when the server never stored the track,
+  so the original is kept for a reset. Limits: title/artist/album ≤ 300 chars, albumId ≤ 100, at most
+  10 `artistIds`, each a YT channel id (`UC…`), a `spotify:<id>` search artist (resolved to its YT
+  artist id, 422 when there is none) or an artist some user saved; anything else is 422. Linking
+  artists (`artistIds` non-empty) needs an `artist` name (422), so stats group under that name.
+- Effect: `artistIds[0]` becomes `artistId` (the artist link and the stats identity); `[]` unlinks
+  (`artistId` null). Every linked artist's `GET /api/artist/{id}/unreleased` lists the track first;
+  an override whose `artistIds` omits an artist removes the track from that artist's list.
+- Applied on the way out, never stored into `tracks.data`: stored-track reads (`tracks_repo.load_tracks`:
+  playlists, likes, history, shares), search (all three), artist, album, YT playlist, track, related,
+  unofficial tape, resolve, Connect state/commands, and stats (`routers/stats.py::_metas`, so plays count
+  under the corrected artist). `upsert_track` puts the stored originals back into overridden fields, so a
+  client re-sending a served Track (like, playlist add, history) never overwrites the original.
+- The table is small and kept in memory, reloaded on every write; cached catalog responses stay
+  original and get the override per request.
+
 ### Unofficial releases (mixtapes not on streaming)
 | Method | Path | Response |
 |---|---|---|

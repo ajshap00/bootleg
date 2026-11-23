@@ -118,6 +118,38 @@ export interface UnofficialRelease {
 }
 
 /** GET /api/unofficial/{id}: how to play it. */
+/**
+ * GET/PUT/DELETE /api/track-overrides/{id}: corrected song details, global for every user.
+ * A null field is not overridden. `artistIds[0]` becomes the served Track's `artistId`; `[]` unlinks.
+ */
+export interface TrackOverride {
+  trackId: string;
+  edited: boolean;
+  title: string | null;
+  artist: string | null;
+  artistIds: string[] | null;
+  album: string | null;
+  albumId: string | null;
+  explicit: boolean | null;
+  /** username of the last editor */
+  updatedBy: string | null;
+  updatedAt: string | null;
+  /** the stored track without the override (null when the server never saved it) */
+  original: Track | null;
+  /** what every response serves now */
+  track: Track | null;
+}
+
+/** PUT body: only the fields sent change; null or "" clears one. `track` = the client's copy. */
+export interface TrackOverrideInput {
+  track?: Track;
+  title?: string | null;
+  artist?: string | null;
+  artistIds?: string[] | null;
+  album?: string | null;
+  explicit?: boolean | null;
+}
+
 /** GET /api/artist/{id}/unreleased: fan uploads credited to the artist, most viewed first. */
 export interface UnreleasedResults {
   tracks: Track[];

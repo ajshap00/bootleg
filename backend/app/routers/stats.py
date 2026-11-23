@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import ColumnElement
 from sqlmodel import Session, col, func, select
 
-from .. import genres
+from .. import genres, overrides
 from .. import schemas as s
 from .. import stats_agg as sa
 from ..auth import CurrentUser, current_user
@@ -118,9 +118,10 @@ def _per_track(session: Session, user_id: int, p: Period) -> dict[str, sa.TrackA
 
 def _metas(session: Session, ids: list[str]) -> dict[str, sa.Meta]:
     out: dict[str, sa.Meta] = {}
+    ovs = overrides.current(session)  # corrected details: plays count under the corrected artist
     for i in range(0, len(ids), 500):
         for tid, data in session.exec(select(TrackRow.id, TrackRow.data).where(col(TrackRow.id).in_(ids[i:i + 500]))).all():
-            out[tid] = sa.Meta.from_json(tid, data)
+            out[tid] = sa.Meta.from_json(tid, overrides.apply_json(tid, data, ovs))
     return out
 
 

@@ -12,6 +12,7 @@ from .. import schemas as s
 from .. import unofficial
 from ..auth import current_user
 from ..errors import ApiError, not_found
+from ..overrides import apply_overrides
 from .catalog import artist_page
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
@@ -33,7 +34,7 @@ async def unofficial_tape(release_group_id: str, request: Request) -> s.Unoffici
         except ValueError:
             raise not_found("release") from None
     try:
-        return await unofficial.resolve(request.app.state.http, release_group_id)
+        return await apply_overrides(await unofficial.resolve(request.app.state.http, release_group_id))
     except (mb.MusicBrainzError, genius.GeniusError) as exc:
         raise ApiError(502, str(exc)) from exc
     except unofficial.ReleaseNotFound:

@@ -33,6 +33,7 @@ parallel builders never edit the same file.
 | `wikipedia.py` | **only** module calling Wikipedia/Wikidata; runs only when `BOOTLEG_WIKI_CONTACT` is set; `ExternalCache` 7 days | mixtape titles from the artist's discography article (cross-reference for unofficial releases) |
 | `unofficial_match.py` | pure matching rules for unofficial tapes (full video, per track, official-title filter) | unit tested |
 | `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |
+| `overrides.py` | track overrides (corrected details, global): in-memory table, `apply_overrides` for any response model, stored-JSON patch for stats | `routers/track_overrides.py` serves GET/PUT/DELETE |
 | `titles.py` | `clean_title`, `detect_labels` | pure, unit tested |
 | `mixtape_parse.py` | `parse_timestamps(description, duration) -> list[MixtapeEntry]`, `entries_to_tracks` | pure, unit tested |
 | `soundcloud_service.py` | **only** module calling SoundCloud (api-v2 + media CDN): client_id, search tracks/sets, set hydration, playability filter, mapping to `Track` (`sc:<id>`), stream signing, HLS plan (m3u8 + segment sizes) | returns `schemas` objects; raises `SoundCloudError` (an `ExtractionError`) |

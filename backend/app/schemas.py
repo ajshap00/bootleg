@@ -1,7 +1,7 @@
 """Wire models. JSON is camelCase and mirrors frontend/src/api/types.ts exactly."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer
@@ -426,3 +426,31 @@ class UnofficialTape(Camel):
     video_id: str | None = None
     tracks: list[Track] = []
     missing: list[str] = []
+
+
+class TrackOverrideBody(Camel):
+    """PUT /api/track-overrides/{id}: only the fields sent change; null or "" clears one.
+    `track` = the client's copy, stored first when the server has never saved this track."""
+
+    track: Track | None = None
+    title: str | None = Field(default=None, max_length=300)
+    artist: str | None = Field(default=None, max_length=300)
+    artist_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(default=None, max_length=10)
+    album: str | None = Field(default=None, max_length=300)
+    album_id: str | None = Field(default=None, max_length=100)
+    explicit: bool | None = None
+
+
+class TrackOverride(Camel):
+    track_id: str
+    edited: bool
+    title: str | None = None
+    artist: str | None = None
+    artist_ids: list[str] | None = None
+    album: str | None = None
+    album_id: str | None = None
+    explicit: bool | None = None
+    updated_by: str | None = None  # username
+    updated_at: str | None = None
+    original: Track | None = None  # the stored track without the override
+    track: Track | None = None  # what every response serves now

@@ -19,6 +19,7 @@ from .. import schemas as s
 from ..auth import CurrentUser, current_user
 from ..connect import ConnectError, ConnectHub
 from ..errors import ApiError
+from ..overrides import apply, cached
 
 router = APIRouter(prefix="/api/connect", dependencies=[Depends(current_user)])
 
@@ -171,6 +172,7 @@ async def get_state(user: CurrentUser, h: Hub) -> dict:
 @router.put("/state", dependencies=[Depends(_cap_body)])
 async def put_state(body: StateBody, user: CurrentUser, h: Hub) -> dict:
     assert user.id is not None
+    body = apply(body, cached())  # corrected track details (in memory: no database here)
     payload = body.model_dump(by_alias=True, exclude={"device_id", "seq", "claim"})
     if body.queue is None:
         payload.pop("queue")
@@ -186,7 +188,7 @@ async def put_state(body: StateBody, user: CurrentUser, h: Hub) -> dict:
 async def post_command(body: CommandBody, user: CurrentUser, h: Hub) -> dict:
     assert user.id is not None
     try:
-        fields = body.model_dump(by_alias=True, exclude={"device_id", "action"})
+        fields = apply(body, cached()).model_dump(by_alias=True, exclude={"device_id", "action"})
         h.command(user.id, body.device_id, body.action, {k: v for k, v in fields.items() if v is not None})
     except ConnectError as e:
         raise _raise(e) from None

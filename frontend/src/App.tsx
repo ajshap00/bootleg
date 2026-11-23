@@ -15,6 +15,7 @@ import { AlbumPage, YtPlaylistPage } from './features/album';
 import { HomePage } from './features/home';
 import { LibraryPage } from './features/library';
 import { PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
+import { EditDetailsHost } from './features/tracks/EditDetailsSheet';
 import { ShareHost } from './features/shares';
 import { PaletteHost } from './features/palette';
 import { LyricsPrefetcher } from './features/lyrics';
@@ -86,6 +87,7 @@ function ShellWithPlaylists() {
       <PlaylistPickerHost />
       <PaletteHost />
       <ShareHost />
+      <EditDetailsHost />
       <LyricsPrefetcher />
       <DownloadsHost />
     </>

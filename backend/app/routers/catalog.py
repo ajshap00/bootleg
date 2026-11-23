@@ -8,8 +8,10 @@ from collections.abc import Awaitable
 from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Query, Request
+from sqlmodel import Session
 
 from .. import catalog_merge as cm
+from .. import overrides as ov
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
 from .. import soundcloud_service as sc
@@ -19,7 +21,9 @@ from .. import unreleased as unreleased_mod
 from .. import youtube_service as yt
 from ..auth import current_user
 from ..cache import TTLCache
+from ..db import get_engine, run_db
 from ..errors import ApiError, not_found
+from ..tracks_repo import load_tracks
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 log = logging.getLogger("bootleg.catalog")
@@ -78,7 +82,7 @@ async def search(q: str = Query("")) -> s.SearchResults:
     if cached is None:
         cached, degraded = await _search_spotify_first(q)
         search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return cached
+    return await ov.apply_overrides(cached)
 
 
 async def _search_spotify_first(q: str) -> tuple[s.SearchResults, bool]:
@@ -119,7 +123,7 @@ async def search_youtube(q: str = Query("")) -> list[s.Track]:
     if cached is None:
         cached, degraded = await yt.search_youtube_only(q)
         youtube_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return cached
+    return await ov.apply_overrides(cached)
 
 
 @router.get("/search/soundcloud", response_model=s.SoundCloudResults)
@@ -132,7 +136,7 @@ async def search_soundcloud(q: str = Query("")) -> s.SoundCloudResults:
         tracks, sets, degraded = await sc.search(q)
         cached = s.SoundCloudResults(tracks=tracks, sets=sets)
         soundcloud_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return cached
+    return await ov.apply_overrides(cached)
 
 
 @router.get("/search/suggest", response_model=list[str])
@@ -179,8 +183,8 @@ async def artist(browse_id: str) -> s.ArtistPage:
         yt_id = await ss.youtube_artist_id(browse_id) if spc.parse_id(browse_id) else None
         if not yt_id:
             raise not_found("artist")
-        return await artist_page(yt_id)
-    return await artist_page(browse_id)
+        return await ov.apply_overrides(await artist_page(yt_id))
+    return await ov.apply_overrides(await artist_page(browse_id))
 
 
 @router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)
@@ -191,11 +195,37 @@ async def artist_unreleased(browse_id: str) -> s.UnreleasedResults:
         cached = s.UnreleasedResults(tracks=tracks, degraded=degraded)
         ttl = UNRELEASED_DEGRADED_TTL if degraded else DEGRADED_TTL if not tracks else None
         unreleased_cache.set(browse_id, cached, ttl)
-    return cached
+    return await _with_linked(browse_id, cached)
+
+
+async def _with_linked(browse_id: str, found: s.UnreleasedResults) -> s.UnreleasedResults:
+    """Track overrides on the (cached) unreleased list: tracks a user linked to this artist come
+    first; tracks linked to other artists only (or unlinked on purpose) leave it."""
+    ovs = await ov.load()
+    if not ovs:
+        return found
+    def linked_here(tid: str) -> bool | None:
+        o = ovs.get(tid)
+        return None if o is None or o.artist_ids is None else browse_id in o.artist_ids
+    kept = [t for t in found.tracks if linked_here(t.id) is not False]
+    have = {t.id for t in kept}
+    extra_ids = [tid for tid in ovs if tid not in have and linked_here(tid)]
+    stored = await run_db(_stored_tracks, extra_ids) if extra_ids else {}
+    extra = [stored[tid] for tid in extra_ids if tid in stored]
+    return s.UnreleasedResults(tracks=extra + ov.apply(kept, ovs), degraded=found.degraded)
+
+
+def _stored_tracks(ids: list[str]) -> dict[str, s.Track]:
+    with Session(get_engine()) as session:
+        return load_tracks(session, ids)
 
 
 @router.get("/album/{browse_id}", response_model=s.AlbumPage)
 async def album(browse_id: str) -> s.AlbumPage:
+    return await ov.apply_overrides(await _album(browse_id))
+
+
+async def _album(browse_id: str) -> s.AlbumPage:
     if browse_id.startswith("sc:"):  # a SoundCloud set saved with kind album/ep/single opens here
         sc.sc_id(browse_id)
         return await album_cache.get_or_set(browse_id, lambda: sc.set_page(browse_id))
@@ -246,23 +276,23 @@ async def _album_with_catalog(browse_id: str) -> tuple[s.AlbumPage, bool]:
 async def ytplaylist(playlist_id: str) -> s.AlbumPage:
     if playlist_id.startswith("sc:"):  # a SoundCloud set (search "SoundCloud" shelf)
         sc.sc_id(playlist_id)
-        return await playlist_cache.get_or_set(playlist_id, lambda: sc.set_page(playlist_id))
-    return await playlist_cache.get_or_set(playlist_id, lambda: yt.playlist(playlist_id))
+        return await ov.apply_overrides(await playlist_cache.get_or_set(playlist_id, lambda: sc.set_page(playlist_id)))
+    return await ov.apply_overrides(await playlist_cache.get_or_set(playlist_id, lambda: yt.playlist(playlist_id)))
 
 
 @router.get("/track/{video_id}", response_model=s.Track)
 async def track(video_id: str) -> s.Track:
-    return await (sc.track(video_id) if video_id.startswith("sc:") else yt.track(video_id))
+    return await ov.apply_overrides(await (sc.track(video_id) if video_id.startswith("sc:") else yt.track(video_id)))
 
 
 @router.get("/related/{video_id}", response_model=list[s.Track])
 async def related(video_id: str) -> list[s.Track]:
     if video_id.startswith("sc:"):
         try:
-            return await sc.related(video_id)
+            return await ov.apply_overrides(await sc.related(video_id))
         except sc.SoundCloudError:  # autoplay just stops instead of erroring
             return []
-    return await yt.related(video_id)
+    return await ov.apply_overrides(await yt.related(video_id))
 
 
 @router.get("/lyrics", response_model=s.Lyrics)

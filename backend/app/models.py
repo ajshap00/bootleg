@@ -121,3 +121,18 @@ class ExternalCache(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value_json: str
     fetched_at: datetime = Field(default_factory=utcnow)
+
+
+class TrackOverride(SQLModel, table=True):
+    """Details a user corrected on a track (global: every user sees them). NULL = not overridden."""
+
+    __tablename__ = "track_overrides"
+    track_id: str = Field(primary_key=True)
+    title: str | None = None
+    artist: str | None = None
+    artist_ids: str | None = None  # JSON list of artist browseIds; "[]" = unlinked on purpose
+    album: str | None = None
+    album_id: str | None = None
+    explicit: bool | None = None
+    updated_by: int | None = None  # users.id
+    updated_at: datetime = Field(default_factory=utcnow)

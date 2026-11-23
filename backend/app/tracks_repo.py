@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
+from . import overrides
 from . import schemas as s
 from .models import Playlist, PlaylistEntry, TrackRow, utcnow
 
@@ -16,8 +17,11 @@ def iso(dt: datetime) -> str:
 
 
 def upsert_track(session: Session, track: s.Track) -> None:
-    payload = track.model_dump_json(by_alias=True)
     row = session.get(TrackRow, track.id)
+    ov = overrides.current(session).get(track.id)
+    if ov is not None and row is not None:
+        track = overrides.keep_original(row_to_track(row), track, ov)
+    payload = track.model_dump_json(by_alias=True)
     if row is None:
         session.add(TrackRow(id=track.id, data=payload))
     elif row.data != payload:
@@ -35,12 +39,14 @@ def row_to_track(row: TrackRow) -> s.Track:
     return s.Track.model_validate_json(row.data)
 
 
-def load_tracks(session: Session, ids: Iterable[str]) -> dict[str, s.Track]:
+def load_tracks(session: Session, ids: Iterable[str], raw: bool = False) -> dict[str, s.Track]:
+    """Stored Tracks by id, with track overrides applied unless `raw`."""
     ids = list(set(ids))
     if not ids:
         return {}
     rows = session.exec(select(TrackRow).where(TrackRow.id.in_(ids))).all()  # type: ignore[attr-defined]
-    return {r.id: row_to_track(r) for r in rows}
+    ovs = {} if raw else overrides.current(session)
+    return {r.id: overrides.apply_track(row_to_track(r), ovs) for r in rows}
 
 
 def playlist_summary(session: Session, pl: Playlist) -> s.PlaylistSummary:

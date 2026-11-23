@@ -14,12 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import attribution, auth, explicit_backfill, genres, spotify_history, stream
+from . import attribution, auth, explicit_backfill, genres, overrides, spotify_history, stream
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, stats, unofficial
+from .routers import catalog, connect, history, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -52,6 +52,7 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    overrides.current()  # warm: Connect applies track overrides without the database
     install_shutdown_hook(app.state.connect)
     settings.covers_dir.mkdir(parents=True, exist_ok=True)
     app.state.http = httpx.AsyncClient(
@@ -119,6 +120,7 @@ def create_app() -> FastAPI:
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
+              track_overrides.router,
               connect.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():

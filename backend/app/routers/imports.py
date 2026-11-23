@@ -27,6 +27,7 @@ from ..db import get_engine, run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
 from ..models import Playlist, TrackRow
+from ..overrides import apply_overrides
 from ..tracks_repo import playlist_full
 from .playlists import insert_tracks
 
@@ -360,7 +361,7 @@ async def resolve_track(track_id: str) -> s.Track:
 @resolve_router.get("/resolve/{track_id}", response_model=s.Track)
 async def resolve_any(track_id: str) -> s.Track:
     """`spotify:` (imported or catalog) and `itunes:` tracks: the playable match, or 404."""
-    return await resolve_track(track_id)
+    return await apply_overrides(await resolve_track(track_id))
 
 
 @resolve_router.get("/spotify-track/{track_id}/resolve", response_model=s.Track)
@@ -368,4 +369,4 @@ async def resolve_spotify_track(track_id: str) -> s.Track:
     """Older clients' path for `spotify:` tracks (same as /api/resolve/{id})."""
     if not track_id.startswith("spotify:"):
         raise ApiError(404, "unknown Spotify track")
-    return await resolve_track(track_id)
+    return await apply_overrides(await resolve_track(track_id))
