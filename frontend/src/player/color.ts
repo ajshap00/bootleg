@@ -9,6 +9,8 @@ export interface ArtworkColors {
   secondary: Rgb;
   /** Identity of the artwork these colors came from; changes trigger gradient crossfades. */
   key: string;
+  /** Black/white/grey cover: use a neutral silver accent instead of tinting it. */
+  neutral?: boolean;
 }
 
 const FALLBACK: ArtworkColors = { dominant: [255, 84, 112], secondary: [60, 40, 90], key: 'default' };
@@ -78,7 +80,9 @@ function toAccent(c: Rgb): Rgb {
 /** Deep, muted version for backgrounds. */
 function toBackdrop(c: Rgb): Rgb {
   const [h, s, l] = rgbToHsl(c);
-  return hslToRgb(h, Math.min(Math.max(s, 0.3), 0.7), Math.min(l, 0.32));
+  // Near-grey stays grey (neutral covers); colored ones get a floor so the wash reads as a tint.
+  const sat = s < 0.08 ? s : Math.min(Math.max(s, 0.3), 0.7);
+  return hslToRgb(h, sat, Math.min(l, 0.32));
 }
 
 /** Hue bins for dominance; adjacent bins blend so a gradient across a bin edge still counts as one color. */
@@ -117,7 +121,11 @@ function sample(img: HTMLImageElement, key: string): ArtworkColors {
     e.g += rgb[1];
     e.b += rgb[2];
   }
-  if (!total || chromatic / total < MIN_CHROMATIC_SHARE) return { ...FALLBACK, key };
+  if (!total) return { ...FALLBACK, key };
+  if (chromatic / total < MIN_CHROMATIC_SHARE) {
+    const grey: Rgb = [128, 128, 132];
+    return { dominant: grey, secondary: grey, key, neutral: true };
+  }
 
   const at = (i: number) => bins[(i + HUE_BINS) % HUE_BINS]!;
   const ranked = bins
@@ -155,14 +163,24 @@ export function extractColors(url: string): Promise<ArtworkColors> {
   return p;
 }
 
+/** Grey covers: silver accent (passes contrast on the dark UI) over charcoal backdrops. */
+const NEUTRAL_ACCENT: Rgb = [214, 214, 220];
+const NEUTRAL_BACKDROP_1: Rgb = [58, 58, 62];
+const NEUTRAL_BACKDROP_2: Rgb = [30, 30, 34];
+
 const join = (c: Rgb) => `${c[0]} ${c[1]} ${c[2]}`;
 
 function applyColors(colors: ArtworkColors): void {
   const root = document.documentElement.style;
-  const accent = toAccent(colors.dominant);
-  root.setProperty('--accent-rgb', join(accent));
-  root.setProperty('--np-grad-1', join(toBackdrop(colors.dominant)));
-  root.setProperty('--np-grad-2', join(toBackdrop(colors.secondary)));
+  if (colors.neutral) {
+    root.setProperty('--accent-rgb', join(NEUTRAL_ACCENT));
+    root.setProperty('--np-grad-1', join(NEUTRAL_BACKDROP_1));
+    root.setProperty('--np-grad-2', join(NEUTRAL_BACKDROP_2));
+  } else {
+    root.setProperty('--accent-rgb', join(toAccent(colors.dominant)));
+    root.setProperty('--np-grad-1', join(toBackdrop(colors.dominant)));
+    root.setProperty('--np-grad-2', join(toBackdrop(colors.secondary)));
+  }
   useArtworkColors.setState({ colors });
 }
 

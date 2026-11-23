@@ -55,7 +55,8 @@ export function Artwork({
     if (!size && boxRef.current) setMeasured(boxRef.current.offsetWidth || 480);
   }, [size]);
   const px = size ?? measured;
-  const sized = !!rawSrc && rawSrc.startsWith('/api/img') && !rawSrc.includes('&s=');
+  // Only proxied remote art (`/api/img?u=…`) takes a size hint; local files like `/api/img/cover/x.jpg` don't.
+  const sized = !!rawSrc && rawSrc.startsWith('/api/img?') && !rawSrc.includes('&s=');
   const src = !rawSrc ? null : !sized ? rawSrc : px > 0 ? `${rawSrc}&s=${bucketFor(px)}` : null;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
