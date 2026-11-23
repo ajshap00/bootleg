@@ -17,7 +17,7 @@ export interface TrackListProps {
   numbered?: boolean;
   /** Labels to leave off the row chips. */
   hideLabels?: readonly Label[];
-  scrollParent?: 'window' | RefObject<HTMLElement | null>;
+  scrollParent?: 'page' | RefObject<HTMLElement | null>;
   className?: string;
   /** Opaque row background; default matches the page. */
   rowClassName?: string;

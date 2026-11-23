@@ -1,0 +1,36 @@
+import type { ReactNode } from 'react';
+import type { Track } from '../../api/types';
+import { Artwork } from '../../ui/Artwork';
+import { ContextMenu } from '../../ui/ContextMenu';
+import { ExplicitBadge } from '../../ui/ExplicitBadge';
+import { useTrackMenuItems } from './trackMenuItems';
+import type { TrackMenuOptions } from './trackMenuItems';
+
+/** Song header at the top of the mobile menu sheet, so it is clear what the actions apply to. */
+function TrackMenuHeader({ track }: { track: Track }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Artwork src={track.artworkUrl} shape="sm" size={48} />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-body font-semibold text-fg">{track.title}</span>
+          <ExplicitBadge explicit={track.explicit} />
+        </div>
+        <span className="block truncate text-caption text-fg-2">{track.artist}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Wraps a song row: long-press (touch) and right-click (desktop) open the song menu, and a
+ * ContextMenuTrigger placed in the children opens it from a visible button.
+ */
+export function TrackMenu({ track, children, ...opts }: TrackMenuOptions & { track: Track; children: ReactNode }) {
+  const items = useTrackMenuItems(track, opts);
+  return (
+    <ContextMenu items={items} header={<TrackMenuHeader track={track} />}>
+      {children}
+    </ContextMenu>
+  );
+}

@@ -4,7 +4,8 @@ import { Artwork } from '../ui/Artwork';
 import { EmptyState } from '../ui/EmptyState';
 import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
-import { SwipeRow } from '../ui/SwipeRow';
+import { ContextMenuTrigger } from '../ui/ContextMenu';
+import { TrackMenu } from '../features/tracks/TrackMenu';
 import { VirtualList } from '../ui/VirtualList';
 import { cn } from '../ui/cn';
 import { formatTime } from './format';
@@ -23,10 +24,10 @@ interface RowProps {
   current?: boolean;
   /** Pointer-down handler for the drag handle; omit to hide the handle. */
   onHandleDown?: (e: React.PointerEvent) => void;
-  removable?: boolean;
 }
 
-function QueueRow({ item, bg, current, onHandleDown, removable = true }: RowProps) {
+/** Queue entry with the song menu ("Remove from Queue" lives there, not behind a swipe). */
+function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
   const playing = usePlayerStore((s) => s.playing);
   const { track } = item;
   const body = (
@@ -50,12 +51,17 @@ function QueueRow({ item, bg, current, onHandleDown, removable = true }: RowProp
           <span className="tabular text-caption text-fg-3">{formatTime(track.duration)}</span>
         )}
       </Pressable>
+      <ContextMenuTrigger label={`More options for ${track.title}`} />
       {onHandleDown && (
         <div
           aria-label="Drag to reorder"
           role="button"
           tabIndex={-1}
-          onPointerDown={onHandleDown}
+          onPointerDown={(e) => {
+            // Not a long-press for the song menu: holding the handle before dragging is normal.
+            e.stopPropagation();
+            onHandleDown(e);
+          }}
           className="flex size-11 shrink-0 cursor-grab items-center justify-center text-fg-3 active:cursor-grabbing"
           style={{ touchAction: 'none' }}
         >
@@ -64,17 +70,10 @@ function QueueRow({ item, bg, current, onHandleDown, removable = true }: RowProp
       )}
     </div>
   );
-  if (!removable || current) return body;
   return (
-    <SwipeRow
-      actionLabel="Remove"
-      actionIcon="close"
-      tone="danger"
-      className={bg}
-      onCommit={() => usePlayerStore.getState().removeFromQueue(item.uid)}
-    >
+    <TrackMenu track={track} queueUid={item.uid}>
       {body}
-    </SwipeRow>
+    </TrackMenu>
   );
 }
 
@@ -104,7 +103,7 @@ function SectionHeader({ children, action }: { children: React.ReactNode; action
 }
 
 export interface QueueProps {
-  /** Tailwind background class for rows; must be opaque for the swipe-to-remove layer. */
+  /** Tailwind background class for rows; opaque so a dragged row hides the rows under it. */
   rowBg?: string;
   className?: string;
 }
@@ -126,7 +125,7 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
   return (
     <div ref={scrollRef} className={cn('h-full overflow-y-auto px-2 pb-8', className)}>
       <SectionHeader>Now playing</SectionHeader>
-      <QueueRow item={current} bg={rowBg} current removable={false} />
+      <QueueRow item={current} bg={rowBg} current />
 
       {nextUp.length > 0 && (
         <>

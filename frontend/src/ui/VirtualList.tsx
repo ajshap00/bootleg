@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import type { Key, ReactNode, RefObject } from 'react';
-import { useVirtualizer, useWindowVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Virtualizer } from '@tanstack/react-virtual';
+import { pageScroller } from '../layout/pageScroll';
 import { cn } from './cn';
 
 export interface VirtualListProps<T> {
@@ -11,41 +12,64 @@ export interface VirtualListProps<T> {
   renderItem: (item: T, index: number) => ReactNode;
   getKey?: (item: T, index: number) => Key;
   overscan?: number;
-  /** 'window' (default) or a ref to the scrolling container element. */
-  scrollParent?: 'window' | RefObject<HTMLElement | null>;
+  /** 'page' (default): the shell's page scroller (pageScroll.ts). Or a ref to another scrolling container. */
+  scrollParent?: 'page' | RefObject<HTMLElement | null>;
   className?: string;
 }
 
 /** TanStack Virtual wrapper for long lists. Works with page scroll or a scroll container. */
-export function VirtualList<T>({ scrollParent = 'window', ...props }: VirtualListProps<T>) {
-  return scrollParent === 'window' ? (
-    <WindowList {...props} />
-  ) : (
-    <ElementList {...props} scrollRef={scrollParent} />
+export function VirtualList<T>({ scrollParent = 'page', ...props }: VirtualListProps<T>) {
+  const getScroller = useCallback(
+    () => (scrollParent === 'page' ? pageScroller() : scrollParent.current),
+    [scrollParent],
   );
+  return <ScrollerList {...props} getScroller={getScroller} />;
 }
 
 type InnerProps<T> = Omit<VirtualListProps<T>, 'scrollParent'>;
 
-function WindowList<T>(props: InnerProps<T>) {
+function ScrollerList<T>({ getScroller, ...props }: InnerProps<T> & { getScroller: () => HTMLElement | null }) {
   const parentRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
-
+  const [scrollerReady, markReady] = useReducer(() => true, false);
   const count = props.items.length;
 
+  // A scroller passed by ref is usually an ancestor, and React attaches ancestor refs after this
+  // list's layout effects: the virtualizer's first look finds null and, with nothing re-rendering
+  // the list, it would stay empty. Effects run after refs attach, so render once more from here.
+  useEffect(() => {
+    if (getScroller()) markReady();
+  }, [getScroller]);
+
+  // Offset of the list inside the scroller (headers above it); re-measured when anything there resizes.
   useLayoutEffect(() => {
     const el = parentRef.current;
-    if (!el) return;
-    const measure = () => setMargin(Math.round(el.getBoundingClientRect().top + window.scrollY));
+    const scroller = getScroller();
+    if (!el || !scroller) return;
+    const measure = () =>
+      setMargin(Math.round(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop));
     measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(document.body);
+    // Measure on the next frame: setting state inside the observer callback can re-trigger it
+    // in the same frame ("ResizeObserver loop completed with undelivered notifications").
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measure);
+    });
+    for (const child of scroller.children) ro.observe(child);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [count]);
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [count, scrollerReady, getScroller]);
 
-  const virtualizer = useWindowVirtualizer({
-    count: props.items.length,
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is used as documented
+  const virtualizer = useVirtualizer({
+    count,
+    getScrollElement: getScroller,
+    // Mount at the current offset (as useWindowVirtualizer does), or a back-nav restore gets reset to 0.
+    initialOffset: () => getScroller()?.scrollTop ?? 0,
     estimateSize: () => props.estimateSize,
     overscan: props.overscan ?? 8,
     scrollMargin: margin,
@@ -53,19 +77,6 @@ function WindowList<T>(props: InnerProps<T>) {
   });
 
   return <Rows {...props} virtualizer={virtualizer} containerRef={parentRef} scrollMargin={margin} />;
-}
-
-function ElementList<T>({ scrollRef, ...props }: InnerProps<T> & { scrollRef: RefObject<HTMLElement | null> }) {
-  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is used as documented
-  const virtualizer = useVirtualizer({
-    count: props.items.length,
-    estimateSize: () => props.estimateSize,
-    overscan: props.overscan ?? 8,
-    getScrollElement: () => scrollRef.current,
-    getItemKey: props.getKey ? (i) => props.getKey!(props.items[i] as T, i) : undefined,
-  });
-
-  return <Rows {...props} virtualizer={virtualizer} scrollMargin={0} />;
 }
 
 function Rows<T>({
@@ -76,8 +87,8 @@ function Rows<T>({
   containerRef,
   scrollMargin,
 }: InnerProps<T> & {
-  virtualizer: Virtualizer<Window, Element> | Virtualizer<HTMLElement, Element>;
-  containerRef?: RefObject<HTMLDivElement | null>;
+  virtualizer: Virtualizer<HTMLElement, Element>;
+  containerRef: RefObject<HTMLDivElement | null>;
   scrollMargin: number;
 }) {
   return (

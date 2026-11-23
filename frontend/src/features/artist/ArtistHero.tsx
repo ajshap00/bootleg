@@ -4,6 +4,7 @@ import type { ArtistPage as ArtistData } from "../../api/types";
 import { useToggleSaveArtist } from "../../api/mutations";
 import { useIsArtistSaved } from "../../api/queries";
 import { useIsReducedMotion } from "../../design/motion";
+import { pageScrollRef } from "../../layout/pageScroll";
 import { Artwork } from "../../ui/Artwork";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
@@ -22,7 +23,7 @@ export function ArtistHero({
 }) {
   const navigate = useNavigate();
   const reduce = useIsReducedMotion();
-  const { scrollY } = useScroll();
+  const { scrollY } = useScroll({ container: pageScrollRef });
   const y = useTransform(
     scrollY,
     [0, PARALLAX_RANGE],

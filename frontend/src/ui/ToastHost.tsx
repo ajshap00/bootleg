@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { Pressable } from './Pressable';
@@ -39,10 +40,14 @@ function ToastView({ item }: { item: ToastItem }) {
   );
 }
 
-/** Mount once. Sits above the bottom chrome via the shell's --chrome-bottom variable. */
+/**
+ * Mount once. Sits above the bottom chrome via the shell's --chrome-bottom variable (set on <html>).
+ * Portaled to <body>: the shell is a fixed box (its own stacking context), so from inside it the
+ * toasts could not rise above overlays portaled to <body> (Now Playing, sheets, menus).
+ */
 export function ToastHost() {
   const toasts = useToastStore((s) => s.toasts);
-  return (
+  return createPortal(
     <div
       className="pointer-events-none fixed inset-x-0 z-toast flex flex-col items-center gap-2 px-4"
       style={{ bottom: 'calc(var(--chrome-bottom, var(--safe-bottom)) + 12px)' }}
@@ -53,6 +58,7 @@ export function ToastHost() {
           <ToastView key={t.id} item={t} />
         ))}
       </AnimatePresence>
-    </div>
+    </div>,
+    document.body,
   );
 }

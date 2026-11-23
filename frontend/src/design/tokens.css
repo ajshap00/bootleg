@@ -153,14 +153,35 @@
   }
 
   html {
-    scrollbar-gutter: stable;
     background: var(--bg);
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
 
-  html:has([data-fullbleed]) {
-    scrollbar-gutter: auto;
+  /*
+   * Inside the app shell the document never scrolls: #page-scroll is the only scroller.
+   * With window scrolling, iOS (standalone PWA most of all) shifts the layout viewport when the
+   * keyboard opens, on rubber-band and after resuming, and position:fixed bars drift with it.
+   */
+  html:has(#page-scroll),
+  html:has(#page-scroll) body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  #page-scroll {
+    scrollbar-gutter: stable;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Fixed full-viewport app frame; no transform/filter here, so fixed chrome inside stays viewport-relative. */
+  .app-shell {
+    position: fixed;
+    inset: 0 0 auto 0;
+    height: 100vh;
+    height: -webkit-fill-available;
+    height: 100dvh;
+    overflow: hidden;
   }
 
   /* No body background: the fixed ambient wash (AppShell) sits behind page content over html's --bg. */

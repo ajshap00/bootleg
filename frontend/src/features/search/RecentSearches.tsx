@@ -21,7 +21,7 @@ export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
       <ul className="-mx-4">
         {items.map((q) => (
           <li key={q}>
-            <SwipeRow actionLabel="Remove" actionIcon="close" tone="danger" onCommit={() => remove(q)}>
+            <SwipeRow actionLabel="Remove" actionIcon="close" direction="left" tone="danger" onCommit={() => remove(q)}>
               <div className="flex items-center">
                 <Pressable
                   pressScale={0.985}

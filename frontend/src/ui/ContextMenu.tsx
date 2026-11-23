@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { fadeFast, springs } from '../design/motion';
 import { Icon } from './Icons';
+import { IconButton } from './IconButton';
 import type { IconName } from './Icons';
 import { Pressable } from './Pressable';
 import { Sheet } from './Sheet';
@@ -56,9 +57,13 @@ const MOVE_TOLERANCE = 8;
 const MENU_W = 232;
 const ROW_H = 44;
 
+/** Lets a visible button inside the menu's children open it (ContextMenuTrigger). */
+const OpenFromContext = createContext<((anchor: HTMLElement) => void) | null>(null);
+
 /**
  * Right-click on desktop opens a popover at the cursor; long-press on touch
- * opens the same actions in a bottom sheet.
+ * opens the same actions in a bottom sheet. A ContextMenuTrigger inside the
+ * children opens it too: a popover under the button on desktop, the sheet on mobile.
  */
 export function ContextMenu({ items, children, className, disabled, header }: ContextMenuProps) {
   const [open, setOpen] = useState<Open | null>(null);
@@ -69,6 +74,15 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
   const releaseGuard = useRef<(() => void) | undefined>(undefined);
 
   const close = useCallback(() => setOpen(null), []);
+  const openFrom = useCallback(
+    (anchor: HTMLElement) => {
+      if (disabled) return;
+      const r = anchor.getBoundingClientRect();
+      const desktop = window.matchMedia('(min-width: 1024px)').matches;
+      setOpen({ x: r.right - MENU_W, y: r.bottom + 4, touch: !desktop });
+    },
+    [disabled],
+  );
   const cancelPress = () => window.clearTimeout(timer.current);
 
   useEffect(
@@ -154,7 +168,7 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
         }
       }}
     >
-      {children}
+      <OpenFromContext.Provider value={openFrom}>{children}</OpenFromContext.Provider>
 
       <Sheet open={!!open?.touch} onClose={close}>
         {header && <div className="mx-4 mb-2 border-b border-line pb-3">{header}</div>}
@@ -189,6 +203,24 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
         document.body,
       )}
     </div>
+  );
+}
+
+/** Visible "more" button (44px target) that opens the enclosing ContextMenu. */
+export function ContextMenuTrigger({ label, className }: { label: string; className?: string }) {
+  const openFrom = useContext(OpenFromContext);
+  return (
+    <IconButton
+      icon="more"
+      label={label}
+      aria-haspopup="menu"
+      className={cn('shrink-0', className)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        openFrom?.(e.currentTarget);
+      }}
+    />
   );
 }
 

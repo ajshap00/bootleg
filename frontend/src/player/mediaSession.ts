@@ -19,17 +19,24 @@ export function startMediaSession(): void {
       /* action unsupported in this browser */
     }
   };
-  set('play', () => store.getState().resume());
-  set('pause', () => store.getState().pause());
-  set('previoustrack', () => store.getState().prev());
-  set('nexttrack', () => store.getState().next(false));
-  set('seekto', (d) => {
-    if (typeof d.seekTime === 'number') store.getState().seek(d.seekTime);
-  });
-  // No seekbackward/seekforward: when they are registered, iOS (lock screen, CarPlay) may show
-  // +/-10 s buttons instead of previous/next track, like a video. Scrubbing still works via seekto.
-  set('seekbackward', null);
-  set('seekforward', null);
+  // Idempotent. iOS WebKit can drop or reset handlers when an <audio> element gets a new src or
+  // starts playing, and then falls back to its default (+/-10 s skip) buttons on the lock screen
+  // and CarPlay. So this runs at start, on every track change and on every play/playing/
+  // loadedmetadata of any audio element (crossfade uses two).
+  const registerHandlers = () => {
+    set('play', () => store.getState().resume());
+    set('pause', () => store.getState().pause());
+    set('previoustrack', () => store.getState().prev());
+    set('nexttrack', () => store.getState().next(false));
+    set('seekto', (d) => {
+      if (typeof d.seekTime === 'number') store.getState().seek(d.seekTime);
+    });
+    // Never seekbackward/seekforward: when they are registered, iOS (lock screen, CarPlay) shows
+    // +/-10 s buttons instead of previous/next track, like a video. Scrubbing still works via seekto.
+    set('seekbackward', null);
+    set('seekforward', null);
+  };
+  registerHandlers();
 
   const updatePosition = () => {
     const { duration, position } = useProgress.getState();
@@ -56,9 +63,8 @@ export function startMediaSession(): void {
       title: track.title,
       artist: track.artist,
       album: track.album ?? '',
-      artwork: art
-        ? [96, 192, 256, 384, 512].map((n) => ({ src: art, sizes: `${n}x${n}`, type: 'image/jpeg' }))
-        : [],
+      // No `type`: the image proxy may serve webp or png as well as jpeg; a wrong type can make iOS skip it.
+      artwork: art ? [96, 192, 256, 384, 512].map((n) => ({ src: art, sizes: `${n}x${n}` })) : [],
     });
   };
 
@@ -67,6 +73,7 @@ export function startMediaSession(): void {
     if (s.current?.uid !== p.current?.uid) {
       updateMetadata();
       updatePosition();
+      registerHandlers();
     }
     if (s.playing !== p.playing || s.status !== p.status) {
       ms.playbackState = !s.current ? 'none' : s.playing ? 'playing' : 'paused';
@@ -82,4 +89,16 @@ export function startMediaSession(): void {
       updatePosition();
     }
   });
+
+  // Media events do not bubble, but a capturing listener on the document sees them for every
+  // element. Re-assert metadata too: iOS can clear it when the source changes.
+  const onMediaEvent = (e: Event) => {
+    if (!(e.target instanceof HTMLMediaElement)) return;
+    registerHandlers();
+    if (e.type === 'loadedmetadata') {
+      updateMetadata();
+      updatePosition();
+    }
+  };
+  for (const type of ['play', 'playing', 'loadedmetadata']) document.addEventListener(type, onMediaEvent, true);
 }

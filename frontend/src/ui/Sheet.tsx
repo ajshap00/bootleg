@@ -31,19 +31,9 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    // position:fixed lock: the only way to stop the page scrolling behind a sheet on iOS Safari.
-    const { body } = document;
-    const y = window.scrollY;
-    const prev = { overflow: body.style.overflow, position: body.style.position, top: body.style.top, width: body.style.width };
-    body.style.overflow = 'hidden';
-    body.style.position = 'fixed';
-    body.style.top = `-${y}px`;
-    body.style.width = '100%';
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      Object.assign(body.style, prev);
-      window.scrollTo(0, y);
-    };
+    // No body scroll lock needed: inside the shell the document never scrolls (pageScroll.ts),
+    // and the backdrop covers the page scroller.
+    return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
   const onDragEnd = (_: PointerEvent, info: PanInfo) => {

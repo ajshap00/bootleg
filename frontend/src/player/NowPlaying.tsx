@@ -27,8 +27,6 @@ const DISMISS_OFFSET = 130;
 const DISMISS_VELOCITY = 550;
 const FADE_MASK = 'linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%)';
 
-type View = 'art' | 'queue' | 'lyrics';
-
 const rgb = (c: readonly [number, number, number]) => `${c[0]} ${c[1]} ${c[2]}`;
 
 function layerStyle(c: ArtworkColors): React.CSSProperties {
@@ -63,7 +61,8 @@ function Overlay() {
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
   const y = useMotionValue(0);
-  const [view, setView] = useState<View>('art');
+  const view = useNowPlayingUi((s) => s.view);
+  const toggleView = useNowPlayingUi((s) => s.toggleView);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
 
@@ -84,14 +83,12 @@ function Overlay() {
   };
   const startDrag = (e: React.PointerEvent) => controls.start(e);
 
-  const toggleView = (v: View) => setView((cur) => (cur === v ? 'art' : v));
 
   return (
     <motion.div
       role="dialog"
       aria-label="Now Playing"
       aria-modal="true"
-      data-fullbleed
       className="fixed inset-0 z-overlay overflow-hidden"
       exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
       style={{ y }}

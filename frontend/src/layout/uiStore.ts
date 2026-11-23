@@ -6,6 +6,8 @@ interface UiState {
   rightPanel: RightPanelKind | null;
   /** Toggle a panel; selecting the open one closes it, another one swaps. */
   toggleRightPanel: (kind: RightPanelKind) => void;
+  /** Show a panel (no toggle). */
+  openRightPanel: (kind: RightPanelKind) => void;
   closeRightPanel: () => void;
   /** Mobile only: the player sets this when a track is loaded so the shell reserves mini-player space. */
   playerVisible: boolean;
@@ -18,6 +20,7 @@ interface UiState {
 export const useUiStore = create<UiState>((set) => ({
   rightPanel: null,
   toggleRightPanel: (kind) => set((s) => ({ rightPanel: s.rightPanel === kind ? null : kind })),
+  openRightPanel: (kind) => set({ rightPanel: kind }),
   closeRightPanel: () => set({ rightPanel: null }),
   playerVisible: false,
   setPlayerVisible: (playerVisible) => set({ playerVisible }),

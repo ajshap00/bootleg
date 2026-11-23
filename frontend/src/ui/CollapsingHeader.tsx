@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { motion, useScroll, useTransform } from 'motion/react';
 import { useIsReducedMotion } from '../design/motion';
+import { pageScrollRef } from '../layout/pageScroll';
 import { IconButton } from './IconButton';
 
 export interface CollapsingHeaderProps {
@@ -16,7 +17,7 @@ export interface CollapsingHeaderProps {
   onBack?: () => void;
   /** Scroll distance in px over which the header collapses. */
   collapseDistance?: number;
-  /** Scroll container; defaults to the window. */
+  /** Scroll container; defaults to the shell's page scroller. */
   scrollContainer?: RefObject<HTMLElement | null>;
   /** Content placed under the title in the expanded header (play buttons, meta). */
   children?: ReactNode;
@@ -40,7 +41,7 @@ export function CollapsingHeader({
   children,
 }: CollapsingHeaderProps) {
   const reduce = useIsReducedMotion();
-  const { scrollY } = useScroll(scrollContainer ? { container: scrollContainer } : undefined);
+  const { scrollY } = useScroll({ container: scrollContainer ?? pageScrollRef });
   const d = collapseDistance;
 
   const artScale = useTransform(scrollY, [0, d], [1, reduce ? 1 : 0.72]);

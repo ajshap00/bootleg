@@ -5,13 +5,13 @@ import { pageVariants } from '../design/motion';
 import { ScrollRestorer } from './ScrollRestorer';
 
 /**
- * Route wrapper. Applies no opacity or transform. Restores/resets window scroll.
+ * Route wrapper. Applies no opacity or transform. Restores/resets page scroll.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      {/* After the page: its layout effect must run after the page's, because a window
+      {/* After the page: its layout effect must run after the page's, because a page
           VirtualList scrolls to its render-time offset (0 on back-nav) when it mounts. */}
       <ScrollRestorer />
     </>

@@ -1,8 +1,10 @@
+import { useEffect, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { AmbientWash } from '../player/ArtworkBackdrop';
 import { ToastHost } from '../ui/ToastHost';
 import { PageTransition } from './PageTransition';
+import { PAGE_SCROLL_ID } from './pageScroll';
 import { PlayerSlot } from './PlayerSlot';
 import { RightPanel } from './RightPanel';
 import type { RightPanelProps } from './RightPanel';
@@ -19,22 +21,62 @@ export interface AppShellProps {
 }
 
 /**
+ * iOS can still pan the (unscrollable) document to reveal a focused input, and does not always
+ * pan it back when the keyboard closes or the app resumes, leaving the fixed bars floating.
+ * Snap the document back once nothing is focused / the keyboard is gone.
+ */
+function useDocumentPinned() {
+  useEffect(() => {
+    const snap = () => {
+      if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+    };
+    const onFocusOut = () => requestAnimationFrame(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body || !el.matches('input, textarea, [contenteditable]')) snap();
+    });
+    const vv = window.visualViewport;
+    const onViewport = () => {
+      if (vv && vv.height >= window.innerHeight - 1) snap();
+    };
+    const onVisible = () => document.visibilityState === 'visible' && snap();
+    window.addEventListener('focusout', onFocusOut);
+    vv?.addEventListener('resize', onViewport);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focusout', onFocusOut);
+      vv?.removeEventListener('resize', onViewport);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+}
+
+/**
  * Responsive frame. Mobile: content, mini-player slot, bottom tab bar.
  * Desktop (>= 1024px): sidebar, content, persistent player bar, optional right panel.
- * Page scroll is the window's, so iOS status-bar tap and rubber-banding work.
+ * The shell is a fixed full-viewport box; <main id="page-scroll"> is the only scroller
+ * (see pageScroll.ts), so the fixed chrome is never moved by document scrolling.
  */
 export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent }: AppShellProps) {
   const desktop = useIsDesktop();
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore((s) => s.rightPanel !== null);
+  useDocumentPinned();
 
   // Height of fixed chrome under the content; pages and toasts clear it.
   const chromeBottom = desktop
     ? 'var(--player-bar-h)'
     : `calc(var(--tabbar-h) + var(--safe-bottom) + ${playerVisible ? 'var(--mini-player-h)' : '0px'})`;
+  // On <html>, not the shell: body-portaled UI (toasts) reads it too.
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--chrome-bottom', chromeBottom);
+    return () => {
+      root.removeProperty('--chrome-bottom');
+    };
+  }, [chromeBottom]);
 
   return (
-    <div className="min-h-dvh" style={{ '--chrome-bottom': chromeBottom } as React.CSSProperties}>
+    <div className="app-shell">
       <AmbientWash />
       {desktop ? (
         <Sidebar playlists={sidebarPlaylists} onCreatePlaylist={onCreatePlaylist} />
@@ -43,14 +85,23 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
       )}
 
       <main
-        className="min-h-dvh"
+        id={PAGE_SCROLL_ID}
+        className="relative h-full overflow-x-hidden overflow-y-auto overscroll-contain"
         style={{
-          paddingBottom: 'var(--chrome-bottom)',
-          paddingLeft: desktop ? 'var(--sidebar-w)' : 'var(--safe-left)',
-          paddingRight: desktop ? (panelOpen ? 'var(--right-panel-w)' : 0) : 'var(--safe-right)',
+          // Margins, not padding: the scrollbar then sits beside the sidebar/panel, not under them.
+          marginLeft: desktop ? 'var(--sidebar-w)' : 0,
+          marginRight: desktop && panelOpen ? 'var(--right-panel-w)' : 0,
         }}
       >
-        <div className="mx-auto w-full max-w-[1280px]">
+        {/* 1px taller than the scroller, so short pages still scroll here and never chain to the document. */}
+        <div
+          className="mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]"
+          style={{
+            paddingBottom: 'var(--chrome-bottom)',
+            paddingLeft: desktop ? 0 : 'var(--safe-left)',
+            paddingRight: desktop ? 0 : 'var(--safe-right)',
+          }}
+        >
           <PageTransition>
             <Outlet />
           </PageTransition>
