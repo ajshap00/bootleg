@@ -509,6 +509,18 @@ class Engine {
     setProgress({ position: rel });
   }
 
+  /**
+   * Segment-relative position read from the element right now, for per-frame UI (synced lyrics).
+   * The store's position only moves every ~250 ms. Falls back to it while nothing is loaded, an
+   * import is resolving, or a seek is still waiting for the element to load.
+   */
+  livePosition(): number {
+    const s = this.session;
+    const el = this.el;
+    if (!s.item || this.resolvingToken !== null || this.pendingSeek.has(el)) return useProgress.getState().position;
+    return clamp(el.currentTime - s.start, 0, s.duration || Number.MAX_VALUE);
+  }
+
   private startFrameLoop(): void {
     if (this.raf !== 0) return;
     // Coarse timer, not rAF: per-frame store writes forced a style recalc 60x/s for a bar that moves ~2 px/s.

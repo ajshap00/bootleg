@@ -4,6 +4,7 @@ import type { AnimationPlaybackControls } from 'motion/react';
 import type { LyricLine } from '../../api/types';
 import { useLyrics } from '../../api/queries';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
+import { getEngine } from '../../player/engine';
 import { useProgress } from '../../player/progress';
 import { usePlayerStore } from '../../player/store';
 import { cn } from '../../ui/cn';
@@ -37,6 +38,28 @@ function activeIndex(lines: LyricLine[], position: number): number {
     } else hi = mid - 1;
   }
   return ans;
+}
+
+/**
+ * Active line, tracked per frame while playing. The progress store only moves every ~250 ms, so a
+ * line keyed off it switched up to a quarter second late; reading the element each frame flips it
+ * on the frame its time arrives. Re-renders only when the index changes.
+ */
+function useActiveLine(lines: LyricLine[]): number {
+  const playing = usePlayerStore((s) => s.playing);
+  const stored = useProgress((s) => activeIndex(lines, s.position));
+  const [live, setLive] = useState(stored);
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      setLive(activeIndex(lines, getEngine().livePosition()));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, lines]);
+  return playing ? live : stored;
 }
 
 export function LyricsView({ compact = false, className }: LyricsViewProps) {
@@ -112,6 +135,17 @@ const LINE_LOOK: Record<LineState, { opacity: number; scale: number }> = {
   active: { opacity: 1, scale: 1 },
   future: { opacity: 0.5, scale: 0.92 },
 };
+/** Reduced motion: opacity only, no scale. */
+const LINE_LOOK_FLAT: Record<LineState, { opacity: number; scale: number }> = {
+  past: { ...LINE_LOOK.past, scale: 1 },
+  active: LINE_LOOK.active,
+  future: { ...LINE_LOOK.future, scale: 1 },
+};
+/**
+ * One short tween for both directions, so the old line lets go on the same frames the new one
+ * lights up. A spring here left the outgoing line bright for a tail after the switch.
+ */
+const LINE_TRANSITION = fadeFast;
 
 /** Re-renders only when its own state flips, so a line change touches two rows. */
 const LyricLineRow = memo(function LyricLineRow({
@@ -160,8 +194,8 @@ const LyricLineRow = memo(function LyricLineRow({
         }}
         className={cn('block min-h-11 w-full origin-left cursor-pointer py-2 text-left font-bold text-balance text-fg', sizes)}
         initial={false}
-        animate={LINE_LOOK[state]}
-        transition={reduce ? fadeFast : springs.smooth}
+        animate={(reduce ? LINE_LOOK_FLAT : LINE_LOOK)[state]}
+        transition={LINE_TRANSITION}
       >
         {text.trim() ? text : '♪'}
       </Pressable>
@@ -181,7 +215,7 @@ function SyncedLyrics({
   source: string;
 }) {
   const reduce = useIsReducedMotion();
-  const active = useProgress((s) => activeIndex(lines, s.position));
+  const active = useActiveLine(lines);
   const scroller = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const anim = useRef<AnimationPlaybackControls | null>(null);
