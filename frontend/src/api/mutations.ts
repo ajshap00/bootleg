@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { shrinkImage } from '../ui/shrinkImage';
 import type { MutationKey, QueryClient, QueryKey } from '@tanstack/react-query';
 import { toast } from '../ui/toast';
 import { api } from './client';
@@ -374,9 +375,9 @@ export function useReorderPlaylist() {
 export function useUploadCover() {
   return useOptimistic<{ playlistId: number; file: File }, Playlist>({
     mutationKey: ['playlist', 'cover'],
-    mutationFn: ({ playlistId, file }) => {
+    mutationFn: async ({ playlistId, file }) => {
       const body = new FormData();
-      body.append('file', file);
+      body.append('file', await shrinkImage(file));
       return api.post<Playlist>(`/api/playlists/${playlistId}/cover`, body);
     },
     touches: () => [],

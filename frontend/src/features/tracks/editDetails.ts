@@ -1,3 +1,4 @@
+import { shrinkImage } from '../../ui/shrinkImage';
 import type { QueryClient } from '@tanstack/react-query';
 import { create } from 'zustand';
 import { api } from '../../api/client';
@@ -71,9 +72,9 @@ export function fetchArtworkSuggestions(t: ArtworkTarget) {
 }
 
 /** Stores an image (jpg/png/webp, 5 MB max); returns the URL to send as an artworkUrl. */
-export function uploadArtwork(file: File) {
+export async function uploadArtwork(file: File) {
   const body = new FormData();
-  body.append('file', file);
+  body.append('file', await shrinkImage(file));
   return api.post<{ url: string }>('/api/track-overrides/artwork/upload', body);
 }
 

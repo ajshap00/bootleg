@@ -136,7 +136,8 @@ export function Artwork({
           src={src}
           alt={alt}
           draggable={false}
-          decoding="async"
+          // Cached art decodes before it paints, so a remount shows it at once instead of a blank frame.
+          decoding={instant ? 'sync' : 'async'}
           // Known images come from cache: fetch them at once rather than after layout.
           loading={priority || instant ? 'eager' : 'lazy'}
           onLoad={() => {
