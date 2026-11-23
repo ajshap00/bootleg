@@ -4,6 +4,8 @@ import { Skeleton } from '../../ui/Skeleton';
 import { cn } from '../../ui/cn';
 import { pluralSongs } from '../album/format';
 import { CreatePlaylistButton } from './CreatePlaylist';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
+import { collectionKey } from '../downloads/store';
 import { Mosaic } from './Mosaic';
 
 const ROW = 'flex min-h-11 items-center gap-3 rounded-sm px-2 py-1 transition-[background-color,transform] active:scale-[0.98]';
@@ -32,7 +34,10 @@ export function SidebarPlaylists({ className }: { className?: string }) {
               <Mosaic urls={p.coverUrl ? [p.coverUrl] : p.mosaic} size={36} shape="xs" iconSize={16} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-body font-medium">{p.name}</span>
-                <span className="block truncate text-micro text-fg-3">{pluralSongs(p.trackCount)}</span>
+                <span className="flex min-w-0 items-center gap-1">
+                  <CollectionDownloadedMark downloadKey={collectionKey('playlist', String(p.id))} />
+                  <span className="truncate text-micro text-fg-3">{pluralSongs(p.trackCount)}</span>
+                </span>
               </span>
             </>
           );
