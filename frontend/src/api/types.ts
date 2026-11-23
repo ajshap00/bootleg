@@ -116,6 +116,13 @@ export interface UnofficialRelease {
 }
 
 /** GET /api/unofficial/{id}: how to play it. */
+/** GET /api/artist/{id}/unreleased: fan uploads credited to the artist, most viewed first. */
+export interface UnreleasedResults {
+  tracks: Track[];
+  /** an upstream search ran out of time; refetch shortly for late results */
+  degraded: boolean;
+}
+
 export interface UnofficialTape {
   id: string;
   title: string;

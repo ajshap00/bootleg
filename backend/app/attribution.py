@@ -116,18 +116,6 @@ def title_key(title: str, artist: str = "") -> str:
     return key
 
 
-def rank_unreleased(tracks: list[s.Track], artist_id: str, exclude_ids: set[str], limit: int = 25) -> list[s.Track]:
-    """Keep this artist's non-official tracks, one per song (most viewed), most viewed first."""
-    best: dict[str, s.Track] = {}
-    for t in tracks:
-        if t.source not in _UPLOADS or t.artist_id != artist_id or t.video_id in exclude_ids:
-            continue
-        key = title_key(t.title, t.artist) or t.video_id
-        if key not in best or (t.views or 0) > (best[key].views or 0):
-            best[key] = t
-    return sorted(best.values(), key=lambda t: t.views or 0, reverse=True)[:limit]
-
-
 # ---------------------------------------------------------------- confirmation
 
 Match = tuple[str, str]  # (canonical name, browseId)
@@ -240,11 +228,24 @@ def resolve_names(names: list[str]) -> dict[str, Match | None]:
     return out
 
 
+def _pinned(cands: list[str], resolved: dict[str, Any], known: dict[str, Match]) -> Match | None:
+    """The first `known` candidate, unless an earlier candidate is already confirmed as someone else."""
+    for name in cands:
+        key = norm(name)
+        if key in known:
+            return known[key]
+        r = resolved[key]
+        if r is not _MISSING and r is not None:
+            return None
+    return None
+
+
 async def attribute(
     tracks: list[s.Track],
     evidence: dict[str, Evidence] | None = None,
     *,
     known: dict[str, Match] | None = None,
+    prefer_known: bool = False,
 ) -> list[s.Track]:
     """Return `tracks` with plain-YouTube ones credited to a confirmed artist. Never raises.
 
@@ -252,7 +253,8 @@ async def attribute(
     in the background (4 at a time, deduped) so a later request finds it cached. `known` maps
     normalized names to matches the caller already trusts (the artist page's own artist).
     A candidate not resolved yet blocks the ones after it, so an unsure first guess never hands
-    the track to a later one.
+    the track to a later one. With `prefer_known`, a `known` candidate wins over earlier ones that
+    are not resolved yet (the artist page's own unreleased search, where the artist is expected).
     """
     evidence = evidence or {}
     try:
@@ -268,6 +270,9 @@ async def attribute(
         out: list[s.Track] = []
         for t, cands in zip(tracks, cands_by_track):
             match = None
+            if prefer_known and (pinned := _pinned(cands, resolved, known or {})):
+                out.append(t.model_copy(update={"artist": pinned[0], "artist_id": pinned[1]}))
+                continue
             for name in cands:
                 key = norm(name)
                 r = resolved[key]

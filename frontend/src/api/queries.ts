@@ -19,6 +19,7 @@ import type {
   Track,
   UnofficialRelease,
   UnofficialTape,
+  UnreleasedResults,
   User,
 } from './types';
 
@@ -40,6 +41,7 @@ export const qk = {
   artist: (id: string) => ['artist', id] as const,
   album: (id: string) => ['album', id] as const,
   artistUnofficial: (id: string) => ['artist', id, 'unofficial'] as const,
+  artistUnreleased: (id: string) => ['artist', id, 'unreleased'] as const,
   unofficial: (id: string) => ['unofficial', id] as const,
   ytPlaylist: (id: string) => ['ytplaylist', id] as const,
   track: (videoId: string) => ['track', videoId] as const,
@@ -68,6 +70,7 @@ const fetchers = {
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
   artistUnofficial: (id: string) => api.get<UnofficialRelease[]>(`/api/artist/${enc(id)}/unofficial`),
+  artistUnreleased: (id: string) => api.get<UnreleasedResults>(`/api/artist/${enc(id)}/unreleased`),
   unofficial: (id: string) => api.get<UnofficialTape>(`/api/unofficial/${enc(id)}`),
   ytPlaylist: (id: string) => api.get<AlbumPage>(`/api/ytplaylist/${enc(id)}`),
   track: (videoId: string) => api.get<Track>(`/api/track/${enc(videoId)}`),
@@ -171,6 +174,22 @@ export function useArtistUnofficial(id: string | undefined) {
     enabled: !!id,
     retry: false,
     staleTime: 60 * 60_000,
+  });
+}
+
+/** Fan uploads; the first answer can be partial (degraded), so refetch at ~5 s and ~25 s. */
+export function useArtistUnreleased(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.artistUnreleased(id ?? ''),
+    queryFn: () => fetchers.artistUnreleased(id as string),
+    enabled: !!id,
+    retry: 1,
+    staleTime: TEN_MIN,
+    refetchInterval: (query) => {
+      if (!query.state.data?.degraded) return false;
+      const n = query.state.dataUpdateCount;
+      return n <= 1 ? 5_000 : n === 2 ? 20_000 : false;
+    },
   });
 }
 

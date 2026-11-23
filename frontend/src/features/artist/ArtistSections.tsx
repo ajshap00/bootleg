@@ -79,7 +79,7 @@ export function TopSongs({
 function UnofficialCard({ release }: { release: UnofficialRelease }) {
   return (
     <PressableLink
-      to={`/unofficial/${release.id}`}
+      to={`/unofficial/${encodeURIComponent(release.id)}`}
       state={{ art: release.artworkUrl }}
       className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left"
     >

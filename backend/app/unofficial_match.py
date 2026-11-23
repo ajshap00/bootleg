@@ -254,3 +254,98 @@ def filter_release_groups(
     kept.sort(key=lambda r: r.get("first-release-date") or "", reverse=True)
     # undated groups sort last
     return sorted(kept, key=lambda r: not (r.get("first-release-date") or ""))
+
+
+# ---------------------------------------------------------------- projects outside Mixtape/Street
+
+_EXTRA_SECONDARY_OK = {"Compilation"}
+_SERIES_NUM = re.compile(r"\d{1,2}$")
+_GENIUS_SKIP = re.compile(
+    r"[\(\[][^\)\]]*\b(?:unofficial|re-?release|reissue|instrumentals?|sampler|remix(?:es)?|live|commentary|"
+    r"streaming version|vinyl|deluxe|bonus|edition|version|anniversary|a-?side|b-?side)\b[^\)\]]*[\)\]]|\bsingles collection\b",
+    re.IGNORECASE,
+)
+
+
+def same_title(a: str | None, b: str | None) -> bool:
+    """`same_tape` without the "(subtitle)" allowance: "No Ceilings 3 [A-Side]" is not "No Ceilings 3",
+    "Tha Carter III (Instrumentals)" is not "Tha Carter III"."""
+    return _keys_match(tape_key(a), tape_key(b))
+
+
+def _series_stem(title: str | None) -> str | None:
+    """"Any Given Sunday #3" -> "anygivensunday"; None for a title without a trailing part number."""
+    key = tape_key(title)
+    stem = _SERIES_NUM.sub("", key)
+    return stem if stem != key and len(stem) >= 4 else None
+
+
+def extra_releases(
+    extra: list[dict[str, Any]],
+    corroborating_titles: list[str],
+    official_titles: list[str],
+    listed_titles: list[str],
+) -> list[dict[str, Any]]:
+    """EP/album groups outside Mixtape/Street that count as unofficial releases (see docs/API.md):
+
+    - a group with a Promotion/Withdrawn release whose title a second source also lists (the artist's
+      Genius projects or the Wikipedia list). Promotion alone is not enough: Drake's fan-made
+      "Drake "Drizzy" Rogers." is a Promotion release too.
+    - an EP of the same numbered series as a group kept above ("Any Given Sunday #3" next to "#1").
+    Never a Single, a Bootleg-only group, other secondary types (Live, DJ-mix, Remix, ...), an
+    official title or one already listed."""
+    official = {norm(strip_edition(t)) for t in official_titles}
+    taken = {tape_key(t) for t in listed_titles}
+
+    def eligible(g: dict[str, Any]) -> bool:
+        statuses = set(g.get("statuses") or [])
+        return (g.get("primary-type") in ("EP", "Album") and not _GENIUS_SKIP.search(g.get("title") or "")
+                and set(g.get("secondary-types") or []) <= _EXTRA_SECONDARY_OK
+                and not (statuses and statuses <= {"Bootleg"})
+                and norm(strip_edition(g.get("title"))) not in official
+                and tape_key(g.get("title")) not in taken)
+
+    kept: list[dict[str, Any]] = []
+    for g in extra:
+        if g.get("promo") and eligible(g) and any(same_title(g.get("title"), c) for c in corroborating_titles):
+            kept.append(g)
+    stems = {st for g in kept if (st := _series_stem(g.get("title")))}
+    for g in extra:
+        if g not in kept and g.get("primary-type") == "EP" and eligible(g) and _series_stem(g.get("title")) in stems:
+            kept.append(g)
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for g in kept:
+        if (k := tape_key(g.get("title"))) and k not in seen:
+            seen.add(k)
+            out.append(g)
+    return out
+
+
+def genius_only(
+    projects: list[dict[str, Any]],
+    artist: str,
+    wiki_titles: list[str] | None,
+    official_titles: list[str],
+    listed_titles: list[str],
+) -> list[dict[str, Any]]:
+    """Genius projects by the artist that Wikipedia's mixtape / free-release sections also name
+    (`wikipedia.free_list`, not its album or EP sections) but MusicBrainz has no group for (two
+    independent sources). Re-releases, deluxe/instrumental/live editions,
+    "(Unofficial)" fan compilations, official titles and listed titles are skipped."""
+    if not wiki_titles:
+        return []
+    official = {norm(strip_edition(t)) for t in official_titles}
+    taken = {tape_key(t) for t in listed_titles}
+    out: list[dict[str, Any]] = []
+    for p in projects:
+        title = p.get("title") or ""
+        if norm(p.get("artist")) != norm(artist) or _GENIUS_SKIP.search(title) or not p.get("id"):
+            continue
+        key = tape_key(title)
+        if not key or key in taken or norm(strip_edition(title)) in official:
+            continue
+        if any(same_title(title, w) for w in wiki_titles):
+            taken.add(key)
+            out.append(p)
+    return out

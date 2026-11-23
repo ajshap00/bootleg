@@ -7,7 +7,8 @@ import pytest
 from app import attribution
 from app import schemas as s
 from app import youtube_service as yt
-from app.attribution import candidates, rank_unreleased
+from app import unreleased
+from app.attribution import candidates
 from app.external_cache import write_cache
 from app.routers.history import top_artists
 
@@ -260,7 +261,7 @@ def test_rank_unreleased_filters_dedupes_and_sorts():
         yt_track("g", "No Views", "Lil Wayne", None, artistId=WAYNE),
         s.Track.model_validate(track("h", title="Official", artist="Lil Wayne", artistId=WAYNE, views=10**8)),
     ]
-    out = rank_unreleased(tracks, WAYNE, exclude_ids={"d"})
+    out = unreleased.select(tracks, WAYNE, "Lil Wayne", released=set(), exclude_ids={"d"})
     assert [t.video_id for t in out] == ["b", "c", "g"]
 
 
@@ -289,7 +290,7 @@ class FakeArtistYTM:
         ]
 
 
-def test_artist_page_unreleased_survives_ytdlp_403(login, client, monkeypatch):
+def test_artist_unreleased_survives_ytdlp_403(login, client, monkeypatch):
     login()
     monkeypatch.setattr(yt, "_ytmusic", lambda: FakeArtistYTM())
 
@@ -297,7 +298,9 @@ def test_artist_page_unreleased_survives_ytdlp_403(login, client, monkeypatch):
         raise RuntimeError("HTTP Error 403: Forbidden")
 
     monkeypatch.setattr(yt, "_ytdlp_search_blocking", forbidden)
-    body = client.get(f"/api/artist/{WAYNE}").json()
-    assert [(t["videoId"], t["artistId"], t["views"]) for t in body["unreleased"]] == [
+    body = client.get(f"/api/artist/{WAYNE}/unreleased").json()
+    assert [(t["videoId"], t["artistId"], t["views"]) for t in body["tracks"]] == [
         ("fan00000001", WAYNE, 1_200_000)]
-    assert body["fromYoutube"] == []
+    assert body["degraded"] is True  # yt-dlp failed: retried soon
+    page = client.get(f"/api/artist/{WAYNE}").json()
+    assert page["fromYoutube"] == [] and page["unreleased"] == []

@@ -32,7 +32,7 @@ EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
 # them stale at birth. A 403 still triggers a re-resolve.
 SC_EXPIRY_MARGIN = 20
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
-IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com")
+IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com", "genius.com")
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
 IMG_REDIRECT_ONLY_SUFFIXES = ("archive.org",)
 IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")

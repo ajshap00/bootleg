@@ -21,11 +21,12 @@ log = logging.getLogger("bootleg.wikipedia")
 WIKIDATA = "https://www.wikidata.org/w/api.php"
 WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
 TTL = timedelta(days=7)
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # v2: also the mixtape/free-release section titles alone
 DISCOGRAPHY_PROP = "P358"
 
 _HEAD = re.compile(r"^(=+)\s*(.+?)\s*\1\s*$", re.M)
 _MIXTAPE_HEAD = re.compile(r"mixtape", re.I)
+_FREE_HEAD = re.compile(r"mixtape|free|promotional|street|unofficial", re.I)
 _RELEASE_HEAD = re.compile(r"mixtape|\beps?\b|extended play|compilation|album", re.I)
 _REF = re.compile(r"<ref[^>]*/>|<ref[^>]*>.*?</ref>", re.S)
 _LINK = re.compile(r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]")
@@ -83,6 +84,12 @@ def mixtape_titles(wikitext: str) -> list[str] | None:
     if not any(_titles(body) for body in _sections(wikitext, _MIXTAPE_HEAD)):
         return None
     return list(dict.fromkeys(t for body in _sections(wikitext, _RELEASE_HEAD) for t in _titles(body)))
+
+
+def free_release_titles(wikitext: str) -> list[str]:
+    """Titles from the mixtape / free / promotional release sections only (no albums or EPs):
+    the corroboration a Genius project needs to be listed without a MusicBrainz group."""
+    return list(dict.fromkeys(t for body in _sections(wikitext, _FREE_HEAD) for t in _titles(body)))
 
 
 def discography_links(wikitext: str) -> list[str]:
@@ -148,32 +155,45 @@ async def _discography_pages(client: httpx.AsyncClient, qid: str) -> list[str]:
     return pages or ([artist_page] if artist_page else [])
 
 
-async def _find_titles(client: httpx.AsyncClient, qid: str) -> list[str] | None:
+def _lists(text: str) -> dict[str, Any] | None:
+    titles = mixtape_titles(text)
+    return None if titles is None else {"v": titles, "free": free_release_titles(text)}
+
+
+async def _find_lists(client: httpx.AsyncClient, qid: str) -> dict[str, Any]:
     for page in await _discography_pages(client, qid):
         text = await _wikitext(client, page)
         if text is None:
             continue
-        titles = mixtape_titles(text)
-        if titles is not None:
-            return titles
+        if (found := _lists(text)) is not None:
+            return found
         # "Drake discography" redirects to the artist article, whose Discography section
         # points on to "Drake albums discography": follow one hop.
         for link in discography_links(text)[:2]:
             sub = await _wikitext(client, link)
-            if sub is not None and (titles := mixtape_titles(sub)) is not None:
-                return titles
-    return None
+            if sub is not None and (found := _lists(sub)) is not None:
+                return found
+    return {"v": None, "free": []}
+
+
+async def _cached_lists(client: httpx.AsyncClient, wikidata_id: str | None) -> dict[str, Any]:
+    if not wikidata_id or not enabled():
+        return {"v": None, "free": []}
+    key = f"wiki:mixtapes:v{CACHE_VERSION}:{wikidata_id}"
+    hit = await run_db(external_cache.read_cache, key, TTL)
+    if hit is not None:
+        return hit
+    found = await _find_lists(client, wikidata_id)
+    await run_db(external_cache.write_cache, key, found)
+    return found
 
 
 async def mixtape_list(client: httpx.AsyncClient, wikidata_id: str | None) -> list[str] | None:
     """Wikipedia's mixtape/EP/compilation titles for the artist, or None when there is no such list
     (or lookups are off). Raises WikipediaError on failure; failures are not cached."""
-    if not wikidata_id or not enabled():
-        return None
-    key = f"wiki:mixtapes:v{CACHE_VERSION}:{wikidata_id}"
-    hit = await run_db(external_cache.read_cache, key, TTL)
-    if hit is not None:
-        return hit["v"]
-    titles = await _find_titles(client, wikidata_id)
-    await run_db(external_cache.write_cache, key, {"v": titles})
-    return titles
+    return (await _cached_lists(client, wikidata_id))["v"]
+
+
+async def free_list(client: httpx.AsyncClient, wikidata_id: str | None) -> list[str]:
+    """Only the titles of the mixtape / free / promotional sections ([] without a list); same cache."""
+    return (await _cached_lists(client, wikidata_id)).get("free") or []

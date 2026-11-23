@@ -72,7 +72,8 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 | GET | /api/search/youtube?q= | `Track[]` (plain-YouTube yt-dlp results; `[]` when that search fails) |
 | GET | /api/search/soundcloud?q= | `SoundCloudResults` `{tracks: Track[], sets: YtPlaylistSummary[]}` (see "SoundCloud"; empty lists when SoundCloud fails) |
 | GET | /api/search/suggest?q= | `string[]` |
-| GET | /api/artist/{browseId} | `ArtistPage` |
+| GET | /api/artist/{browseId} | `ArtistPage` (`unreleased` is always `[]` since 2026-11-23: use the endpoint below) |
+| GET | /api/artist/{browseId}/unreleased | `UnreleasedResults` `{tracks: Track[], degraded: bool}` (see "Artist unreleased") |
 | GET | /api/album/{browseId} | `AlbumPage` (a `sc:<setId>` id returns that SoundCloud set, so a saved set opens) |
 | GET | /api/ytplaylist/{playlistId} | `AlbumPage` (kind `"playlist"`; a `sc:<setId>` id returns that SoundCloud set, kind from its `set_type`: album/ep/single, else playlist) |
 | GET | /api/track/{videoId} | `Track` (SoundCloud ids: from api-v2) |
@@ -109,6 +110,11 @@ full album/singles lists (`get_artist_albums`) rather than the first ~10.
 - Client prefetch of upcoming tracks starts only after the current track fires `playing`.
 - Responses are gzip-compressed except `/api/stream/*` and `/api/img*`.
 - Lyrics for the current track are prefetched when it starts.
+- `GET /api/artist/{browseId}/unreleased` answers in about 5 s (artist lookup up to 2.5 s with one
+  retry, then all searches together for the rest, at least 2.5 s). Results cached 10 min; degraded
+  results 3 s (so the refetch below recomputes and picks up the late searches); empty ones 30 s.
+  A refetch never waits on a released-song build that is already running. The client loads it after the artist page with its own skeleton and
+  refetches once about 5 s later when `degraded` is true.
 
 ### SoundCloud (`backend/app/soundcloud_service.py`, `backend/app/sc_stream.py`)
 Unofficial access through api-v2 (`api-v2.soundcloud.com`) with the public web client's
@@ -180,12 +186,11 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
 - Each candidate is confirmed with a YT Music `artists` search: exact normalized name match → the
   track gets `artist` = canonical name and `artistId` = that browseId. Lookups are cached in
   `ExternalCache` for 30 days (misses too), 4 concurrent, and skipped when YT Music errors.
-- Applied to: search `youtube` results, artist page `fromYoutube` + `unreleased`, assembled
+- Applied to: search `youtube` results, artist page `fromYoutube`, artist unreleased, assembled
   unofficial tapes, and tracks recorded to history/likes when they lack `artistId`.
-- Artist page `unreleased`: YT Music `videos` search + yt-dlp search for `"<artist> unreleased"`
-  and `"<artist> leak"`, plus SoundCloud `"<artist> unreleased"`, keep tracks attributed to this artist (artistId match), drop videoIds in
-  `topSongs` and official (`ytmusic`) tracks, dedupe by cleaned title (keep most viewed), sort by
-  `views` desc, max 25. Either source failing is tolerated.
+- Artist unreleased: see "Artist unreleased" below. It attributes with the page artist pinned
+  (`prefer_known`): a candidate equal to the artist wins over earlier candidates that are not
+  looked up yet, unless one of those is already confirmed as someone else.
 - SoundCloud tracks go through the same attribution: candidates from the title, and the
   publisher artist or uploader only when the account is verified or has publisher metadata
   (that evidence is remembered in memory per `sc:` id so history/likes/playlist adds, which
@@ -200,15 +205,52 @@ Plain-YouTube tracks (fan uploads, leaks) are credited to the real artist when e
   without `artistId` (cached answers first, then at most 200 YT Music lookups per start, 1 s
   apart, stopping on the first YT Music error). It never blocks requests.
 
+### Artist unreleased (`backend/app/unreleased.py`)
+`GET /api/artist/{browseId}/unreleased` → `{tracks: Track[], degraded: bool}`.
+- Sources, all started together: YT Music `videos` and yt-dlp searches for `"<artist> unreleased"`
+  and `"<artist> leak"`, and SoundCloud `"<artist> unreleased"`. A search not back by the deadline
+  keeps running; its result is kept in memory for 10 min (a failure for 1 min), so the client's
+  refetch gets it at once. `degraded` = a search is still running or failed during this request,
+  or the released-song set is not complete yet. A plain channel (not an artist) returns `[]`.
+  An artist lookup that fails twice returns `{tracks: [], degraded: true}`.
+- Kept: uploads (`youtube`/`soundcloud` sources) attributed to this artist, not the page's top
+  songs. Then, in order:
+  1. Junk dropped: `spotify_match` junk words (type beat, reaction, review, instrumental, full
+     album, ...) and version kinds sped up/slowed/cover/karaoke/instrumental, `titles.py` fan-made/AI
+     words, plus lyric videos ("lyrics on screen", "(Lyrics)", "with lyrics", "- Lyrics"), bass
+     boosted, hour loop, 432 Hz, 8D audio, karaoke, full EP/mixtape/tape uploads, and a
+     `(… Remix)` naming someone other than the artist ("(Unreleased Remix)" stays). Words that
+     also name songs count only inside a qualifier (brackets or after " - "): N hours, loop,
+     clean version, extended, 8D, cover, instrumental ("24 Hours", "Cover Girl", "How To Love" stay).
+  2. Released songs dropped: the title key (`attribution.title_key`: brackets, feat., leak words and
+     a leading artist removed; also the parts around " - ") equal to, or within 0.9 similarity of,
+     a released song's key (the fuzzy match needs the same numbers: "Hustler Musik 2" is not
+     "Hustler Musik"). Kept anyway when the title marks another take: OG, demo, early/alt/
+     original/first version, reference, unmastered, rough mix. A plain leak/unreleased/snippet
+     marker does not count.
+  3. Duplicates collapsed: same key (an alternate take keys apart from the plain song) and the same
+     song length (within max(10 s, 10 %); a snippet or an unknown length always matches). Best copy:
+     full song over snippet (< 60 s or "snippet"), then verified SoundCloud uploader, then not a
+     visualizer/music video, then most views, then longest.
+  4. Most viewed first, max 25.
+- Released songs: the artist's YT Music Songs playlist (up to 500), every single title, and the
+  tracklists of all albums and EPs (`get_album`, 2 at a time, up to 80, one retry each). Cached in
+  `ExternalCache` `released:v1:<browseId>` for 7 days when the Songs playlist was read and at most a
+  quarter of the tracklists failed; built in a background task (single flight per artist) and kept
+  in memory for 10 min either way. Until it is ready, the page's own songs and singles are used.
+- Concurrent requests for one artist share a run.
+
 ### Unofficial releases (mixtapes not on streaming)
 | Method | Path | Response |
 |---|---|---|
 | GET | /api/artist/{browseId}/unofficial | `UnofficialRelease[]` (empty when the artist cannot be mapped) |
-| GET | /api/unofficial/{releaseGroupId} | `UnofficialTape` |
+| GET | /api/unofficial/{id} | `UnofficialTape` (`id` = MusicBrainz release-group UUID or `genius:<albumId>`; anything else 404) |
 
-Sources are MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls it) and,
-when `BOOTLEG_WIKI_CONTACT` is set, Wikipedia/Wikidata (`backend/app/wikipedia.py`, the only
-module that calls them).
+Sources are MusicBrainz (`backend/app/musicbrainz.py`, the only module that calls it), Genius
+public JSON (`backend/app/genius.py`, the only module that calls it for discographies: generic
+desktop browser User-Agent, 1 request / 0.5 s, 10 s per call, cached 7 days) and, when
+`BOOTLEG_WIKI_CONTACT` is set, Wikipedia/Wikidata (`backend/app/wikipedia.py`, the only module
+that calls them).
 - Process-wide gate at 1 request / 1.1 s, retry 503 with backoff, generic User-Agent
   `Bootleg/1.0 ( self-hosted )` with no personal data.
 - Persistent cache in SQLite table `ExternalCache(key, value_json, fetched_at)`. TTL 7 days,
@@ -235,21 +277,50 @@ module that calls them).
   the italic row headers of tables and italic bullet items in sections whose heading contains
   mixtape, EP, extended play, compilation or album. When the page has no list, follow one
   `{{Main|... discography}}` hatnote (e.g. "Drake discography" redirects to the artist article,
-  which points to "Drake albums discography"). Cache key `wiki:mixtapes:v1:<wikidata id>`,
-  7 days, "no list" included; failures are not cached. Wikipedia titles with no MusicBrainz
-  group are not shown (playing a tape needs a release-group id).
+  which points to "Drake albums discography"). The same page also yields the "free release"
+  titles: only sections whose heading contains mixtape, free, promotional, street or unofficial.
+  Cache key `wiki:mixtapes:v2:<wikidata id>` (`{v: titles|null, free: titles}`), 7 days, "no
+  list" included; failures are not cached.
 - Wikimedia refuses API clients whose User-Agent has no contact, so Wikipedia lookups run only
   when the owner sets `BOOTLEG_WIKI_CONTACT` (a URL or e-mail); the User-Agent is then
   `Bootleg/1.0 (self-hosted; <contact>)`.
 - Then drop primary type `Single`. Drop titles matching the artist's official albums/singles
   after normalization and stripping `(Deluxe…)`, `(Remastered…)`-style suffixes. Dedupe by
   normalized title (a group with an Official/Promotion/Withdrawn release wins). Newest first.
-- `artworkUrl` = `/api/img?u=https://coverartarchive.org/release-group/<id>/front-250`.
+- Projects outside Mixtape/Street (pure rules `extra_releases`, `genius_only`). Evidence: J. Cole's
+  "Any Given Sunday #1–5" (2011 free weekly EPs) are MusicBrainz EP groups with no secondary type
+  (#1, #2, #5 Promotion; #3, #4 no status), absent from the Wikipedia discography, and listed as
+  Genius projects (#1, #2, #5). MusicBrainz's 13-track "Any Given Sunday" compilation is
+  Bootleg-only and stays out.
+  - MusicBrainz: `release?artist=<mbid>&type=ep|album&status=promotion|withdrawn&inc=release-groups`
+    plus `release-group?artist=<mbid>&type=ep` (cache `mb:extra:v1:<mbid>`). A group with a
+    Promotion/Withdrawn release is listed when a second source names the same title (strict match,
+    no "(subtitle)" allowance): one of the artist's own Genius projects or the Wikipedia list.
+    Promotion alone is not enough (Drake's fan-made `Drake "Drizzy" Rogers.` is a Promotion
+    release). An EP of the same numbered series as a listed group (same title minus the trailing
+    number) is listed too. Never: Single, secondary types other than Compilation (Live, DJ-mix,
+    Remix, ...), Bootleg-only, instrumental/deluxe/live/remix editions, official or already listed
+    titles.
+  - Genius only (`genius:<albumId>`): a Genius project credited to the artist whose title the
+    Wikipedia free-release sections name, when no MusicBrainz group (any status) has that title.
+    Skipped: "(Unofficial)", re-release, deluxe, instrumental, live, anniversary, A/B-side and
+    other editions. Example (2026-11-23): Chief Keef's "Mulah Express" (2010), on Genius and in
+    the Wikipedia mixtape table, with no MusicBrainz group.
+  - Both kinds are also checked with a YT Music `albums` search `"<artist> <title>"` (6 s; answer
+    cached 7 days as `unofficial:streaming:v1:<artist>:<title>`; a failure keeps the title, not
+    cached), because the artist page's album list is sometimes cut short by YT Music errors.
+  - The Genius projects come from `search/multi` (artist with the exact normalized name) and
+    `artists/<id>/albums` (cache `genius:projects:v1:<name>`); a Genius failure skips both kinds.
+- `artworkUrl` = `/api/img?u=https://coverartarchive.org/release-group/<id>/front-250`
+  (Genius projects: their `cover_art_url`, proxied; `genius.com` is on the image allowlist).
   The image proxy also allows `coverartarchive.org` and `archive.org` subdomains and follows
   up to 3 redirects, re-checking the allowlist at every hop. A 404 cover returns 404 and the
   client shows its artwork fallback.
 
-Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`, key `unofficial:tape:v2:<id>`):
+Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`, key `unofficial:tape:v2:<id>`).
+Header and tracklist come from MusicBrainz, or for `genius:<albumId>` from Genius `albums/<id>` and
+`albums/<id>/tracks` (cache `genius:album:v1:<id>`; track lengths unknown, so length rules are
+skipped). The steps are the same for both:
 1. YT Music `albums` search `"<artist> <title>"`; an exact normalized title + artist match means
    it is on streaming: `status: "streaming"`, `albumBrowseId`.
 1a. SoundCloud set (`/search/playlists` `"<artist> <title>"`, searched together with step 1).
@@ -260,7 +331,8 @@ Resolve (`/api/unofficial/{id}`, cached 7 days in `ExternalCache`, key `unoffici
    tracks playable wins: `status: "assembled"` with those SoundCloud tracks (`album` = tape title).
 1b. SoundCloud full-length upload (`/search/tracks` `"<artist> <title>"`): same accept rule and
    tracklist requirement as step 2 → `status: "video"`, `videoId: "sc:<id>"` (opens in mixtape mode).
-   A SoundCloud failure makes the result non-cacheable and falls through.
+   A SoundCloud failure makes the result non-cacheable and falls through. So does a YouTube/YT Music
+   failure in steps 1 and 2 (album search, full-video search): the next steps still run.
 2. Full video (`yt-dlp` search `"<artist> <title> full mixtape"` and `"<artist> <title> mixtape"`).
    Accept rule in `backend/app/unofficial_match.py` (pure, unit tested):
    - Every word of the normalized tape title appears in the video title. Normalize:

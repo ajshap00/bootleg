@@ -119,7 +119,12 @@ class ArtistPage(Camel):
     albums: list[AlbumSummary] = []
     singles: list[AlbumSummary] = []
     from_youtube: list[Track] = []
-    unreleased: list[Track] = []
+    unreleased: list[Track] = []  # always empty: see UnreleasedResults (GET /api/artist/{id}/unreleased)
+
+
+class UnreleasedResults(Camel):
+    tracks: list[Track] = []
+    degraded: bool = False  # a search failed or is still running, or released songs not known yet
 
 
 class AlbumPage(Camel):
@@ -304,7 +309,7 @@ class ExtractionOK(Camel):
 
 
 class UnofficialRelease(Camel):
-    id: str  # MusicBrainz release-group id
+    id: str  # MusicBrainz release-group id, or "genius:<albumId>" for a project MusicBrainz lacks
     title: str
     year: str | None = None
     artwork_url: str | None = None

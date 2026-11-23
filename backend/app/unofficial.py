@@ -10,6 +10,7 @@ import httpx
 from sqlmodel import Session
 
 from . import attribution
+from . import genius
 from . import musicbrainz as mb
 from . import schemas as s
 from . import soundcloud_service as sc
@@ -44,17 +45,75 @@ async def list_releases(
     except mb.MusicBrainzError as exc:
         log.warning("unofficial list for %r failed: %s", artist_name, exc)
         return []
-    wiki_titles = None
+    wiki_titles, free_titles = None, []
     try:
         if wikipedia.enabled():
-            wiki_titles = await wikipedia.mixtape_list(client, await mb.wikidata_id(client, mbid))
+            qid = await mb.wikidata_id(client, mbid)
+            wiki_titles = await wikipedia.mixtape_list(client, qid)
+            free_titles = await wikipedia.free_list(client, qid)
     except (mb.MusicBrainzError, wikipedia.WikipediaError) as exc:  # fall back to MusicBrainz status alone
         log.warning("Wikipedia mixtape list for %r failed: %s", artist_name, exc)
-    return [
+    kept = um.filter_release_groups(groups, official_titles, wiki_titles)
+    extra, projects = await asyncio.gather(_extra_groups(client, mbid), _genius_projects(client, artist_name))
+    own_projects = [p["title"] for p in projects if um.norm(p.get("artist")) == um.norm(artist_name)]
+    extras = um.extra_releases(extra, own_projects + (wiki_titles or []), official_titles, [g["title"] for g in kept])
+    # Any MusicBrainz group title (even a dropped one) is not offered again from Genius.
+    listed = [g["title"] for g in kept + extras] + [g["title"] for g in groups]
+    genius_extras = um.genius_only(projects, artist_name, free_titles, official_titles, listed)
+    # The artist page's album list is sometimes cut short (YT Music errors), so the new kinds of
+    # projects are also checked against a YT Music album search before they are listed.
+    on_streaming = await _on_streaming(artist_name, [g["title"] for g in extras] + [p["title"] for p in genius_extras])
+    out = [
         s.UnofficialRelease(id=g["id"], title=g["title"], year=(g["first-release-date"] or "")[:4] or None,
                             artwork_url=artwork(g["id"]))
-        for g in um.filter_release_groups(groups, official_titles, wiki_titles)
+        for g in kept + [g for g in extras if g["title"] not in on_streaming]
+    ] + [
+        s.UnofficialRelease(id=f"genius:{p['id']}", title=p["title"], year=p.get("year"),
+                            artwork_url=s.proxy_url(p.get("cover")) or None)
+        for p in genius_extras if p["title"] not in on_streaming
     ]
+    # newest first, undated last
+    out.sort(key=lambda r: r.year or "", reverse=True)
+    return sorted(out, key=lambda r: not r.year)
+
+
+STREAMING_CHECK_SECONDS = 6.0
+
+
+async def _on_streaming(artist: str, titles: list[str]) -> set[str]:
+    """Titles a YT Music album search finds as the artist's album. Answers cached 7 days; a failed
+    or slow search keeps the title (resolving it still finds the album) and is not cached."""
+    async def one(title: str) -> bool:
+        key = f"unofficial:streaming:v1:{um.norm(artist)}:{um.norm(title)}"
+        if (hit := await run_db(mb.read_cache, key)) is not None:
+            return bool(hit["v"])
+        try:
+            albums = await asyncio.wait_for(yt.search_albums(f"{artist} {title}"), STREAMING_CHECK_SECONDS)
+        except (yt.ExtractionError, TimeoutError) as exc:
+            log.info("streaming check for %r failed: %s", title, exc)
+            return False
+        found = any(um.is_streaming_album(title, artist, a.title, a.artist) for a in albums)
+        await run_db(mb.write_cache, key, {"v": found})
+        return found
+
+    flags = await asyncio.gather(*(one(t) for t in titles))
+    return {t for t, f in zip(titles, flags) if f}
+
+
+async def _extra_groups(client: httpx.AsyncClient, mbid: str) -> list[dict]:
+    try:
+        return await mb.list_extra_groups(client, mbid)
+    except mb.MusicBrainzError as exc:
+        log.warning("MusicBrainz EP/promo groups for %s failed: %s", mbid, exc)
+        return []
+
+
+async def _genius_projects(client: httpx.AsyncClient, artist_name: str) -> list[dict]:
+    try:
+        return await genius.artist_projects(client, artist_name)
+    except genius.GeniusError as exc:
+        log.warning("Genius projects for %r failed: %s", artist_name, exc)
+        return []
 
 
 class ReleaseNotFound(Exception):
@@ -89,19 +148,31 @@ async def _resolve_and_store(client: httpx.AsyncClient, rgid: str, key: str) -> 
     return tape
 
 
-async def _resolve(client: httpx.AsyncClient, rgid: str, flaky: _Transient) -> s.UnofficialTape:
-    info = await mb.release_group(client, rgid)
+async def _source(client: httpx.AsyncClient, tape_id: str) -> tuple[s.UnofficialTape, list[dict]]:
+    """The tape's header and tracklist ([{title, length}], 0 = unknown) from MusicBrainz or Genius."""
+    if tape_id.startswith("genius:"):
+        info = await genius.album(client, int(tape_id.split(":", 1)[1]))
+        if not info:
+            raise ReleaseNotFound(tape_id)
+        base = s.UnofficialTape(id=tape_id, title=info["title"], artist=info["artist"], year=info.get("year"),
+                                artwork_url=s.proxy_url(info.get("cover")) or None, status="not_found")
+        return base, [{"title": t, "length": 0.0} for t in info.get("tracks") or []]
+    info = await mb.release_group(client, tape_id)
     if not info:
-        raise ReleaseNotFound(rgid)
-    title, artist = info["title"], info["artist"]
-    base = s.UnofficialTape(id=rgid, title=title, artist=artist, year=info.get("year"),
-                            artwork_url=artwork(rgid), status="not_found")
-    tracks = await mb.tracklist(client, rgid)
+        raise ReleaseNotFound(tape_id)
+    base = s.UnofficialTape(id=tape_id, title=info["title"], artist=info["artist"], year=info.get("year"),
+                            artwork_url=artwork(tape_id), status="not_found")
+    return base, await mb.tracklist(client, tape_id)
+
+
+async def _resolve(client: httpx.AsyncClient, rgid: str, flaky: _Transient) -> s.UnofficialTape:
+    base, tracks = await _source(client, rgid)
+    title, artist = base.title, base.artist
     total = sum(t["length"] for t in tracks) if tracks and all(t["length"] for t in tracks) else 0.0
 
     query = f"{artist} {title}"
     albums, sc_sets, sc_uploads = await asyncio.gather(
-        yt.search_albums(query), _soundcloud(sc.set_candidates(query), flaky),
+        _youtube(yt.search_albums(query), flaky), _soundcloud(sc.set_candidates(query), flaky),
         _soundcloud(sc.track_candidates(query), flaky),
     )
     for a in albums:
@@ -119,7 +190,7 @@ async def _resolve(client: httpx.AsyncClient, rgid: str, flaky: _Transient) -> s
         if await _has_tracklist(cand.id, flaky):
             return base.model_copy(update={"status": "video", "video_id": cand.id})
 
-    cands = await yt.find_full_video_candidates(artist, title)
+    cands = await _youtube(yt.find_full_video_candidates(artist, title), flaky)
     for cand in um.pick_full_videos(title, artist, total, cands)[:FULL_VIDEO_TRIES]:
         if await _has_tracklist(cand.id, flaky):
             return base.model_copy(update={"status": "video", "video_id": cand.id})
@@ -133,6 +204,17 @@ async def _soundcloud(lookup: Awaitable[list], flaky: _Transient) -> list:
         return await lookup
     except sc.SoundCloudError as exc:
         log.warning("SoundCloud lookup failed: %s", exc)
+        flaky.hit = True
+        return []
+
+
+async def _youtube(lookup: Awaitable[list], flaky: _Transient) -> list:
+    """A YouTube/YT Music lookup that may fail (403 throttling, empty answers): [] and a non-cacheable
+    result, so the per-track steps still run."""
+    try:
+        return await lookup
+    except yt.ExtractionError as exc:
+        log.warning("YouTube lookup failed: %s", exc)
         flaky.hit = True
         return []
 

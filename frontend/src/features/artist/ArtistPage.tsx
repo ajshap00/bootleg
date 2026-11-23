@@ -1,6 +1,7 @@
 import { useLocation, useNavigate, useParams } from "react-router";
 import { Button } from "../../ui/Button";
-import { useArtist, useArtistUnofficial } from "../../api/queries";
+import { useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
+import { Skeleton } from "../../ui/Skeleton";
 import { usePlayerStore } from "../../player/store";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
@@ -14,6 +15,8 @@ export function ArtistPage() {
   const { id } = useParams<{ id: string }>();
   const q = useArtist(id);
   const unofficial = useArtistUnofficial(id);
+  const unreleasedQ = useArtistUnreleased(id);
+  const unreleased = unreleasedQ.data?.tracks ?? [];
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
 
@@ -40,7 +43,7 @@ export function ArtistPage() {
     label: artist.name,
     route,
   };
-  const unreleasedIds = new Set(artist.unreleased.map((t) => t.videoId));
+  const unreleasedIds = new Set(unreleased.map((t) => t.videoId));
   const fromYoutube = artist.fromYoutube.filter(
     (t) => !unreleasedIds.has(t.videoId),
   );
@@ -62,9 +65,17 @@ export function ArtistPage() {
       {artist.topSongs.length > 0 && (
         <TopSongs tracks={artist.topSongs} context={context} />
       )}
-      {artist.unreleased.length > 0 && (
+      {unreleasedQ.isPending && (
+        <div className="flex flex-col gap-3 px-4 lg:px-8" aria-busy="true" aria-label="Loading unreleased songs">
+          <Skeleton className="h-7 w-40" />
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-12 w-full" />
+          ))}
+        </div>
+      )}
+      {unreleased.length > 0 && (
         <TopSongs
-          tracks={artist.unreleased}
+          tracks={unreleased}
           context={{
             kind: "artist",
             label: `${artist.name} · Unreleased`,

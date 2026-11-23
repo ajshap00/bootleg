@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
 from .. import soundcloud_service as sc
+from .. import unreleased as unreleased_mod
 from .. import youtube_service as yt
 from ..auth import current_user
 from ..cache import TTLCache
@@ -15,10 +16,12 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 TEN_MIN = 600
 DEGRADED_TTL = 30  # a search with a failed/timed-out upstream call is retried soon
+UNRELEASED_DEGRADED_TTL = 3  # under the client's ~5 s refetch, which then gets the late results
 search_cache: TTLCache[s.SearchResults] = TTLCache(TEN_MIN)
 youtube_search_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
 soundcloud_search_cache: TTLCache[s.SoundCloudResults] = TTLCache(TEN_MIN)
 artist_cache: TTLCache[s.ArtistPage] = TTLCache(TEN_MIN)
+unreleased_cache: TTLCache[s.UnreleasedResults] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
@@ -70,6 +73,17 @@ async def suggest(q: str = Query("")) -> list[str]:
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
 async def artist(browse_id: str) -> s.ArtistPage:
     return await artist_cache.get_or_set(browse_id, lambda: yt.artist(browse_id))
+
+
+@router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)
+async def artist_unreleased(browse_id: str) -> s.UnreleasedResults:
+    cached = unreleased_cache.get(browse_id)
+    if cached is None:
+        tracks, degraded = await unreleased_mod.artist_unreleased(browse_id)
+        cached = s.UnreleasedResults(tracks=tracks, degraded=degraded)
+        ttl = UNRELEASED_DEGRADED_TTL if degraded else DEGRADED_TTL if not tracks else None
+        unreleased_cache.set(browse_id, cached, ttl)
+    return cached
 
 
 @router.get("/album/{browse_id}", response_model=s.AlbumPage)

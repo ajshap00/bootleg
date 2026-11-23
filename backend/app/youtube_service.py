@@ -40,7 +40,6 @@ YDL_FORMAT = "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]"
 _FAST_RESOLVE_ARGS = {"youtube": {"player_client": ["visionos"], "skip": ["hls", "dash", "translated_subs"]}}
 _FALLBACK_RESOLVE_ARGS = {"youtube": {"skip": ["hls", "dash", "translated_subs"]}}
 log = logging.getLogger("bootleg.youtube")
-UNRELEASED_SEARCH_SECONDS = 3.0
 SEARCH_CALL_SECONDS = 4.0  # each YT Music call of /api/search
 YOUTUBE_SEARCH_SECONDS = 6.0  # the yt-dlp search of /api/search/youtube
 FAST_RESOLVE_SECONDS = 3.0  # the visionos client before falling back to the default clients
@@ -668,15 +667,13 @@ async def artist(browse_id: str) -> s.ArtistPage:
         evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
         return await attribution.attribute(tracks, evidence, known=known)
 
-    top_songs, from_yt_all, unreleased_all, (albums_items, singles_items) = await asyncio.gather(
+    top_songs, from_yt_all, (albums_items, singles_items) = await asyncio.gather(
         top_songs_task(),
         from_youtube_task(),
-        _unreleased_candidates(name, known),
         asyncio.gather(_artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))),
     )
     known_ids = {t.id for t in top_songs}
     from_yt = [t for t in from_yt_all if t.id not in known_ids]
-    unreleased = attribution.rank_unreleased(unreleased_all, browse_id, known_ids)
     albums = [a for a in (_album_summary(i, name, "album") for i in albums_items) if a]
     singles = [a for a in (_album_summary(i, name, "single") for i in singles_items) if a]
     thumbs = raw.get("thumbnails")
@@ -694,54 +691,7 @@ async def artist(browse_id: str) -> s.ArtistPage:
         albums=albums,
         singles=singles,
         from_youtube=from_yt,
-        unreleased=unreleased,
     )
-
-
-async def _unreleased_candidates(name: str, known: dict[str, attribution.Match]) -> list[s.Track]:
-    """Fan uploads for "<artist> unreleased" / "<artist> leak" (YT Music videos + yt-dlp) and
-    SoundCloud "<artist> unreleased", attributed.
-
-    Each source may fail on its own (yt-dlp search is often throttled with HTTP 403).
-    """
-    from . import soundcloud_service  # it imports this module
-
-    queries = [f"{name} unreleased", f"{name} leak"]
-    searches = [
-        *(asyncio.ensure_future(_call("YT Music video search failed", _ytm_search_blocking, q, "videos")) for q in queries),
-        *(asyncio.ensure_future(_call("YouTube search failed", _ytdlp_search_blocking, q, 20)) for q in queries),
-        asyncio.ensure_future(soundcloud_service.search_with_evidence(queries[0])),
-    ]
-    # A throttled yt-dlp search can take 5+ s to fail; the page does not wait for it.
-    await asyncio.wait(searches, timeout=UNRELEASED_SEARCH_SECONDS)
-    tracks: list[s.Track] = []
-    evidence: dict[str, Evidence] = {}
-    seen: set[str] = set()
-    for idx, task in enumerate(searches):
-        if not task.done():
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
-            log.info("unreleased search %d for %r still running, skipped", idx, name)
-            continue
-        if task.exception() is not None:
-            log.info("unreleased search failed for %r: %s", name, str(task.exception())[:200])
-            continue
-        res = task.result()
-        if idx == len(searches) - 1:  # SoundCloud: (track, evidence) pairs
-            for t, ev in res:
-                if t.id not in seen:
-                    seen.add(t.id)
-                    tracks.append(t)
-                    evidence[t.id] = ev
-            continue
-        is_ytm = idx < len(queries)
-        for item in res:
-            t = track_from_ytm(item, is_song=False) if is_ytm else track_from_flat(item)
-            if not t or t.id in seen:
-                continue
-            seen.add(t.id)
-            tracks.append(t)
-            evidence[t.id] = ytm_evidence(item) if is_ytm else flat_evidence(item)
-    return await attribution.attribute(tracks, evidence, known=known)
 
 
 async def album(browse_id: str) -> s.AlbumPage:

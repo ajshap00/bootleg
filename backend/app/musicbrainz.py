@@ -178,3 +178,35 @@ async def tracklist(client: httpx.AsyncClient, rgid: str) -> list[dict[str, Any]
         ]
 
     return await _cached(f"mb:tracks:{rgid}", make)
+
+
+EXTRA_CACHE_VERSION = 1
+
+
+async def list_extra_groups(client: httpx.AsyncClient, mbid: str) -> list[dict[str, Any]]:
+    """The artist's EP/album groups that are not Mixtape/Street: those with a Promotion or Withdrawn
+    release (free/promo projects such as J. Cole's "Any Given Sunday #1"), plus every plain EP
+    group (so a series' other parts, which often lack a status, can be matched). Same shape as
+    `list_mixtapes`, plus "promo" (True for the first kind). Two browses, cached 7 days."""
+    async def make() -> list[dict[str, Any]]:
+        promo: dict[str, dict[str, Any]] = {}
+        for r in await _browse(client, "release", {"artist": mbid, "type": "ep|album",
+                                                   "status": "promotion|withdrawn", "inc": "release-groups"}):
+            g = r.get("release-group") or {}
+            if not g.get("id"):
+                continue
+            row = promo.setdefault(g["id"], {
+                "id": g["id"], "title": g.get("title") or "", "primary-type": g.get("primary-type"),
+                "secondary-types": g.get("secondary-types") or [],
+                "first-release-date": g.get("first-release-date") or "", "statuses": [], "promo": True})
+            if (r.get("status") or "") not in row["statuses"]:
+                row["statuses"].append(r.get("status") or "")
+        eps = [
+            {"id": g["id"], "title": g.get("title") or "", "primary-type": g.get("primary-type"),
+             "secondary-types": g.get("secondary-types") or [], "first-release-date": g.get("first-release-date") or "",
+             "statuses": [], "promo": False}
+            for g in await _browse(client, "release-group", {"artist": mbid, "type": "ep"}) if g["id"] not in promo
+        ]
+        return [*promo.values(), *eps]
+
+    return await _cached(f"mb:extra:v{EXTRA_CACHE_VERSION}:{mbid}", make)
