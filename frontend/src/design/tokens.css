@@ -399,3 +399,11 @@
     transform: translateX(100%);
   }
 }
+
+/* Panel resize drag (layout/ResizeHandle): no text selection, resize cursor everywhere. */
+html[data-resizing],
+html[data-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}

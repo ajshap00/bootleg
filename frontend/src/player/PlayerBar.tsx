@@ -1,11 +1,10 @@
 import { cn } from '../ui/cn';
 import { Artwork } from '../ui/Artwork';
-import { IconButton } from '../ui/IconButton';
 import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { useUiStore } from '../layout/uiStore';
-import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
+import { NextButton, PlayPauseButton, PlayerToggle, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Elapsed, Remaining, Scrubber } from './Scrubber';
 import { SleepIndicator } from './SleepTimerControls';
@@ -65,20 +64,8 @@ export function PlayerBar() {
 
       <div className="flex items-center justify-end gap-1">
         <SleepIndicator className="mr-1" />
-        <IconButton
-          icon="lyrics"
-          label="Lyrics"
-          active={panel === 'lyrics'}
-          iconSize={20}
-          onClick={() => toggle('lyrics')}
-        />
-        <IconButton
-          icon="queue"
-          label="Queue"
-          active={panel === 'queue'}
-          iconSize={20}
-          onClick={() => toggle('queue')}
-        />
+        <PlayerToggle icon="lyrics" label="Lyrics" active={panel === 'lyrics'} iconSize={20} onClick={() => toggle('lyrics')} />
+        <PlayerToggle icon="queue" label="Queue" active={panel === 'queue'} iconSize={20} onClick={() => toggle('queue')} />
         <VolumeControl idle={!track} className={!track ? 'opacity-60' : undefined} />
       </div>
     </div>

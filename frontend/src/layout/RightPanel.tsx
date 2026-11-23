@@ -7,6 +7,7 @@ import { Pressable } from '../ui/Pressable';
 import { LyricsView } from '../features/lyrics';
 import { IconButton } from '../ui/IconButton';
 import { Queue } from '../player/Queue';
+import { ResizeHandle } from './ResizeHandle';
 import { useUiStore } from './uiStore';
 import type { RightPanelKind } from './uiStore';
 
@@ -51,6 +52,7 @@ export function RightPanel({ content }: RightPanelProps) {
           animate={{ opacity: 1, x: 0, transition: reduce ? fadeFast : springs.sheet }}
           exit={{ opacity: 0, x: reduce ? 0 : 40, transition: fadeFast }}
         >
+          <ResizeHandle target="panel" label="Resize panel" edge="left" />
           <header className="flex items-center justify-between gap-2 py-2 pr-2 pl-3">
             <div ref={tabsRef} role="tablist" aria-label="Panel" className="flex gap-1" onKeyDown={onTabKey}>
               {KINDS.map((k) => (

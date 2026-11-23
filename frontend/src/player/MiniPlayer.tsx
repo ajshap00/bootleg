@@ -35,9 +35,9 @@ export function MiniPlayer() {
     <motion.div
       // Sits inside the slot's blurred glass dock, so it uses the blur-free fill (no nested backdrop-filter).
       className="fill-glass relative mx-2 my-1 h-14 overflow-hidden rounded-md shadow-[var(--fill-edge),0_6px_20px_-10px_rgb(0_0_0/0.8)]"
-      initial={{ opacity: 0, y: reduce ? 0 : 24 }}
+      initial={{ opacity: 0, y: reduce ? 0 : 48 }}
       animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.sheet }}
-      exit={{ opacity: 0, y: reduce ? 0 : 24, transition: fadeFast }}
+      exit={{ opacity: 0, y: reduce ? 0 : 48, transition: fadeFast }}
     >
       {/* Artwork-tinted sheen; --np-grad-1 follows the current track. */}
       <div
@@ -63,6 +63,7 @@ export function MiniPlayer() {
         <PlayPauseButton size="sm" />
         <Pressable
           aria-label="Next"
+          pressScale={0.88}
           onClick={() => usePlayerStore.getState().next(false)}
           className="inline-flex size-11 items-center justify-center text-fg"
         >

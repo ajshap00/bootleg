@@ -5,6 +5,7 @@ import { AmbientWash } from '../player/ArtworkBackdrop';
 import { ToastHost } from '../ui/ToastHost';
 import { PageTransition } from './PageTransition';
 import { PAGE_SCROLL_ID } from './pageScroll';
+import { watchSizes } from './panelSizes';
 import { PlayerSlot } from './PlayerSlot';
 import { RightPanel } from './RightPanel';
 import type { RightPanelProps } from './RightPanel';
@@ -61,6 +62,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore((s) => s.rightPanel !== null);
   useDocumentPinned();
+  useEffect(() => (desktop ? watchSizes() : undefined), [desktop]);
 
   // Height of fixed chrome under the content; pages and toasts clear it.
   const chromeBottom = desktop

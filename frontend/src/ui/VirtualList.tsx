@@ -18,6 +18,21 @@ export interface VirtualListProps<T> {
 }
 
 /** TanStack Virtual wrapper for long lists. Works with page scroll or a scroll container. */
+/**
+ * Top of el inside scroller's content. Walks offsetTop (layout only), so an ancestor mid-transform
+ * (a page easing in) cannot skew it; falls back to client rects when scroller is not an offsetParent.
+ */
+function offsetIn(el: HTMLElement, scroller: HTMLElement): number {
+  let y = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== scroller) {
+    y += node.offsetTop;
+    node = node.offsetParent as HTMLElement | null;
+  }
+  if (node === scroller) return Math.round(y);
+  return Math.round(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+}
+
 export function VirtualList<T>({ scrollParent = 'page', ...props }: VirtualListProps<T>) {
   const getScroller = useCallback(
     () => (scrollParent === 'page' ? pageScroller() : scrollParent.current),
@@ -46,8 +61,7 @@ function ScrollerList<T>({ getScroller, ...props }: InnerProps<T> & { getScrolle
     const el = parentRef.current;
     const scroller = getScroller();
     if (!el || !scroller) return;
-    const measure = () =>
-      setMargin(Math.round(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop));
+    const measure = () => setMargin(offsetIn(el, scroller));
     measure();
     // Measure on the next frame: setting state inside the observer callback can re-trigger it
     // in the same frame ("ResizeObserver loop completed with undelivered notifications").

@@ -12,6 +12,8 @@ interface UiState {
   /** Mobile only: the player sets this when a track is loaded so the shell reserves mini-player space. */
   playerVisible: boolean;
   setPlayerVisible: (visible: boolean) => void;
+  /** Desktop sidebar drawn icons-only (dragged below the snap width). Widths live in panelSizes.ts. */
+  sidebarCollapsed: boolean;
   /** DOM node registered by <PlayerSlot/>; target for <PlayerPortal/>. */
   playerSlot: HTMLElement | null;
   setPlayerSlot: (el: HTMLElement | null) => void;
@@ -24,6 +26,7 @@ export const useUiStore = create<UiState>((set) => ({
   closeRightPanel: () => set({ rightPanel: null }),
   playerVisible: false,
   setPlayerVisible: (playerVisible) => set({ playerVisible }),
+  sidebarCollapsed: false,
   playerSlot: null,
   setPlayerSlot: (playerSlot) => set({ playerSlot }),
 }));

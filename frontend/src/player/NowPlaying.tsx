@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useDragControls, useMotionValue } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
+import { durations, easings } from '../design/tokens';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { LabelChip } from '../ui/LabelChip';
@@ -14,7 +15,7 @@ import { LyricsView } from '../features/lyrics';
 import { pickerStore } from '../features/playlists/pickerStore';
 import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
-import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } from './Controls';
+import { NextButton, PlayPauseButton, PlayerToggle, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
@@ -60,11 +61,19 @@ function Overlay() {
   const playing = usePlayerStore((s) => s.playing);
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
-  const y = useMotionValue(0);
+  // Starts below the viewport and glides up on mount; drag and exit drive the same value.
+  const y = useMotionValue(reduce ? 0 : window.innerHeight);
   const view = useNowPlayingUi((s) => s.view);
   const toggleView = useNowPlayingUi((s) => s.toggleView);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
+
+  useEffect(() => {
+    // A tween, not a spring: an overshoot past 0 would bare the page under the bottom edge.
+    if (!reduce) animate(y, 0, { duration: durations.slow + 0.04, ease: easings.out });
+    // Mount only: a later reduced-motion flip must not replay the entrance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
@@ -184,12 +193,12 @@ function Overlay() {
             <RepeatButton />
           </div>
           <div className="mt-2 flex items-center justify-between">
-            <IconButton icon="lyrics" label="Lyrics" active={view === 'lyrics'} className={view === 'lyrics' ? 'bg-white/12' : undefined} onClick={() => toggleView('lyrics')} />
+            <PlayerToggle icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
             <SleepIndicator />
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
               <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
-              <IconButton icon="queue" label="Queue" active={view === 'queue'} className={view === 'queue' ? 'bg-white/12' : undefined} onClick={() => toggleView('queue')} />
+              <PlayerToggle icon="queue" label="Queue" active={view === 'queue'} onClick={() => toggleView('queue')} />
             </div>
           </div>
         </motion.div>
