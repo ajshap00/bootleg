@@ -81,8 +81,18 @@ function toBackdrop(c: Rgb): Rgb {
   return hslToRgb(h, Math.min(Math.max(s, 0.3), 0.7), Math.min(l, 0.32));
 }
 
+/** Hue bins for dominance; adjacent bins blend so a gradient across a bin edge still counts as one color. */
+const HUE_BINS = 24;
+/** Below this share of colorful pixels the cover is effectively black/white/grey: keep the default accent. */
+const MIN_CHROMATIC_SHARE = 0.03;
+
+/**
+ * Dominant color = the hue covering the most area of the cover (not the most saturated spot).
+ * Near-grey, near-black and near-white pixels don't vote; the winner is the average of its own
+ * pixels, so it keeps the cover's real shade. Secondary = next-largest hue at least ~30° away.
+ */
 function sample(img: HTMLImageElement, key: string): ArtworkColors {
-  const size = 32;
+  const size = 48;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -91,37 +101,38 @@ function sample(img: HTMLImageElement, key: string): ArtworkColors {
   ctx.drawImage(img, 0, 0, size, size);
   const { data } = ctx.getImageData(0, 0, size, size);
 
-  // Bucket to 4 bits per channel; score by popularity weighted toward saturation.
-  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+  const bins = Array.from({ length: HUE_BINS }, () => ({ n: 0, r: 0, g: 0, b: 0 }));
+  let total = 0;
+  let chromatic = 0;
   for (let i = 0; i < data.length; i += 4) {
     if ((data[i + 3] ?? 0) < 128) continue;
-    const r = data[i] ?? 0;
-    const g = data[i + 1] ?? 0;
-    const b = data[i + 2] ?? 0;
-    const k = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
-    const e = buckets.get(k) ?? { n: 0, r: 0, g: 0, b: 0 };
+    total += 1;
+    const rgb: Rgb = [data[i] ?? 0, data[i + 1] ?? 0, data[i + 2] ?? 0];
+    const [h, sat, l] = rgbToHsl(rgb);
+    if (sat < 0.2 || l < 0.1 || l > 0.92) continue;
+    chromatic += 1;
+    const e = bins[Math.min(HUE_BINS - 1, Math.floor(h * HUE_BINS))]!;
     e.n += 1;
-    e.r += r;
-    e.g += g;
-    e.b += b;
-    buckets.set(k, e);
+    e.r += rgb[0];
+    e.g += rgb[1];
+    e.b += rgb[2];
   }
-  const scored = [...buckets.values()]
-    .map((e) => {
-      const rgb: Rgb = [Math.round(e.r / e.n), Math.round(e.g / e.n), Math.round(e.b / e.n)];
-      const [, s, l] = rgbToHsl(rgb);
-      const lumaPenalty = l < 0.12 || l > 0.92 ? 0.15 : 1;
-      return { rgb, score: e.n * (0.35 + s) * lumaPenalty };
-    })
-    .sort((a, b) => b.score - a.score);
-  const first = scored[0];
-  if (!first) return { ...FALLBACK, key };
-  const hueDist = (a: Rgb, b: Rgb) => {
-    const d = Math.abs(rgbToHsl(a)[0] - rgbToHsl(b)[0]);
-    return Math.min(d, 1 - d);
-  };
-  const second = scored.find((c) => hueDist(c.rgb, first.rgb) > 0.08) ?? scored[1] ?? first;
-  return { dominant: first.rgb, secondary: second.rgb, key };
+  if (!total || chromatic / total < MIN_CHROMATIC_SHARE) return { ...FALLBACK, key };
+
+  const at = (i: number) => bins[(i + HUE_BINS) % HUE_BINS]!;
+  const ranked = bins
+    .map((e, i) => ({ i, e, area: e.n + 0.5 * (at(i - 1).n + at(i + 1).n) }))
+    .filter((x) => x.e.n > 0)
+    .sort((x, y) => y.area - x.area);
+  const avg = (e: { n: number; r: number; g: number; b: number }): Rgb => [
+    Math.round(e.r / e.n),
+    Math.round(e.g / e.n),
+    Math.round(e.b / e.n),
+  ];
+  const first = ranked[0]!;
+  const binDist = (i: number) => Math.min(Math.abs(i - first.i), HUE_BINS - Math.abs(i - first.i));
+  const second = ranked.find((x) => binDist(x.i) >= 2) ?? first;
+  return { dominant: avg(first.e), secondary: avg(second.e), key };
 }
 
 export function extractColors(url: string): Promise<ArtworkColors> {

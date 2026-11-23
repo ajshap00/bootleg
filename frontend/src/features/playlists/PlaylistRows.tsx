@@ -8,6 +8,7 @@ import { prepareStream } from '../../player/engine';
 import { usePlayerStore } from '../../player/store';
 import { Artwork } from '../../ui/Artwork';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
+import { DownloadedMark } from '../downloads/DownloadedMark';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { Icon } from '../../ui/Icons';
 import { LabelChip } from '../../ui/LabelChip';
@@ -31,6 +32,7 @@ function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
         ))}
+        <DownloadedMark videoId={track.videoId} />
         <span className="truncate text-caption text-fg-2">{track.artist}</span>
       </span>
     </span>

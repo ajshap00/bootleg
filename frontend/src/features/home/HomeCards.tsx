@@ -4,9 +4,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { prefetchAlbum, prefetchArtist, prefetchYtPlaylist } from '../../api/queries';
 import { Artwork } from '../../ui/Artwork';
-import { IconButton } from '../../ui/IconButton';
-import type { IconButtonProps } from '../../ui/IconButton';
-import { PressableLink } from '../../ui/Pressable';
+import { Icon } from '../../ui/Icons';
+import { Pressable, PressableLink } from '../../ui/Pressable';
+import { usePlayerStore } from '../../player/store';
 import { cn } from '../../ui/cn';
 import { PlaylistArt } from '../library';
 import { entityRoute } from './entity';
@@ -45,11 +45,22 @@ function useLinkProps(item: HomeItem) {
   };
 }
 
-function PlayButton({ item, ...rest }: { item: HomeItem } & Omit<IconButtonProps, 'icon' | 'label'>) {
+/**
+ * Play/pause for a whole collection. Shows pause while this collection is the one playing,
+ * a spinner while its tracks load, and presses down like the player controls.
+ */
+function PlayButton({ item, size = 'md', className }: { item: HomeItem; size?: 'sm' | 'md'; className?: string }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const route = entityRoute(item);
+  const isCurrent = usePlayerStore((st) => st.context?.route === route);
+  const playing = usePlayerStore((st) => st.context?.route === route && st.playing);
   const onClick = async () => {
     if (busy) return;
+    if (isCurrent) {
+      usePlayerStore.getState().toggle();
+      return;
+    }
     setBusy(true);
     try {
       await playCollection(qc, item);
@@ -57,7 +68,28 @@ function PlayButton({ item, ...rest }: { item: HomeItem } & Omit<IconButtonProps
       setBusy(false);
     }
   };
-  return <IconButton icon="play" label={`Play ${item.title}`} aria-busy={busy} onClick={() => void onClick()} {...rest} />;
+  const dim = size === 'sm' ? 'size-10' : 'size-11';
+  return (
+    <Pressable
+      aria-label={playing ? `Pause ${item.title}` : `Play ${item.title}`}
+      aria-busy={busy}
+      data-playing={playing}
+      pressScale={0.88}
+      onClick={() => void onClick()}
+      className={cn(
+        'fill-accent flex shrink-0 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105',
+        dim,
+        className,
+      )}
+    >
+      {busy ? (
+        <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
+      ) : (
+        // The play triangle sits 1px right so it reads as optically centred.
+        <Icon name={playing ? 'pause' : 'play'} size={size === 'sm' ? 18 : 20} className={playing ? '' : 'translate-x-px'} />
+      )}
+    </Pressable>
+  );
 }
 
 function Art({ item, size }: { item: HomeItem; size?: number }) {
@@ -76,7 +108,7 @@ function Art({ item, size }: { item: HomeItem; size?: number }) {
 export function CollectionCard({ item }: { item: HomeItem }) {
   const round = item.kind === 'artist';
   return (
-    <div className="relative w-full min-w-0">
+    <div className="group/card relative w-full min-w-0">
       <PressableLink
         {...useLinkProps(item)}
         className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md', round ? 'items-center text-center' : 'text-left')}
@@ -87,12 +119,11 @@ export function CollectionCard({ item }: { item: HomeItem }) {
           <span className="truncate text-caption text-fg-2">{subtitle(item)}</span>
         </div>
       </PressableLink>
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2">
+      {/* Touch: always shown. Mouse: rises in on card hover or focus, and stays while this collection plays. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5">
         <PlayButton
           item={item}
-          variant="accent"
-          iconSize={18}
-          className="pointer-events-auto shadow-[0_6px_16px_rgb(0_0_0/0.45)]"
+          className="pointer-events-auto shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate,scale] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100"
         />
       </div>
     </div>
@@ -104,14 +135,14 @@ const TILE = 'flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden ro
 /** Compact top-grid tile. */
 export function QuickTile({ item }: { item: HomeItem }) {
   return (
-    <div className={TILE}>
+    <div className={cn('group/tile', TILE)}>
       <PressableLink {...useLinkProps(item)} pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3">
         <Art item={item} size={56} />
         <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{item.title}</span>
       </PressableLink>
       {/* Desktop only: at phone width the button would crush the title; the cards below keep theirs. */}
       <span className="hidden lg:block">
-        <PlayButton item={item} iconSize={18} />
+        <PlayButton item={item} size="sm" className="mr-1 opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100 data-[playing=true]:opacity-100" />
       </span>
     </div>
   );

@@ -14,6 +14,7 @@ import { addToQueueWithUndo } from './trackMenuItems';
 import type { TrackMenuOptions } from './trackMenuItems';
 import { LabelChip } from '../../ui/LabelChip';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
+import { DownloadedMark } from '../downloads/DownloadedMark';
 import { Pressable } from '../../ui/Pressable';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { cn } from '../../ui/cn';
@@ -111,6 +112,7 @@ function TrackRowImpl({
                 {track.labels.filter((l) => !hideLabels.includes(l)).slice(0, 2).map((l) => (
                   <LabelChip key={l} label={l} />
                 ))}
+                <DownloadedMark videoId={track.videoId} />
                 <span className="truncate text-caption text-fg-2">{track.artist}</span>
               </span>
             </span>

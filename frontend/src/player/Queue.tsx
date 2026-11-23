@@ -11,6 +11,7 @@ import { cn } from '../ui/cn';
 import { formatTime } from './format';
 import { ContextLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
+import { DownloadedMark } from '../features/downloads/DownloadedMark';
 import { PlayingIndicator } from './PlayingIndicator';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
@@ -45,7 +46,10 @@ function QueueRow({ item, bg, current, onHandleDown }: RowProps) {
             <span className={cn('truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>{track.title}</span>
             <ExplicitBadge explicit={track.explicit} />
           </span>
-          <span className="block truncate text-caption text-fg-2">{track.artist}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <DownloadedMark videoId={track.videoId} />
+            <span className="truncate text-caption text-fg-2">{track.artist}</span>
+          </span>
         </span>
         {current ? (
           <PlayingIndicator playing={playing} />
