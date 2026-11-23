@@ -3,6 +3,7 @@ import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
 import { downloadedIdFor } from '../features/downloads/store';
+import { effectiveDuration, pastEnd } from './endGuard';
 import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
@@ -49,6 +50,8 @@ interface Session {
   advanced: boolean;
   userSeeked: boolean;
   maxTime: number;
+  /** performance.now() when currentTime last moved forward (or the user seeked). */
+  progressAt: number;
   /** The track has started playing: upcoming tracks may now be prepared (they would compete with its start). */
   started: boolean;
 }
@@ -65,6 +68,7 @@ const emptySession = (): Session => ({
   advanced: false,
   userSeeked: false,
   maxTime: 0,
+  progressAt: 0,
   started: false,
 });
 
@@ -436,6 +440,7 @@ class Engine {
     this.handoff = null;
     s.userSeeked = true;
     s.advanced = false;
+    s.progressAt = performance.now();
     this.clearEndTimer();
     if (el.readyState > 0) {
       try {
@@ -469,9 +474,12 @@ class Engine {
   private syncDuration(): void {
     const s = this.session;
     if (!s.item) return;
-    if (s.end === null && Number.isFinite(this.el.duration) && this.el.duration > 0) {
-      s.duration = this.el.duration;
-      setProgress({ duration: s.duration });
+    if (s.end !== null) return;
+    // The media duration, unless it overstates the track's own length (see endGuard).
+    const duration = effectiveDuration(s.item.track.duration, this.el.duration);
+    if (duration > 0) {
+      s.duration = duration;
+      setProgress({ duration });
     }
   }
 
@@ -527,6 +535,7 @@ class Engine {
     if (t > s.maxTime) s.maxTime = t;
     s.lastTime = t;
     if (delta > 0) {
+      s.progressAt = performance.now();
       this.clearStall();
       if (!el.paused) usePlayerStore.getState().setStatus('playing');
     }
@@ -535,6 +544,7 @@ class Engine {
     this.publishPosition(el);
     this.syncBuffered();
     this.checkSegment(el);
+    this.checkOverrun(el);
     this.maybeCrossfade(el);
   }
 
@@ -587,6 +597,7 @@ class Engine {
       }
       this.publishPosition(el);
       this.checkSegment(el);
+      this.checkOverrun(el);
       this.savePosition();
     };
     this.raf = window.setInterval(tick, PUBLISH_MS);
@@ -621,6 +632,17 @@ class Engine {
     usePlayerStore.getState().next(true);
   }
 
+  /**
+   * Whole-file tracks: advance when playback runs past the known end or sits stuck at it without
+   * the element's `ended` event (a media duration that overstates the audio plays on in silence).
+   */
+  private checkOverrun(el: HTMLAudioElement): void {
+    const s = this.session;
+    if (!s.item || s.end !== null || s.advanced || el.paused || this.resolvingToken !== null) return;
+    if (!usePlayerStore.getState().playing) return;
+    if (pastEnd(el.currentTime - s.start, s.item.track.duration, el.duration, performance.now() - s.progressAt)) this.onEnded();
+  }
+
   // ----- crossfade -----
 
   private maybeCrossfade(el: HTMLAudioElement): void {
@@ -628,7 +650,7 @@ class Engine {
     const cf = store.crossfadeSeconds;
     const s = this.session;
     if (cf <= 0 || this.crossfadeSuppressed || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
-    const mediaEnd = s.end ?? (Number.isFinite(el.duration) ? el.duration : 0);
+    const mediaEnd = s.end ?? effectiveDuration(s.item.track.duration, el.duration);
     const remaining = mediaEnd - el.currentTime;
     if (remaining <= 0.5 || remaining > cf) return;
     const next = store.peekNext();
