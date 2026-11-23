@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { AnimatePresence, motion } from 'motion/react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useIsOffline } from '../../api/connectivity';
-import { prefetchSearch, useSearch, useSearchSoundcloud, useSearchYoutube, useSuggest } from '../../api/queries';
-import { fadeFast } from '../../design/motion';
+import { useSearch, useSearchSoundcloud, useSearchYoutube } from '../../api/queries';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
@@ -20,18 +17,13 @@ import { useUnifiedResults } from './useUnifiedResults';
 import { pageScroller } from '../../layout/pageScroll';
 
 const URL_DEBOUNCE_MS = 250;
-const SUGGEST_DEBOUNCE_MS = 120;
 const DESKTOP_QUERY = '(min-width: 1024px)';
-// Hover must rest this long on a suggestion before it prefetches (each search costs 5 upstream calls).
-const PREFETCH_DWELL_MS = 200;
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const [value, setValue] = useState(q);
   const [focused, setFocused] = useState(false);
-  // Last term the user explicitly committed (Enter, suggestion, result tap); suggestions hide for it.
-  const [committed, setCommitted] = useState(q);
   const inputRef = useRef<HTMLInputElement>(null);
   const addRecent = useRecentSearches((s) => s.add);
   const offline = useIsOffline();
@@ -59,9 +51,6 @@ export function SearchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const queryClient = useQueryClient();
-  const dwell = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(dwell.current), []);
   const search = useSearch(q);
   // Plain-YouTube results load after the main results, for the query those results answer.
   const youtube = useSearchYoutube(search.data?.query ?? '');
@@ -101,10 +90,6 @@ export function SearchPage() {
     const scroller = pageScroller();
     if (scroller.scrollTop > 0) scroller.scrollTo({ top: 0 });
   };
-  const suggestTerm = useDebounced(value.trim(), SUGGEST_DEBOUNCE_MS);
-  const suggest = useSuggest(suggestTerm);
-  const trimmed = value.trim();
-  const suggestions = focused && trimmed && trimmed !== committed ? (suggest.data ?? []).slice(0, 6) : [];
 
   // Dismiss the list on page scroll.
   useEffect(() => {
@@ -119,7 +104,6 @@ export function SearchPage() {
     const t = term.trim();
     setValue(t);
     lastPushed.current = t;
-    setCommitted(t);
     setParams(t ? { q: t } : {}, { replace: true });
     if (t) addRecent(t);
     inputRef.current?.blur();
@@ -183,41 +167,6 @@ export function SearchPage() {
             )}
           </div>
 
-          <AnimatePresence>
-            {suggestions.length > 0 && (
-              <motion.ul
-                role="listbox"
-                aria-label="Suggestions"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={fadeFast}
-                className="absolute inset-x-0 top-full z-20 mt-2 overflow-hidden rounded-lg bg-elevated py-1 shadow-xl ring-1 ring-white/10"
-              >
-                {suggestions.map((s) => (
-                  <li key={s} role="option" aria-selected={false}>
-                    <Pressable
-                      pressScale={0.99}
-                      onPointerEnter={() => {
-                        window.clearTimeout(dwell.current);
-                        dwell.current = window.setTimeout(() => prefetchSearch(queryClient, s), PREFETCH_DWELL_MS);
-                      }}
-                      onPointerLeave={() => window.clearTimeout(dwell.current)}
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        prefetchSearch(queryClient, s);
-                      }}
-                      onClick={() => run(s)}
-                      className="flex min-h-11 w-full items-center gap-3 px-5 text-left transition-colors hover:bg-white/5"
-                    >
-                      <Icon name="search" size={16} className="shrink-0 text-fg-3" />
-                      <span className="truncate text-body text-fg">{s}</span>
-                    </Pressable>
-                  </li>
-                ))}
-              </motion.ul>
-            )}
-          </AnimatePresence>
         </form>
         {showChips && results && <SearchChips active={chip} counts={results.counts} onPick={pickChip} />}
       </div>
@@ -266,7 +215,6 @@ export function SearchPage() {
                 chip={chip}
                 onChip={pickChip}
                 onInteract={() => {
-                  setCommitted(q);
                   addRecent(q);
                 }} />
             </div>
