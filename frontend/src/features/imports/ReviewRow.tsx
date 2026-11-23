@@ -84,8 +84,15 @@ export function ReviewRow({ match, decision, expanded, onToggleExpand, onStatus,
           status === 'skipped' && 'opacity-50',
         )}
       >
-        <p className="truncate text-caption text-fg-3">
-          Spotify: <span className="text-fg-2">{match.query.title}</span> · {match.query.artist}
+        <p className="flex items-center gap-1.5 text-caption text-fg-3">
+          {match.query.local && (
+            <span className="inline-flex h-[18px] shrink-0 items-center rounded-xs bg-white/10 px-1.5 text-micro font-semibold uppercase text-fg-2">
+              Local file
+            </span>
+          )}
+          <span className="truncate">
+            Spotify: <span className="text-fg-2">{match.query.title}</span> · {match.query.artist}
+          </span>
         </p>
         <div className="flex items-center gap-1">
           {track ? <TrackLine track={track} /> : <p className="min-w-0 flex-1 text-body text-fg-2">No match found</p>}

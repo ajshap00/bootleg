@@ -229,6 +229,14 @@ Entry titles go through the same title cleaner; `"Artist - Title"` splits into a
 | POST | /api/import/spotify | multipart `file` (Exportify CSV) | `SpotifyImportPreview` |
 | POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
 
+Local files: Exportify rows whose Track URI is `spotify:local:<artist>:<album>:<title>:<seconds>`
+(URL-encoded, `+` = space) are parsed from the URI when CSV columns are blank, file-name noise (track
+number, extension) is removed, and "Artist - Title" is split when the artist is blank. They skip the ISRC
+step and search YT Music videos, then plain YouTube, then YT Music songs; leak/unreleased/snippet/remix words
+in the source are not penalized, UGC uploads are accepted, an artist must show in the title or channel, and
+type-beat/reaction videos are rejected. `SpotifyMatch.query.local` is `true` for these rows and
+`needsReview` is set below confidence 0.8 (0.7 for other rows). A row with no usable title returns no match.
+
 Matching (`backend/app/spotify_match.py` scores, `routers/imports.py` runs the cascade). Each
 source song goes through these searches in order and stops at the first one whose best candidate
 scores ≥ 0.85: (a) the ISRC (Spotify rows that have one; a hit counts only when title, artist and

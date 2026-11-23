@@ -208,6 +208,7 @@ class SpotifyQuery(Camel):
     artist: str
     album: str | None = None
     duration: float | None = None
+    local: bool = False
 
 
 class SpotifyMatch(Camel):

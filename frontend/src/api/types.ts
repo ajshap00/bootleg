@@ -203,11 +203,11 @@ export interface Stats {
 
 export interface SpotifyMatch {
   row: number;
-  query: { title: string; artist: string; album?: string | null; duration?: number | null };
+  query: { title: string; artist: string; album?: string | null; duration?: number | null; local?: boolean };
   match: Track | null;
   alternatives: Track[];
   confidence: number; // 0..1
-  needsReview: boolean; // confidence < 0.7
+  needsReview: boolean; // confidence < 0.7 (< 0.8 for local files)
 }
 
 /** A YouTube playlist entry swapped for a better listing; `original` is null when the video was gone. */

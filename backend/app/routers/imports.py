@@ -80,6 +80,11 @@ def strategies(row: sm.CsvRow, mode: str) -> list[Strategy]:
     """Searches to try in order. mode "full" (Spotify rows, gone videos) or "songs" (official-song upgrade)."""
     query = sm.query_for(row)
     out: list[Strategy] = []
+    if row.local and mode == "full":
+        # Leaks live on YouTube, not streaming: uploads first, then songs in case it was released since.
+        out += [("videos", lambda: yt.search_videos(query)), ("youtube", lambda: yt.search_youtube(query, 10)),
+                ("songs", lambda: yt.search_songs(query))]
+        return out
     if mode == "full" and row.isrc:
         out.append(("isrc", lambda: yt.search_songs(row.isrc or "")))
     out.append(("songs", lambda: yt.search_songs(query)))
@@ -142,6 +147,8 @@ async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
 async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
     """Cached cascade: a match is reused for 30 days. "No match" and results after a failed search are not
     cached: YT Music answers empty under load, and that must not stick."""
+    if row.local and not sm.local_usable(row):
+        return MatchResult()
     key = sm.cache_key(row, mode)
     cached = read_cache(key, CACHE_TTL)
     if cached is not None:
@@ -235,12 +242,12 @@ async def import_spotify(user: CurrentUser, file: UploadFile = File(...)) -> s.S
     gate = asyncio.Semaphore(CONCURRENCY)
 
     async def match(i: int, row: sm.CsvRow) -> s.SpotifyMatch:
-        query = s.SpotifyQuery(title=row.title, artist=row.artist, album=row.album, duration=row.duration)
+        query = s.SpotifyQuery(title=row.title, artist=row.artist, album=row.album, duration=row.duration, local=row.local)
         async with gate:
             found = await match_row(row)
         return s.SpotifyMatch(
             row=i, query=query, match=found.match, alternatives=found.alternatives,
-            confidence=found.confidence, needs_review=found.match is None or found.confidence < sm.REVIEW_THRESHOLD,
+            confidence=found.confidence, needs_review=found.match is None or found.confidence < (sm.LOCAL_REVIEW_THRESHOLD if row.local else sm.REVIEW_THRESHOLD),
         )
 
     matches = await asyncio.gather(*(match(i, r) for i, r in enumerate(rows)))

@@ -8,12 +8,14 @@ import csv
 import io
 import re
 import unicodedata
+from urllib.parse import unquote_plus
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from . import schemas as s
 
 REVIEW_THRESHOLD = 0.7  # below this the review UI flags the row
+LOCAL_REVIEW_THRESHOLD = 0.8  # local-file matches are glanced at unless near certain
 STOP_THRESHOLD = 0.85  # a cascade strategy whose best candidate reaches this ends the search
 UPGRADE_THRESHOLD = 0.85  # minimum score to swap a YouTube video for the official song
 
@@ -27,13 +29,15 @@ class CsvRow:
     isrc: str | None = None
     # Artist text is a channel/uploader name, not a real credit (YouTube UGC items).
     loose_artist: bool = False
+    # Spotify local file (spotify:local:...): usually a leak/unreleased/DJ edit that is not on streaming.
+    local: bool = False
 
 
 # Qualifiers that never change which recording it is.
 _NEUTRAL = re.compile(
     r"\b(?:(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:version|\d{4}))?|"
     r"radio\s+edit|single\s+version|album\s+version|original\s+mix|explicit|clean|mono|stereo|"
-    r"official\s+(?:music\s+)?(?:video|audio)|official|audio|lyrics?|lyric\s+video|hd|hq|4k|"
+    r"official\s+(?:music\s+)?(?:video|audio)|official|audio|lyrics?|lyric\s+video|hd|hq|cdq|lq|4k|"
     r"from\s+.+|with\s+.+|(?:feat|ft|featuring)\b\.?\s*.+|prod\.?\s+.+)\b",
     re.IGNORECASE,
 )
@@ -75,6 +79,22 @@ _COVER_ARTIST = re.compile(
     r"karaoke|tribute|revival|cover|string quartet|lullaby|music box|piano|hit crew|the muses|instrumental|8d|nightcore",
     re.IGNORECASE,
 )
+
+
+# Videos that use a song's name without being the song.
+_JUNK = re.compile(
+    r"type\s*beat|reaction|reacts?\b|reviews?\b|tutorial|how to|free beat|beat for sale|instrumental|"
+    r"\bremake\b|guitar lesson|drum cover|full album|\bplaylist\b",
+    re.IGNORECASE,
+)
+
+
+_SEQUEL_NUM = re.compile(r"\b(?:\d{1,2}|ii|iii|iv|v|vi)\b")
+
+
+def _sequel_numbers(title: str) -> set[str]:
+    """Standalone numbers in a cleaned title ("Sasuke 2", "Pt. II"): a different song when unmatched."""
+    return set(_SEQUEL_NUM.findall(normalize(clean_title(title))))
 
 
 def normalize(text: str) -> str:
@@ -178,7 +198,8 @@ def title_similarity(a: str, b: str) -> float:
 def score_parts(row: CsvRow, track: s.Track) -> tuple[float, float, float | None]:
     """(title similarity, artist match, duration delta in s or None)."""
     row_titles = _title_variants(row.title)
-    cand_titles = _title_variants(track.title)
+    cand_title = _without_artist(track.title, row.artist) if row.local and row.artist else track.title
+    cand_titles = _title_variants(cand_title)
     credits = ", ".join([row.artist, *featured_artists(row.title)])
     artist = artist_match(credits, track.artist) if not row.loose_artist else 0.0
     cand_names = [normalize(track.artist), *split_artists(track.artist)]
@@ -191,6 +212,10 @@ def score_parts(row: CsvRow, track: s.Track) -> tuple[float, float, float | None
                 # "Let's Groove - Earth Wind and Fire" was split backwards: the real title is in `row.artist`.
                 row_titles.append(rest or normalize(row.artist))
                 break
+    if row.local and row.artist and artist < 1.0:  # leaks: the artist is in the upload's title or channel
+        hay = normalize(f"{track.artist} {track.title}")
+        if any(_contains(hay, normalize(a)) for a in credited_artists(row.artist) if len(normalize(a)) > 2):
+            artist = 1.0
     if row.loose_artist and artist < 1.0:
         artist = max(artist_match(row.artist, track.artist) * 0.8, 0.0)
     title = max((title_similarity(a, b) for a in row_titles for b in cand_titles), default=0.0)
@@ -230,6 +255,8 @@ def _raw_score(row: CsvRow, track: s.Track) -> float:
     src_flags = version_flags(row.title)
     extra = version_flags(track.title) | version_flags(track.original_title)
     extra -= src_flags
+    if row.local:
+        extra -= {"demo"}  # a leak/snippet upload is what a local file usually is
     if extra - {"alt"}:
         score *= 0.65
     elif "alt" in extra:
@@ -240,7 +267,11 @@ def _raw_score(row: CsvRow, track: s.Track) -> float:
         score *= 0.6
     if row.album and track.album and normalize(clean_title(row.album)) == normalize(clean_title(track.album)):
         score += 0.05
-    if track.source != "ytmusic":
+    if _JUNK.search(f"{track.title} {track.original_title}") and not _JUNK.search(row.title):
+        score *= 0.4
+    if _sequel_numbers(track.title) - _sequel_numbers(row.title):
+        score *= 0.6  # "Sasuke 2" is not "Sasuke"
+    if track.source != "ytmusic" and not row.local:
         score *= 0.95  # prefer the official song over an upload of it
     return score
 
@@ -276,6 +307,63 @@ def has_own_version(title: str) -> bool:
     return bool(version_flags(title) - {"alt"})
 
 
+_EXT = re.compile(r"\.(?:mp3|m4a|wav|flac|aac|ogg|opus|aiff?|wma|mp4)$", re.IGNORECASE)
+_TRACK_NO = re.compile(r"^(?:\d{1,3}\s*[.\-_)]\s*|0\d\s+)(?=\S)")
+_ARTIST_TITLE = re.compile(r"\s+[-–—]\s+")
+_URI_COLUMNS = ("track uri", "spotify uri", "uri", "spotify id", "track id", "spotify track uri")
+
+
+def clean_local_title(title: str) -> str:
+    """File-name noise off a local title: extension, track number, underscores. Tags such as
+    "[cdq]" / "(snippet)" stay: they are evidence for scoring (and neutral ones drop out of queries)."""
+    title = " ".join(unquote_plus(title).replace("_", " ").split())
+    title = _EXT.sub("", title).strip()
+    title = _TRACK_NO.sub("", title).strip()
+    return title
+
+
+def _without_artist(title: str, artist: str) -> str:
+    """Candidate title without the row's artist ("Lil Uzi Vert - Sasuke (Leak)" -> "Sasuke (Leak)")."""
+    for name in credited_artists(artist):
+        rx = rf"(?<!\w){re.escape(name)}(?!\w)\s*(?:[-–—:|]\s*|(?:x|&|,)\s*)?"
+        stripped = re.sub(rx, "", title, count=1, flags=re.IGNORECASE).strip(" -–—:|")
+        if stripped and stripped != title:
+            title = stripped
+    return title
+
+
+def parse_local_uri(uri: str) -> tuple[str, str, str, float | None] | None:
+    """spotify:local:<artist>:<album>:<title>:<seconds> -> (artist, album, title, seconds); None for other URIs.
+    Fields are URL-encoded with "+" for spaces and cannot hold a bare ":"; extra colons join the title."""
+    if not uri.lower().startswith("spotify:local:"):
+        return None
+    parts = uri.split(":")[2:]
+    secs: float | None = None
+    if len(parts) >= 2 and re.fullmatch(r"-?\d+", parts[-1]):
+        secs = float(parts.pop())
+        secs = secs if secs > 0 else None
+    parts += [""] * (3 - len(parts))
+    artist, album, title = unquote_plus(parts[0]), unquote_plus(parts[1]), unquote_plus(":".join(parts[2:]))
+    return artist.strip(), album.strip(), title.strip(), secs
+
+
+def local_row(title: str, artist: str, album: str, duration: float | None) -> CsvRow:
+    """Row for a local file from (already decoded) fields; splits "Artist - Title" when the artist is blank."""
+    title = clean_local_title(title)
+    artist = " ".join(artist.split())
+    if artist and title.lower().startswith(artist.lower() + " - "):
+        title = title[len(artist) + 3:].strip()
+    elif not artist:
+        parts = _ARTIST_TITLE.split(title, maxsplit=1)
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            artist, title = parts[0].strip(), parts[1].strip()
+    return CsvRow(title, artist, album or None, duration, local=True, loose_artist=not artist)
+
+
+def local_usable(row: CsvRow) -> bool:
+    return bool(normalize(clean_title(row.title)))
+
+
 def parse_exportify(raw: bytes) -> list[CsvRow]:
     """Read an Exportify CSV (headers matched case-insensitively)."""
     reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig", errors="replace")))
@@ -283,10 +371,19 @@ def parse_exportify(raw: bytes) -> list[CsvRow]:
     for rec in reader:
         low = {(k or "").strip().lower(): (v or "").strip() for k, v in rec.items()}
         title = low.get("track name") or low.get("title") or low.get("name") or ""
-        if not title:
-            continue
         artist = low.get("artist name(s)") or low.get("artist name") or low.get("artists") or low.get("artist") or ""
         ms = low.get("duration (ms)") or low.get("track duration (ms)") or low.get("duration_ms") or ""
+        uri = next((low[c] for c in _URI_COLUMNS if low.get(c, "").lower().startswith("spotify:local:")), "")
+        local = parse_local_uri(uri) if uri else None
+        if local:
+            u_artist, u_album, u_title, u_secs = local
+            rows.append(local_row(
+                title or u_title, artist or u_artist, low.get("album name") or low.get("album") or u_album,
+                int(ms) / 1000 if ms.isdigit() and int(ms) else u_secs,
+            ))
+            continue
+        if not title:
+            continue
         isrc = re.sub(r"[^A-Za-z0-9]", "", low.get("isrc") or "").upper()
         rows.append(
             CsvRow(
@@ -311,4 +408,4 @@ def query_for(row: CsvRow, all_artists: bool = False) -> str:
 
 def cache_key(row: CsvRow, mode: str) -> str:
     bucket = round(row.duration / 5) if row.duration else "x"
-    return f"import-match:v1:{mode}:{normalize(clean_title(row.title))}|{normalize(row.artist)}|{bucket}|{row.isrc or ''}"
+    return f"import-match:v1:{mode}{':local' if row.local else ''}:{normalize(clean_title(row.title))}|{normalize(row.artist)}|{bucket}|{row.isrc or ''}"
