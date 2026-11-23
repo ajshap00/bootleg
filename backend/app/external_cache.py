@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session
 
 from .db import get_engine
@@ -23,18 +24,29 @@ def read_cache(key: str, ttl: timedelta) -> Any | None:
         return json.loads(row.value_json)
 
 
+def _upsert(session: Session, rows: list[dict[str, Any]]) -> None:
+    """INSERT .. ON CONFLICT DO UPDATE: concurrent writers of one key can't race into a UNIQUE error
+    (session.merge reads then inserts, so two requests caching the same key at once both inserted)."""
+    stmt = insert(ExternalCache).values(rows)
+    session.exec(stmt.on_conflict_do_update(  # type: ignore[call-overload]
+        index_elements=["key"],
+        set_={"value_json": stmt.excluded.value_json, "fetched_at": stmt.excluded.fetched_at},
+    ))
+
+
 def write_cache(key: str, value: Any) -> None:
-    with Session(get_engine()) as session:
-        session.merge(ExternalCache(key=key, value_json=json.dumps(value), fetched_at=utcnow()))
-        session.commit()
+    write_many({key: value})
 
 
 def write_many(items: dict[str, Any]) -> None:
     """Several rows in one transaction."""
+    if not items:
+        return
+    now = utcnow()
+    rows = [{"key": k, "value_json": json.dumps(v), "fetched_at": now} for k, v in items.items()]
     with Session(get_engine()) as session:
-        now = utcnow()
-        for key, value in items.items():
-            session.merge(ExternalCache(key=key, value_json=json.dumps(value), fetched_at=now))
+        for i in range(0, len(rows), 500):  # stay well under SQLite's bound-parameter limit
+            _upsert(session, rows[i : i + 500])
         session.commit()
 
 

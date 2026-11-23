@@ -25,7 +25,8 @@ from sqlmodel import Session, select
 from . import schemas as s
 from . import youtube_service as yt
 from .db import get_engine, run_db
-from .models import ExternalCache, SavedAlbum, TrackRow, utcnow
+from .external_cache import write_many
+from .models import ExternalCache, SavedAlbum, TrackRow
 from .unofficial_match import norm
 
 log = logging.getLogger("bootleg.explicit")
@@ -72,11 +73,7 @@ def _scan() -> tuple[set[str], set[str], list[s.Track], list[str]]:
 
 
 def _remember(tracks: dict[str, bool], albums: dict[str, bool]) -> None:
-    entries = [(TRACK_KEY + k, v) for k, v in tracks.items()] + [(ALBUM_KEY + k, v) for k, v in albums.items()]
-    with Session(get_engine()) as session:
-        for key, value in entries:
-            session.merge(ExternalCache(key=key, value_json=json.dumps(value), fetched_at=utcnow()))
-        session.commit()
+    write_many({TRACK_KEY + k: v for k, v in tracks.items()} | {ALBUM_KEY + k: v for k, v in albums.items()})
 
 
 def _apply(tracks: Iterable[str], albums: Iterable[str]) -> int:
