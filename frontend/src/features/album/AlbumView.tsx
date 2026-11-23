@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { AlbumPage, Label } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
@@ -9,7 +9,7 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
-import { SkeletonTrackRow } from '../../ui/Skeleton';
+import { AfterMorph } from '../../ui/Skeleton';
 import { formatTotalDuration, pluralSongs } from './format';
 import { MoreSheet } from './MoreSheet';
 import { useArtworkTint } from './useArtworkTint';
@@ -39,12 +39,6 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
   const desktop = useIsDesktop();
   const [more, setMore] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
-  // Commit the header first so the shared-element morph is not blocked by mounting the rows.
-  const [listReady, setListReady] = useState(false);
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setListReady(true));
-    return () => cancelAnimationFrame(id);
-  }, []);
   const tint = useArtworkTint(page.artworkUrl);
   const numbered = page.kind === 'album' || page.kind === 'single' || page.kind === 'ep';
   const context: PlaybackContext = {
@@ -145,7 +139,8 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
         </div>
       )}
 
-      {listReady ? (
+      {/* Mounted after the header so the shared-element morph is not blocked by the rows. */}
+      <AfterMorph rows={page.tracks.length}>
         <TrackList
           tracks={page.tracks}
           context={context}
@@ -153,13 +148,7 @@ export function AlbumView({ page, route, layoutId, onSave, saved }: AlbumViewPro
           hideLabels={numbered ? OFFICIAL_ONLY : undefined}
           className="px-1 lg:px-5"
         />
-      ) : (
-        <div aria-hidden="true">
-          {Array.from({ length: Math.min(page.tracks.length, 8) }, (_, i) => (
-            <SkeletonTrackRow key={i} />
-          ))}
-        </div>
-      )}
+      </AfterMorph>
       <MoreSheet page={page} open={more} onClose={() => setMore(false)} />
     </div>
   );

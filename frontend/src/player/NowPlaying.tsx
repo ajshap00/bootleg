@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useDragControls } from 'motion/react';
+import { AnimatePresence, animate, motion, useDragControls, useMotionValue } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { ambient, fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { Artwork } from '../ui/Artwork';
@@ -18,6 +18,7 @@ import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } 
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
+import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
 import { usePlayerStore } from './store';
 
@@ -77,9 +78,9 @@ function Overlay() {
   const setOpen = useNowPlayingUi((s) => s.setOpen);
   const track = usePlayerStore((s) => s.current?.track);
   const playing = usePlayerStore((s) => s.playing);
-  const context = usePlayerStore((s) => s.context);
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
+  const y = useMotionValue(0);
   const [view, setView] = useState<View>('art');
   const [moreOpen, setMoreOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
@@ -93,8 +94,11 @@ function Overlay() {
   if (!track) return null;
 
   const close = () => setOpen(false);
+  // No bottom constraint, so release never starts a snap-back: a dismiss hands the
+  // finger's velocity straight to the exit spring, a cancel springs home from it.
   const onDragEnd = (_: PointerEvent, info: PanInfo) => {
     if (info.offset.y > DISMISS_OFFSET || info.velocity.y > DISMISS_VELOCITY) close();
+    else animate(y, 0, reduce ? fadeFast : { ...springs.sheet, velocity: info.velocity.y });
   };
   const startDrag = (e: React.PointerEvent) => controls.start(e);
 
@@ -108,10 +112,11 @@ function Overlay() {
       data-fullbleed
       className="fixed inset-0 z-overlay overflow-hidden"
       exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
+      style={{ y }}
       drag="y"
       dragControls={controls}
       dragListener={false}
-      dragConstraints={{ top: 0, bottom: 0 }}
+      dragConstraints={{ top: 0 }}
       dragElastic={{ top: 0.08, bottom: 1 }}
       dragMomentum={false}
       onDragEnd={onDragEnd}
@@ -129,7 +134,7 @@ function Overlay() {
           <IconButton icon="chevron-down" label="Close Now Playing" onClick={close} onPointerDown={(e) => e.stopPropagation()} />
           <div className="min-w-0 px-2 text-center">
             <div className="text-micro font-semibold tracking-wide text-fg-2 uppercase">Playing from</div>
-            <div className="truncate text-caption font-semibold text-fg">{context?.label ?? 'Your queue'}</div>
+            <ContextLink fallback="Your queue" closeOverlay className="text-caption font-semibold text-fg" />
           </div>
           <span className="size-11" />
         </div>
@@ -148,9 +153,9 @@ function Overlay() {
           <div className="flex min-h-0 flex-1 flex-col pt-3">
             <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
               <Artwork src={track.artworkUrl} shape="sm" size={52} layoutId="art-nowplaying" priority />
-              <div className="min-w-0">
-                <div className="truncate text-body font-bold text-fg">{track.title}</div>
-                <div className="truncate text-caption text-fg-2">{track.artist}</div>
+              <div className="flex min-w-0 flex-col items-start">
+                <TrackTitleLink track={track} closeOverlay className="text-body font-bold text-fg" />
+                <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />
               </div>
             </div>
             <motion.div
@@ -176,10 +181,10 @@ function Overlay() {
         >
           {view === 'art' && (
             <div className="mb-2 flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-title font-bold text-fg">{track.title}</div>
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sub text-fg-2">{track.artist}</span>
+              <div className="flex min-w-0 flex-1 flex-col items-start">
+                <TrackTitleLink track={track} closeOverlay className="-my-1 py-1 text-title font-bold text-fg" />
+                <div className="flex max-w-full items-center gap-2">
+                  <TrackArtistLink track={track} closeOverlay className="-my-1.5 min-w-0 py-1.5 text-sub text-fg-2" />
                   {track.labels.slice(0, 2).map((l) => (
                     <LabelChip key={l} label={l} />
                   ))}

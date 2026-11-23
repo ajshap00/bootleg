@@ -12,6 +12,7 @@ import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
+import { AfterMorph } from '../../ui/Skeleton';
 import { UnofficialSkeleton } from './UnofficialSkeleton';
 
 const CAPTION = 'Unofficial · pieced together from YouTube';
@@ -74,7 +75,9 @@ function Assembled({ tape, id, layoutId }: { tape: UnofficialTape; id: string; l
         </CollapsingHeader>
       )}
 
-      <TrackList tracks={tape.tracks} context={context} numbered className="px-1 lg:px-5" />
+      <AfterMorph rows={tape.tracks.length}>
+        <TrackList tracks={tape.tracks} context={context} numbered className="px-1 lg:px-5" />
+      </AfterMorph>
 
       {tape.missing.length > 0 && (
         <section className="flex flex-col gap-1 px-4 pt-6 pb-8 lg:px-8">

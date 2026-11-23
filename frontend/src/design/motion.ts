@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useReducedMotion } from 'motion/react';
 import type { Transition, Variants } from 'motion/react';
 import { durations, easings } from './tokens';
@@ -53,6 +54,40 @@ export const pageVariants = (): Variants => ({
   initial: { opacity: 0 },
   animate: { opacity: 1, transition: fade },
 });
+
+/** Time for a `springs.sheet` shared-artwork morph to land visually after navigation. */
+export const MORPH_SETTLE_MS = 450;
+
+let lastNavKey: string | null = null;
+let navStartedAt = 0;
+/** Initial load and back/forward have no morph into the page. */
+let navIsPop = true;
+
+/** Called by the route wrapper while it renders a new location (before the page renders). */
+export function noteNavigation(key: string, pop: boolean) {
+  if (key === lastNavKey) return;
+  const first = lastNavKey === null;
+  lastNavKey = key;
+  navStartedAt = performance.now();
+  navIsPop = first || pop;
+}
+
+/**
+ * False until a shared-artwork morph into this page has had time to land,
+ * counted from the navigation (so a page that showed a skeleton first does not
+ * wait again). Pages mount long lists behind this so the list's commit does
+ * not stall the morph (measured: 50-84ms frames mid-morph without it).
+ */
+export function useAfterMorph(): boolean {
+  const reduce = useIsReducedMotion();
+  const [ready, setReady] = useState(() => reduce || navIsPop || performance.now() - navStartedAt >= MORPH_SETTLE_MS);
+  useEffect(() => {
+    if (ready) return;
+    const id = window.setTimeout(() => setReady(true), Math.max(0, MORPH_SETTLE_MS - (performance.now() - navStartedAt)));
+    return () => window.clearTimeout(id);
+  }, [ready]);
+  return ready;
+}
 
 export const sheetVariants = (reduce: boolean): Variants => ({
   hidden: reduce ? { opacity: 0 } : { y: '100%' },

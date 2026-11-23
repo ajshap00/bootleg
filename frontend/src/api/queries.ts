@@ -89,6 +89,16 @@ export function useSearch(q: string) {
   });
 }
 
+/** Imperative search through the shared cache (same key and freshness as `useSearch`). */
+export function fetchSearch(client: QueryClient, q: string): Promise<SearchResults> {
+  const term = q.trim();
+  return client.fetchQuery({
+    queryKey: qk.search(term),
+    queryFn: ({ signal }) => fetchers.search(term, signal),
+    staleTime: TEN_MIN,
+  });
+}
+
 export function useSuggest(q: string) {
   const term = q.trim();
   return useQuery({

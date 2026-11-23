@@ -14,6 +14,7 @@ import { toast } from '../../ui/toast';
 import { formatTotalDuration } from '../album/format';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { TrackList } from '../tracks';
+import { AfterMorph } from '../../ui/Skeleton';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
 
@@ -158,7 +159,9 @@ export function MixtapeView({ mixtape, route, layoutId }: MixtapeViewProps) {
           }
         />
       ) : (
-        <TrackList tracks={tracks} context={context} numbered className="px-1 lg:px-5" />
+        <AfterMorph rows={tracks.length}>
+          <TrackList tracks={tracks} context={context} numbered className="px-1 lg:px-5" />
+        </AfterMorph>
       )}
 
       <TracklistEditor

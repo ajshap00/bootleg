@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { useLocation } from 'react-router';
-import { pageVariants } from '../design/motion';
+import { useLocation, useNavigationType } from 'react-router';
+import { noteNavigation, pageVariants } from '../design/motion';
 import { ScrollRestorer } from './ScrollRestorer';
 
 /**
@@ -10,10 +10,16 @@ import { ScrollRestorer } from './ScrollRestorer';
  * Also restores/resets window scroll.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
+  const { key } = useLocation();
+  const pop = useNavigationType() === 'POP';
+  // During render, so the page below sees this navigation's start time on its first render.
+  noteNavigation(key, pop);
   return (
     <>
-      <ScrollRestorer />
       {children}
+      {/* After the page: its layout effect must run after the page's, because a window
+          VirtualList scrolls to its render-time offset (0 on back-nav) when it mounts. */}
+      <ScrollRestorer />
     </>
   );
 }

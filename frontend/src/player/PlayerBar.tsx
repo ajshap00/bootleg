@@ -9,6 +9,7 @@ import { NextButton, PlayPauseButton, PrevButton, RepeatButton, ShuffleButton } 
 import { useNowPlayingUi } from './nowPlayingStore';
 import { Elapsed, Remaining, Scrubber } from './Scrubber';
 import { SleepIndicator } from './SleepTimerControls';
+import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { VolumeControl } from './VolumeControl';
 import { usePlayerStore } from './store';
 
@@ -31,9 +32,9 @@ export function PlayerBar() {
             >
               <Artwork src={track.artworkUrl} shape="sm" size={56} layoutId="art-nowplaying" priority />
             </Pressable>
-            <div className="min-w-0">
-              <div className="truncate text-body font-semibold text-fg">{track.title}</div>
-              <div className="truncate text-caption text-fg-2">{track.artist}</div>
+            <div className="flex min-w-0 flex-col items-start">
+              <TrackTitleLink track={track} closeOverlay className="text-body font-semibold text-fg" />
+              <TrackArtistLink track={track} closeOverlay className="text-caption text-fg-2" />
             </div>
             <LikeButton track={track} size={20} />
           </>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { motion } from 'motion/react';
+import { springs } from '../design/motion';
 import { cn } from './cn';
 
 type Shape = 'md' | 'lg' | 'sm' | 'full' | 'none';
@@ -53,6 +54,8 @@ export function Artwork({
   return (
     <motion.div
       layoutId={layoutId}
+      // Shared-element morphs share the sheet spring with the panels they ride on.
+      transition={layoutId ? springs.sheet : undefined}
       className={cn('relative shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
       style={{ aspectRatio: aspect, width: size, ...style }}
     >

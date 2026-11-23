@@ -7,6 +7,7 @@ import { Pressable } from '../ui/Pressable';
 import { PlayPauseButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
 import { useProgress } from './progress';
+import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { usePlayerStore } from './store';
 
 function ProgressLine() {
@@ -39,18 +40,20 @@ export function MiniPlayer() {
       exit={{ opacity: 0, y: reduce ? 0 : 24, transition: fadeFast }}
     >
       <div className="flex h-full items-center gap-1 pr-1 pl-2">
-        <Pressable
-          aria-label={`Open Now Playing: ${track.title}`}
-          pressScale={0.99}
-          onClick={() => useNowPlayingUi.getState().setOpen(true)}
-          className="flex h-full min-w-0 flex-1 items-center gap-3 text-left"
-        >
-          <Artwork src={track.artworkUrl} shape="sm" size={40} layoutId="art-nowplaying" priority />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-body font-semibold text-fg">{track.title}</span>
-            <span className="block truncate text-caption text-fg-2">{track.artist}</span>
+        {/* The open button fills the row behind the artwork and text; only the title and artist links sit above it. */}
+        <div className="relative flex h-full min-w-0 flex-1 items-center gap-3">
+          <Pressable
+            aria-label={`Open Now Playing: ${track.title}`}
+            pressScale={1}
+            onClick={() => useNowPlayingUi.getState().setOpen(true)}
+            className="absolute inset-0 rounded-sm"
+          />
+          <Artwork src={track.artworkUrl} shape="sm" size={40} layoutId="art-nowplaying" priority className="pointer-events-none" />
+          <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
+            <TrackTitleLink track={track} className="pointer-events-auto text-body font-semibold text-fg" />
+            <TrackArtistLink track={track} className="pointer-events-auto text-caption text-fg-2" />
           </span>
-        </Pressable>
+        </div>
         <PlayPauseButton size="sm" />
         <Pressable
           aria-label="Next"

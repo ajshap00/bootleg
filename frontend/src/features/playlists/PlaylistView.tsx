@@ -29,6 +29,7 @@ import { NameForm } from './NameForm';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
+import { AfterMorph } from '../../ui/Skeleton';
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -217,26 +218,31 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
             </Button>
           }
         />
-      ) : editing ? (
-        <ReorderList
-          entries={entries}
-          onRemove={(entryId) => removeEntry.mutate(id, entryId)}
-          onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
-        />
       ) : (
-        <VirtualList
-          items={entries}
-          estimateSize={64}
-          className="px-1 lg:px-5"
-          getKey={(e) => e.entryId}
-          renderItem={(entry, i) => (
-            <PlaylistTrackRow
-              entry={entry}
-              onPlay={() => usePlayerStore.getState().play(tracks, i, context)}
-              onRemove={() => removeEntry.mutate(id, entry.entryId)}
+        // Held back until the artwork morph lands; stays mounted across edit toggles.
+        <AfterMorph rows={entries.length}>
+          {editing ? (
+            <ReorderList
+              entries={entries}
+              onRemove={(entryId) => removeEntry.mutate(id, entryId)}
+              onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
+            />
+          ) : (
+            <VirtualList
+              items={entries}
+              estimateSize={64}
+              className="px-1 lg:px-5"
+              getKey={(e) => e.entryId}
+              renderItem={(entry, i) => (
+                <PlaylistTrackRow
+                  entry={entry}
+                  onPlay={() => usePlayerStore.getState().play(tracks, i, context)}
+                  onRemove={() => removeEntry.mutate(id, entry.entryId)}
+                />
+              )}
             />
           )}
-        />
+        </AfterMorph>
       )}
 
       <Modal open={renameSheet} onClose={() => setRenameSheet(false)} title="Rename playlist">

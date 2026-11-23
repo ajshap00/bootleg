@@ -1,6 +1,5 @@
 import { useRef } from 'react';
 import { Reorder, useDragControls } from 'motion/react';
-import { Link } from 'react-router';
 import { Artwork } from '../ui/Artwork';
 import { EmptyState } from '../ui/EmptyState';
 import { Icon } from '../ui/Icons';
@@ -9,6 +8,7 @@ import { SwipeRow } from '../ui/SwipeRow';
 import { VirtualList } from '../ui/VirtualList';
 import { cn } from '../ui/cn';
 import { formatTime } from './format';
+import { ContextLink } from './TrackLinks';
 import { PlayingIndicator } from './PlayingIndicator';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
@@ -160,14 +160,7 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
           <SectionHeader>
             {context ? (
               <>
-                From{' '}
-                {context.route ? (
-                  <Link to={context.route} className="text-fg underline-offset-2 hover:underline">
-                    {context.label}
-                  </Link>
-                ) : (
-                  context.label
-                )}
+                From <ContextLink fallback="" closeOverlay className="text-fg" />
               </>
             ) : (
               'Up next'
