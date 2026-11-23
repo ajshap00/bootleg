@@ -13,10 +13,12 @@ export interface SortButtonProps {
   keys: readonly SortKey[];
   disabled?: boolean;
   className?: string;
+  /** Icon only (label hidden), e.g. while a search field needs the row width. */
+  compact?: boolean;
 }
 
 /** Sort control: a compact pill that opens a radio sheet. Tap the active key again to flip direction. */
-export function SortButton({ sort, onChange, keys, disabled, className }: SortButtonProps) {
+export function SortButton({ sort, onChange, keys, disabled, className, compact }: SortButtonProps) {
   const [open, setOpen] = useState(false);
   const all: SortKey[] = ['custom', ...keys];
   const pick = (key: SortKey) => {
@@ -37,7 +39,7 @@ export function SortButton({ sort, onChange, keys, disabled, className }: SortBu
         )}
       >
         <Icon name="sort" size={18} />
-        <span>{SORT_LABEL[sort.key]}</span>
+        {!compact && <span>{SORT_LABEL[sort.key]}</span>}
         {sort.key !== 'custom' && <Icon name={sort.dir === 'asc' ? 'arrow-up' : 'arrow-down'} size={16} />}
       </Pressable>
       <Sheet open={open} onClose={() => setOpen(false)} title="Sort by">

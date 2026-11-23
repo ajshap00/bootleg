@@ -26,7 +26,9 @@ import { Modal } from './Modal';
 import { Mosaic } from './Mosaic';
 import { mosaicFrom } from './mosaicFrom';
 import { NameForm } from './NameForm';
+import { PlaylistFilter } from './PlaylistFilter';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
+import { matchesTrack, queryWords } from './filter';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
 import { DownloadButton } from '../downloads';
@@ -101,6 +103,15 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     [playlist.entries, sort],
   );
   const tracks = entries.map((e) => e.track);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const words = useMemo(() => queryWords(query), [query]);
+  const filtering = words.length > 0;
+  // Each shown row keeps its index in the full sorted list so a tap plays the whole playlist from that song.
+  const shownRows = useMemo(
+    () => (filtering ? entries.flatMap((entry, i) => (matchesTrack(entry.track, words) ? [{ entry, i }] : [])) : null),
+    [entries, words, filtering],
+  );
   const empty = entries.length === 0;
   const syncing = entries.some((e) => e.entryId < 0);
   const seconds = tracks.reduce((sum, t) => sum + t.duration, 0);
@@ -178,7 +189,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           size="lg"
           className="min-w-24"
           onClick={toggleEdit}
-          disabled={entries.length < 2 || syncing}
+          disabled={entries.length < 2 || syncing || filtering}
           aria-pressed={editing}
         >
           {editing ? 'Done' : 'Edit'}
@@ -191,7 +202,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           variant="filled"
           className="size-12"
           onClick={toggleEdit}
-          disabled={entries.length < 2 || syncing}
+          disabled={entries.length < 2 || syncing || filtering}
           active={editing}
         />
       )}
@@ -261,8 +272,17 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         />
       ) : (
         <>
-          <div className="flex justify-end px-3 lg:px-7">
-            <SortButton sort={sort} onChange={setSort} keys={SORT_KEYS} disabled={editing} />
+          <div className="flex items-center justify-end gap-2 px-3 lg:px-7">
+            <PlaylistFilter
+              open={filterOpen}
+              query={query}
+              shown={shownRows?.length ?? entries.length}
+              total={entries.length}
+              disabled={editing}
+              onOpenChange={setFilterOpen}
+              onQueryChange={setQuery}
+            />
+            <SortButton sort={sort} onChange={setSort} keys={SORT_KEYS} disabled={editing} compact={filterOpen} />
           </div>
           {editing ? (
             <ReorderList
@@ -270,17 +290,28 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
               onRemove={(entryId) => removeEntry.mutate(id, entryId)}
               onCommit={(entryIds, done) => reorder.mutate({ playlistId: id, entryIds }, { onSettled: done })}
             />
+          ) : shownRows && shownRows.length === 0 ? (
+            <EmptyState
+              icon="search"
+              title="Not in this playlist"
+              description={`Nothing matches “${query.trim()}”.`}
+              action={
+                <Button variant="accent" icon="search" onClick={() => void navigate(`/search?q=${encodeURIComponent(query.trim())}`)}>
+                  Search all of Bootleg
+                </Button>
+              }
+            />
           ) : (
             <VirtualList
-              items={entries}
+              items={shownRows ?? entries.map((entry, i) => ({ entry, i }))}
               estimateSize={64}
               className="px-1 lg:px-5"
-              getKey={(e) => e.entryId}
-              renderItem={(entry, i) => (
+              getKey={(r) => r.entry.entryId}
+              renderItem={(r) => (
                 <PlaylistTrackRow
-                  entry={entry}
-                  onPlay={() => usePlayerStore.getState().play(tracks, i, context)}
-                  onRemove={() => removeEntry.mutate(id, entry.entryId)}
+                  entry={r.entry}
+                  onPlay={() => usePlayerStore.getState().play(tracks, r.i, context)}
+                  onRemove={() => removeEntry.mutate(id, r.entry.entryId)}
                 />
               )}
             />
