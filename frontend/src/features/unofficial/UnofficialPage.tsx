@@ -10,6 +10,7 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { IconButton } from '../../ui/IconButton';
+import { DownloadButton } from '../downloads';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
 import { UnofficialSkeleton } from './UnofficialSkeleton';
@@ -34,6 +35,19 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
         Play
       </Button>
       <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
+      <DownloadButton
+        disabled={empty}
+        collection={() => ({
+          kind: 'unofficial',
+          id,
+          title: tape.title,
+          subtitle: tape.artist,
+          artworkUrl: tape.artworkUrl,
+          route: `/unofficial/${id}`,
+          apiPath: `/api/unofficial/${encodeURIComponent(id)}`,
+          tracks: tape.tracks,
+        })}
+      />
     </div>
   );
   const meta = ['Mixtape', tape.year].filter(Boolean).join(' · ');

@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, motion } from 'motion/react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useIsOffline } from '../../api/connectivity';
 import { prefetchSearch, useSearch, useSearchYoutube, useSuggest } from '../../api/queries';
 import { fadeFast } from '../../design/motion';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
-import { Pressable } from '../../ui/Pressable';
+import { Pressable, PressableLink } from '../../ui/Pressable';
 import { RecentSearches } from './RecentSearches';
 import { SearchResultsSkeleton, SearchResultsView } from './SearchResults';
 import { useRecentSearches } from './recentStore';
@@ -28,6 +29,7 @@ export function SearchPage() {
   const [committed, setCommitted] = useState(q);
   const inputRef = useRef<HTMLInputElement>(null);
   const addRecent = useRecentSearches((s) => s.add);
+  const offline = useIsOffline();
 
   // Keep the field in step when the URL changes from outside (back/forward).
   const lastPushed = useRef(q);
@@ -182,7 +184,20 @@ export function SearchPage() {
         </form>
       </div>
 
-      {showRecents && (
+      {offline && (
+        <EmptyState
+          icon="offline"
+          title="You're offline"
+          description="Search needs a connection. Your downloaded music is in your Library."
+          action={
+            <PressableLink to="/library/downloads" className="inline-flex min-h-11 items-center rounded-full bg-fg px-6 text-body font-semibold text-bg">
+              Go to Downloads
+            </PressableLink>
+          }
+        />
+      )}
+
+      {!offline && showRecents && (
         <div className="pt-2">
           <RecentSearches onPick={run} />
           <EmptyState
@@ -194,7 +209,7 @@ export function SearchPage() {
         </div>
       )}
 
-      {!showRecents && (
+      {!offline && !showRecents && (
         <div className="pt-1">
           {search.isError && !search.data ? (
             <ErrorState title="Search failed" error={search.error} onRetry={() => void search.refetch()} />

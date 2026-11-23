@@ -91,6 +91,10 @@ features/
   shares/                    Share sheet + inbox
   tracks/                    TrackRow, TrackList, track context menu / swipe actions
                              (shared by every list; uses player actions + mutations)
+  downloads/                 offline downloads: store (index), manager (queue, caches),
+                             DownloadButton, DownloadsPage (/library/downloads)
+api/connectivity.ts          offline flag: navigator.onLine + whether the server answered
+sw/ (frontend/sw, not src)   service worker source: sw.js + range.js (pure, node-tested)
 ```
 
 ### State ownership (one owner each)
@@ -105,11 +109,47 @@ features/
 - Settings (crossfade, autoplay, recent searches): Zustand `persist` (localStorage), inside
   the store that uses them.
 
+### Offline and downloads
+
+The service worker is hand-written (`frontend/sw/sw.js`, `frontend/sw/range.js`). The
+`bootleg-sw` plugin in `vite.config.ts` concatenates them, prepends the build's file list
+(`PRECACHE`) and a `VERSION` hash, and emits `dist/sw.js`. `main.tsx` registers it only in
+production builds in a secure context (HTTPS via Tailscale serve, or localhost); the dev
+server never has one. Over plain HTTP the app works as before, without offline support.
+
+| Cache | Written by | Contents | SW behavior |
+|---|---|---|---|
+| `bootleg-shell-<VERSION>` | SW install | `index.html`, every built asset (lazy chunks too), icons, manifest | navigations: network first, cached `index.html` when offline, server down (proxy 502-504) or after 4 s; assets: cache first. Old versions deleted on activate. |
+| `bootleg-audio-v1` | download manager | key `/api/stream/<videoId>`, whole body (200, no Range) | downloaded: answered from the cached Blob with Range slicing (206, `Content-Range`, `Accept-Ranges`, `Content-Length`, stored `Content-Type`; Safari's `bytes=0-1` probe works). Not downloaded: the SW does not touch the request (it keeps an in-memory set of cached paths, refreshed by a `downloads-changed` message). |
+| `bootleg-img-v1` | download manager | `/api/img…` URLs of downloaded collections and their tracks | cache first, else network |
+| `bootleg-data-v1` | download manager + SW | collection JSON (`/api/album/…`, `/api/ytplaylist/…`, `/api/playlists/<id>`, `/api/mixtape/…`, `/api/unofficial/…`), `/api/auth/me`, `/api/library/like-ids` | every API GET is network first; entries already cached (plus the two shell reads) are refreshed on success; when the network fails, a proxy answers 502-504, or 4 s pass, the cached copy is returned with `X-Bootleg-Offline: 1`; nothing cached gives a 503 JSON `offline` error. Logout deletes the shell reads. |
+
+After one request finds the server unreachable (network error, proxy 502-504 or the 4 s timeout), the SW answers navigations and cached JSON from cache at once for 30 s, still fetching in the background, so a hanging server costs one 4 s wait, not one per request.
+
+The audio, image and data caches have fixed names so a deploy never wipes downloads.
+
+Download manager (`features/downloads/`): the index (collections and per-track status, by
+`videoId`) is a Zustand store persisted in localStorage (`bootleg-downloads`); the files live
+in Cache Storage. A download stores the collection JSON, then fetches each distinct
+`videoId` (mixtape segments share their parent) with 2 in flight, verifies the stored size
+against `Content-Length`, retries twice, waits for `online` when the device drops, and stops
+everything on `QuotaExceededError` (toast, collections marked failed). Audio and artwork are
+deleted only when no remaining collection lists them. At start-up the index is reconciled
+with the audio cache (evicted files are fetched again, orphans deleted) and unfinished
+downloads resume. `navigator.storage.persist()` is requested on the first download.
+
+Offline mode: `api/connectivity.ts` is offline when `navigator.onLine` is false or the last
+API request did not reach the server (network error, SW-marked cached answer, or a non-JSON
+502-504 from the proxy). TanStack Query runs with `networkMode: 'always'` so queries still
+reach the SW. Offline, the Library shows only downloads, Search shows an offline state, and
+the manager's player-store subscription skips (or pauses on) tracks that are not downloaded,
+with a toast, before the engine's own failure path runs.
+
 ### Routes
 
 `/` home (recently played, quick picks from history, shares inbox teaser) · `/search` ·
 `/artist/:id` · `/album/:id` · `/ytplaylist/:id` · `/playlist/:id` · `/mixtape/:videoId` ·
-`/library` (+ `/library/liked`, `/library/albums`, `/library/artists`, `/library/history`) ·
+`/library` (+ `/library/liked`, `/library/albums`, `/library/artists`, `/library/history`, `/library/downloads`) ·
 `/stats` · `/import` · `/settings` · `/login`. Now Playing is an overlay, not a route.
 
 ### Shared-element transitions

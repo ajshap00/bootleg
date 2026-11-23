@@ -333,5 +333,9 @@ emoji clutter, repeated whitespace; split `"Artist - Title"` / `"Artist – Titl
 - Crossfade (0–12 s) uses a second `<audio>` element and only runs on desktop
   (not iOS / standalone PWA). The setting shows "Not available on iPhone" there. Gapless
   everywhere comes from pre-resolved URLs plus the synchronous swap.
-- No service worker dependency (plain HTTP over a Tailscale IP is not a secure context).
-  The manifest and apple meta tags are enough for Add to Home Screen.
+- A service worker (`/sw.js`) adds offline support, registered only in production builds
+  in a secure context (HTTPS via Tailscale serve, or localhost). Over plain HTTP it is
+  simply absent and everything streams as before. It never changes a server answer: it
+  serves downloaded audio (with Range), cached artwork and cached JSON only when it has
+  them, and for JSON only when the server is unreachable. See `docs/ARCHITECTURE.md`,
+  "Offline and downloads". The manifest and apple meta tags handle Add to Home Screen.

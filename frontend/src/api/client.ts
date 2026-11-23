@@ -1,3 +1,4 @@
+import { reportServer } from './connectivity';
 import type { ApiError as ApiErrorBody } from './types';
 
 /** Thrown for every non-2xx response. `error` is the machine code from the API. */
@@ -82,8 +83,14 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
     res = await fetch(url, { method, headers, body, signal: opts.signal, credentials: 'same-origin' });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    reportServer(false);
     throw new ApiError(0, { error: 'network', message: 'Cannot reach the server. Check your connection.' });
   }
+
+  // The service worker marks answers it served from cache because the server was unreachable;
+  // a proxy (Tailscale serve) answers 502-504 without our JSON body when the server is off.
+  const proxyDown = res.status >= 502 && res.status <= 504 && !res.headers.get('Content-Type')?.includes('json');
+  reportServer(res.headers.get('X-Bootleg-Offline') !== '1' && !proxyDown);
 
   if (!res.ok) {
     const err = new ApiError(res.status, await parseError(res));

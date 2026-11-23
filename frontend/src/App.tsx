@@ -4,6 +4,7 @@ import { LayoutGroup, MotionConfig } from 'motion/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
 import { isApiError, setUnauthorizedHandler } from './api/client';
+import { useConnectivity } from './api/connectivity';
 import { AppShell } from './layout/AppShell';
 import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
@@ -15,6 +16,7 @@ import { PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
 import { ShareHost } from './features/shares';
 import { PaletteHost } from './features/palette';
 import { LyricsPrefetcher } from './features/lyrics';
+import { DownloadsHost } from './features/downloads';
 import { routeLoaders } from './layout/lazyRoutes';
 import { Skeleton, SkeletonTrackRow } from './ui/Skeleton';
 
@@ -29,6 +31,7 @@ const HistoryPage = lazy(() => routeLoaders.history().then((m) => ({ default: m.
 const StatsPage = lazy(() => routeLoaders.stats().then((m) => ({ default: m.StatsPage })));
 const ImportPage = lazy(() => routeLoaders.import().then((m) => ({ default: m.ImportPage })));
 const SharesPage = lazy(() => routeLoaders.shares().then((m) => ({ default: m.SharesPage })));
+const DownloadsPage = lazy(() => routeLoaders.downloads().then((m) => ({ default: m.DownloadsPage })));
 const SettingsPage = lazy(() => routeLoaders.settings().then((m) => ({ default: m.SettingsPage })));
 const NotFound = lazy(() => routeLoaders.notFound().then((m) => ({ default: m.NotFound })));
 
@@ -58,6 +61,8 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
+      // Always reach fetch: offline, the service worker answers from downloaded data.
+      networkMode: 'always',
       gcTime: 10 * 60_000,
       refetchOnWindowFocus: false,
       retry: (count, error) => !(isApiError(error) && error.status >= 400 && error.status < 500) && count < 2,
@@ -74,6 +79,7 @@ function ShellWithPlaylists() {
       <PaletteHost />
       <ShareHost />
       <LyricsPrefetcher />
+      <DownloadsHost />
     </>
   );
 }
@@ -99,6 +105,7 @@ const router = createBrowserRouter([
       { path: '/library/albums', element: lazyRoute(SavedAlbumsPage) },
       { path: '/library/artists', element: lazyRoute(SavedArtistsPage) },
       { path: '/library/history', element: lazyRoute(HistoryPage) },
+      { path: '/library/downloads', element: lazyRoute(DownloadsPage) },
       { path: '/stats', element: lazyRoute(StatsPage) },
       { path: '/import', element: lazyRoute(ImportPage) },
       { path: '/shares', element: lazyRoute(SharesPage) },
@@ -109,6 +116,12 @@ const router = createBrowserRouter([
     ],
   },
 ]);
+
+// Back online (device or server): reload whatever failed or showed cached data while offline.
+useConnectivity.subscribe((s, prev) => {
+  const online = s.deviceOnline && s.serverReachable;
+  if (online && !(prev.deviceOnline && prev.serverReachable)) void queryClient.refetchQueries({ type: 'active' });
+});
 
 setUnauthorizedHandler(() => {
   if (window.location.pathname === '/login') return;

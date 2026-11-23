@@ -29,7 +29,10 @@ export type IconName =
   | 'edit'
   | 'artist'
   | 'disc'
-  | 'alert';
+  | 'alert'
+  | 'download'
+  | 'downloaded'
+  | 'offline';
 
 const bar = 'M17 5.5h1.8a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7H17a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7Z';
 const tri = 'M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2Z';
@@ -166,6 +169,21 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
   },
   'drag-handle': { node: <path d="M5 9h14M5 15h14" /> },
   check: { node: <path d="m5 12.5 4.5 4.5L19 7.5" /> },
+  download: { node: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" /> },
+  downloaded: {
+    filled: true,
+    node: (
+      <path d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Zm0 4.75a.9.9 0 0 1 .9.9v6.03l2.21-2.2a.9.9 0 1 1 1.27 1.27l-3.74 3.74a.9.9 0 0 1-1.28 0l-3.74-3.74a.9.9 0 1 1 1.28-1.27l2.2 2.2V8.15a.9.9 0 0 1 .9-.9Z" />
+    ),
+  },
+  offline: {
+    node: (
+      <>
+        <path d="M2 8.8a15 15 0 0 1 4.2-2.6M10 5.1A15 15 0 0 1 22 8.8M5 12.4a10 10 0 0 1 3.6-2.2M15.2 10.3A10 10 0 0 1 19 12.4M8.5 16a5 5 0 0 1 7 0" />
+        <path d="M12 19.5v.01M3 3l18 18" />
+      </>
+    ),
+  },
   share: {
     node: (
       <>

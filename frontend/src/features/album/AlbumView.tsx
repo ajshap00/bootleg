@@ -9,6 +9,8 @@ import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { IconButton } from '../../ui/IconButton';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
+import { DownloadButton } from '../downloads';
+import type { CollectionInput } from '../downloads';
 import { formatTotalDuration, pluralSongs } from './format';
 import { MoreSheet } from './MoreSheet';
 import { useArtworkTint } from './useArtworkTint';
@@ -55,6 +57,19 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
     s.play(page.tracks.slice(), Math.floor(Math.random() * page.tracks.length), context);
   };
   const empty = page.tracks.length === 0;
+  const download = (): CollectionInput => {
+    const [, kind = 'album', id = page.browseId] = route.split('/');
+    return {
+      kind: kind === 'ytplaylist' ? 'ytplaylist' : 'album',
+      id,
+      title: page.title,
+      subtitle: page.artist,
+      artworkUrl: page.artworkUrl,
+      route,
+      apiPath: `/api/${kind}/${encodeURIComponent(id)}`,
+      tracks: page.tracks,
+    };
+  };
 
   const artist = page.artistId ? (
     <Link to={`/artist/${page.artistId}`} className="inline-flex min-h-11 items-center font-semibold text-fg hover:underline">
@@ -80,6 +95,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           onClick={onSave}
         />
       )}
+      <DownloadButton collection={download} disabled={empty} />
       <IconButton icon="more" label="More" variant="filled" className="size-12" onClick={() => setMore(true)} />
     </div>
   );

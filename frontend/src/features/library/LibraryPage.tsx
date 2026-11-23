@@ -15,6 +15,9 @@ import { Pressable, PressableLink } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { SettingsButton } from '../auth';
+import { useIsOffline } from '../../api/connectivity';
+import { OfflineDownloads, useDownloadedCollections } from '../downloads';
+import { downloadsSupported } from '../downloads/manager';
 import { LibraryTile, LibraryListSkeleton, GRID } from './LibraryTile';
 import type { LibraryView } from './LibraryTile';
 import { LikedArt } from './LikedArt';
@@ -195,6 +198,14 @@ function renderItem(item: Item, view: LibraryView) {
   }
 }
 
+function DownloadsArt({ iconSize }: { iconSize: number }) {
+  return (
+    <div className="flex aspect-square w-full items-center justify-center bg-gradient-to-br from-accent/80 to-accent/30 text-fg">
+      <Icon name="downloaded" size={iconSize} />
+    </div>
+  );
+}
+
 /** /library */
 export function LibraryPage() {
   const desktop = useIsDesktop();
@@ -208,6 +219,8 @@ export function LibraryPage() {
   const artists = useSavedArtists();
   const likeIds = useLikeIds();
   const likedCount = likeIds.data?.size;
+  const offline = useIsOffline();
+  const downloadCount = useDownloadedCollections().length;
 
   const loading = !playlists.data || !albums.data || !artists.data;
   const error = playlists.error ?? albums.error ?? artists.error;
@@ -243,6 +256,28 @@ export function LibraryPage() {
       art={<LikedArt iconSize={view === 'list' ? 22 : 40} />}
     />
   );
+
+  const downloadsTile = downloadsSupported() && (
+    <LibraryTile
+      view={view}
+      to="/library/downloads"
+      title="Downloads"
+      subtitle={downloadCount ? `${downloadCount} on this device` : 'Play without a connection'}
+      art={<DownloadsArt iconSize={view === 'list' ? 24 : 44} />}
+    />
+  );
+
+  if (offline) {
+    return (
+      <div className="px-4 pt-[calc(var(--safe-top)+12px)] pb-8 lg:px-8 lg:pt-8">
+        <div className="flex items-center justify-between">
+          <h1 className="text-display font-extrabold text-fg">Your Library</h1>
+          <SettingsButton className="lg:hidden" />
+        </div>
+        <OfflineDownloads />
+      </div>
+    );
+  }
 
   return (
     <div className="px-4 pt-[calc(var(--safe-top)+12px)] pb-8 lg:px-8 lg:pt-8">
@@ -301,6 +336,7 @@ export function LibraryPage() {
         ) : (
           <div className={container}>
             {showLiked && likedTile}
+            {!filter && downloadsTile}
             {showNew && <NewPlaylistTile view={view} />}
             {items.map((it) => renderItem(it, view))}
           </div>

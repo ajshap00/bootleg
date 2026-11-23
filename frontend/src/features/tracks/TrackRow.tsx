@@ -10,6 +10,7 @@ import { usePlayerStore } from '../../player/store';
 import { Icon } from '../../ui/Icons';
 import { pickerStore } from '../playlists/pickerStore';
 import { shareStore } from '../shares/shareStore';
+import { useIsTrackDownloaded } from '../downloads/store';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenu } from '../../ui/ContextMenu';
 import type { ContextMenuItem } from '../../ui/ContextMenu';
@@ -71,6 +72,7 @@ function TrackRowImpl({
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
+  const downloaded = useIsTrackDownloaded(track.videoId);
   const likedNow = useIsLiked(track.id);
   const { toggle } = useToggleLike();
   const isLiked = liked ?? likedNow;
@@ -153,6 +155,7 @@ function TrackRowImpl({
               <span className="truncate text-caption text-fg-2">{track.artist}</span>
             </span>
           </span>
+          {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
           {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
           <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
           {trailing}

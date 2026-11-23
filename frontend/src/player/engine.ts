@@ -1,6 +1,8 @@
 import { api } from '../api/client';
 import type { Track } from '../api/types';
 import { toast } from '../ui/toast';
+import { isOffline } from '../api/connectivity';
+import { isDownloaded } from '../features/downloads/store';
 import { eqBeforePlay, registerEqElement } from './eq';
 import { setProgress, useProgress } from './progress';
 import { usePlayerStore } from './store';
@@ -606,6 +608,12 @@ class Engine {
     const item = this.session.item;
     if (!item) return;
     this.clearTimers();
+    if (isOffline() && !isDownloaded(item.track.videoId)) {
+      // Offline and not downloaded: the downloads layer already told the user; just stop quietly.
+      this.pauseEl(this.el);
+      usePlayerStore.setState({ playing: false, status: 'paused' });
+      return;
+    }
     this.session.advanced = true;
     toast(`Couldn't play ${item.track.title} — skipped`);
     this.failures += 1;

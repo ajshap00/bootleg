@@ -16,6 +16,8 @@ import { usePrefetchHandlers } from '../cards/usePrefetchHandlers';
 import { SettingsButton } from '../auth';
 import { LikedArt, PlaylistArt } from '../library';
 import { SharedShelf } from '../shares/SharedShelf';
+import { useIsOffline } from '../../api/connectivity';
+import { OfflineDownloads } from '../downloads';
 
 const HISTORY_CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
 const QUICK_COUNT = 6;
@@ -167,6 +169,7 @@ export function HomePage() {
   const hasLikes = (likeIds.data?.size ?? 0) > 0;
   // The big welcome only makes sense for a truly empty account, not one with likes or playlists.
   const firstRun = noHistory && !hasLikes && mine.length === 0;
+  const offline = useIsOffline();
 
   return (
     <div className="flex flex-col gap-8 pb-24">
@@ -175,7 +178,11 @@ export function HomePage() {
         <SettingsButton className="lg:hidden" />
       </div>
 
-      {history.isError ? (
+      {offline ? (
+        <div className="px-4">
+          <OfflineDownloads />
+        </div>
+      ) : history.isError ? (
         <ErrorState error={history.error} onRetry={() => void history.refetch()} />
       ) : loading ? (
         <HomeSkeleton />

@@ -14,6 +14,7 @@ import { toast } from '../../ui/toast';
 import { formatTotalDuration } from '../album/format';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { TrackList } from '../tracks';
+import { DownloadButton } from '../downloads';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
 
@@ -98,6 +99,18 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
       {!none && (
         <IconButton icon="plus" label="Save as playlist" variant="filled" className="size-12" onClick={saveAsPlaylist} disabled={createPlaylist.isPending} />
       )}
+      <DownloadButton
+        collection={() => ({
+          kind: 'mixtape',
+          id: mixtape.videoId,
+          title: mixtape.title,
+          subtitle: mixtape.artist,
+          artworkUrl: mixtape.artworkUrl,
+          route: `/mixtape/${mixtape.videoId}`,
+          apiPath: `/api/mixtape/${encodeURIComponent(mixtape.videoId)}`,
+          tracks,
+        })}
+      />
       <IconButton icon="edit" label="Edit tracklist" variant="filled" className="size-12" onClick={() => setEditing(true)} />
     </div>
   );

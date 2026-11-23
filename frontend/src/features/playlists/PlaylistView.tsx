@@ -29,6 +29,7 @@ import { NameForm } from './NameForm';
 import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
+import { DownloadButton } from '../downloads';
 
 const MAX_COVER_BYTES = 5 * 1024 * 1024;
 const COVER_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -142,16 +143,43 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         Play
       </Button>
       <IconButton icon="shuffle" label="Shuffle" variant="filled" className="size-12" onClick={shuffleAll} disabled={empty} />
-      <Button
-        variant="secondary"
-        size="lg"
-        className="min-w-24"
-        onClick={() => setEditing((v) => !v)}
-        disabled={entries.length < 2 || syncing}
-        aria-pressed={editing}
-      >
-        {editing ? 'Done' : 'Edit'}
-      </Button>
+      <DownloadButton
+        disabled={empty || id < 0}
+        collection={() => ({
+          kind: 'playlist',
+          id: String(id),
+          title: name,
+          subtitle: 'Playlist',
+          artworkUrl: playlist.coverUrl ?? urls[0],
+          route: `/playlist/${id}`,
+          apiPath: `/api/playlists/${id}`,
+          tracks,
+          artwork: urls,
+        })}
+      />
+      {desktop ? (
+        <Button
+          variant="secondary"
+          size="lg"
+          className="min-w-24"
+          onClick={() => setEditing((v) => !v)}
+          disabled={entries.length < 2 || syncing}
+          aria-pressed={editing}
+        >
+          {editing ? 'Done' : 'Edit'}
+        </Button>
+      ) : (
+        // Icon on phones so the header row (with the download button) fits 390 px.
+        <IconButton
+          icon={editing ? 'check' : 'edit'}
+          label={editing ? 'Done' : 'Edit'}
+          variant="filled"
+          className="size-12"
+          onClick={() => setEditing((v) => !v)}
+          disabled={entries.length < 2 || syncing}
+          active={editing}
+        />
+      )}
       <ActionMenu items={items} title={name} />
     </div>
   );

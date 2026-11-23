@@ -150,7 +150,7 @@ Also make sure the computer does not go to sleep, or the music stops.
 
 Plain `http://` is fine here. Tailscale already encrypts the traffic between your devices, and only your devices can reach it.
 
-Optional HTTPS: on the server run `tailscale serve --bg 8000` (see Tailscale's docs for your version), open the `https://...ts.net` address it shows, and start Bootleg with `BOOTLEG_SECURE_COOKIE=1`. Do not set that flag if you use plain `http://`, or you will not be able to log in.
+HTTPS (needed for Downloads): on the server run `tailscale serve --bg 8000` (see Tailscale's docs for your version), open the `https://...ts.net` address it shows, and start Bootleg with `BOOTLEG_SECURE_COOKIE=1`. Do not set that flag if you use plain `http://`, or you will not be able to log in.
 
 ## Adding users
 
@@ -174,6 +174,30 @@ Restart is normally not needed. The server reloads the new version by itself aft
 3. Open Bootleg from the new icon. It runs full-screen like an app.
 
 Playback notes: audio keeps playing when you switch apps or lock the screen, and the lock screen shows play, pause, next and previous. This depends on iOS behavior that cannot be tested on a computer, so it has not been checked on a real iPhone. See Troubleshooting if it stops.
+
+## Downloads (offline listening)
+
+Open an album, playlist, YouTube playlist, mixtape or unofficial tape and tap the download button (the arrow next to Shuffle). A ring shows progress; a filled circle means every song is on the phone. Tap it again to remove the download. Songs that are in several downloaded collections are stored once.
+
+Downloaded music plays with no connection at all, and also when the server PC is off: the app itself, the pages of downloaded collections, their artwork and the songs are stored on the phone. Library, then Downloads lists everything with its size, the storage used and available, and Remove all. When you are offline, the Library shows only downloads, Search says it needs a connection, and songs that are not downloaded are skipped with a message.
+
+How it works: a service worker (a small script the browser runs for the app) keeps copies in the browser's storage and answers from them when the server cannot be reached. Browsers allow this only over HTTPS, so open Bootleg through your Tailscale HTTPS address (`tailscale serve`, see "Use it away from home with Tailscale"). Over plain `http://` the download buttons do not appear and everything else works as before.
+
+iPhone storage notes:
+- Download from the home-screen app, not a Safari tab. Apps added to the home screen are not subject to Safari's rule that deletes website data after 7 days without use, and the app and Safari have separate storage.
+- Space is large but limited (roughly a share of the phone's free space). If it fills up, the download stops, the collection is marked incomplete and a message says so. Remove something and tap Retry.
+- If iOS ever clears the storage anyway, the app notices on the next start and downloads the missing songs again when you are online.
+- An album is about 3 to 4 MB per song; a long mixtape can be 100 MB or more.
+
+Offline playback on a real iPhone (including the lock screen and background audio for downloaded songs) has not been tested yet.
+
+## Equalizer
+
+Settings, Equalizer. Turn it on, then pick a preset (Flat, Bass Boost, Bass Reducer, Treble Boost, Vocal, Rock, Hip-Hop, Electronic, Acoustic, Loudness) or drag the 10 bands (32 Hz to 16 kHz, -12 to +12 dB). Editing a band switches to Custom, and Custom remembers your last curve. The app lowers the overall level a little when you boost, so loud songs do not distort. Settings are saved per device.
+
+On a computer the equalizer works normally, including with crossfade.
+
+On iPhone and iPad the equalizer is marked Experimental and is off by default. While it is on, playback may stop when you switch apps, lock the screen or use CarPlay, because iOS can pause the audio processing that the equalizer needs. Turning it off sets every band to flat, but normal background playback only comes back after you close and reopen the app. This has not been tested on a real iPhone.
 
 ## Keyboard shortcuts (desktop)
 
@@ -245,7 +269,7 @@ Backend tests (from `backend`, venv active):
 python -m pytest
 ```
 
-Frontend checks (from `frontend`): `npm run typecheck` and `npm run lint`.
+Frontend checks (from `frontend`): `npm run typecheck` and `npm run lint`. The service worker's Range logic has its own tests: `node --test sw/range.test.mjs`.
 
 Browser checks: the project has a "verify" skill in `.claude/skills/verify/` for Claude Code. It starts a throw-away copy of the app on its own port and data folder, then runs scripted browser journeys with Playwright (Chromium and WebKit, phone and desktop sizes). It cannot replace a test on a real iPhone. Setup and use are described in `.claude/skills/verify/SKILL.md`.
 
