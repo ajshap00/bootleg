@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
+    "test": "node --test scripts/*.test.ts",
     "icons": "node scripts/gen-icons.mjs"
   },
   "dependencies": {

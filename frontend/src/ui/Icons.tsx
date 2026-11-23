@@ -11,6 +11,7 @@ export type IconName =
   | 'heart'
   | 'heart-filled'
   | 'more'
+  | 'link'
   | 'queue'
   | 'search'
   | 'home'
@@ -35,7 +36,10 @@ export type IconName =
   | 'offline'
   | 'sort'
   | 'arrow-up'
-  | 'arrow-down';
+  | 'arrow-down'
+  | 'ytmusic'
+  | 'soundcloud'
+  | 'youtube';
 
 const bar = 'M17 5.5h1.8a.7.7 0 0 1 .7.7v11.6a.7.7 0 0 1-.7.7H17a.7.7 0 0 1-.7-.7V6.2a.7.7 0 0 1 .7-.7Z';
 const tri = 'M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.3-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2Z';
@@ -102,6 +106,14 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
   },
   heart: { node: <path d={heartPath} /> },
   'heart-filled': { filled: true, node: <path d={heartPath} /> },
+  link: {
+    node: (
+      <>
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </>
+    ),
+  },
   more: {
     filled: true,
     node: (
@@ -245,6 +257,31 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
   },
   edit: {
     node: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+  },
+  // Source marks (monochrome): disc with a ring and play, cloud with bars, rounded play tile.
+  ytmusic: {
+    filled: true,
+    node: (
+      <path
+        fillRule="evenodd"
+        d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 3.8a6.2 6.2 0 1 1 0 12.4 6.2 6.2 0 0 1 0-12.4Zm0 1.4a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6Zm-1.6 2.3v5l4.2-2.5-4.2-2.5Z"
+      />
+    ),
+  },
+  soundcloud: {
+    filled: true,
+    node: (
+      <path d="M10.2 8.6a5.4 5.4 0 0 1 8.1 3.3 2.9 2.9 0 0 1 .8 5.7H10.2V8.6ZM7.4 10.2h1.3v7.4H7.4v-7.4Zm-2.6 1.6h1.3v5.8H4.8v-5.8Zm-2.6 1.8h1.3v4H2.2v-4Z" />
+    ),
+  },
+  youtube: {
+    filled: true,
+    node: (
+      <path
+        fillRule="evenodd"
+        d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4a2.5 2.5 0 0 0-1.8 1.8C2 8.8 2 12 2 12s0 3.2.4 4.8a2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8c.4-1.6.4-4.8.4-4.8s0-3.2-.4-4.8ZM10 15V9l5.2 3-5.2 3Z"
+      />
+    ),
   },
 };
 

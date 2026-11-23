@@ -10,9 +10,13 @@ import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
 import { Pressable, PressableLink } from '../../ui/Pressable';
 import { RecentSearches } from './RecentSearches';
+import { SearchChips } from './SearchChips';
+import { useSearchChip } from './useSearchChip';
 import { SearchResultsSkeleton, SearchResultsView } from './SearchResults';
 import { useRecentSearches } from './recentStore';
 import { useDebounced } from './useDebounced';
+import { useUnifiedResults } from './useUnifiedResults';
+import { pageScroller } from '../../layout/pageScroll';
 
 const URL_DEBOUNCE_MS = 250;
 const SUGGEST_DEBOUNCE_MS = 120;
@@ -61,6 +65,19 @@ export function SearchPage() {
   // Plain-YouTube results load after the main results, for the query those results answer.
   const youtube = useSearchYoutube(search.data?.query ?? '');
   const soundcloud = useSearchSoundcloud(search.data?.query ?? '');
+  const results = useUnifiedResults(
+    search.data,
+    { data: soundcloud.data, pending: soundcloud.isPending },
+    { data: youtube.data, pending: youtube.isPending },
+  );
+  const [chipPick, setChip] = useSearchChip();
+  // A remembered chip with nothing for this query shows All (the memory stays for the next one).
+  const chip = results && (chipPick === 'all' || results.counts[chipPick] > 0) ? chipPick : 'all';
+  const pickChip = (c: typeof chip) => {
+    setChip(c);
+    const scroller = pageScroller();
+    if (scroller.scrollTop > 0) scroller.scrollTo({ top: 0 });
+  };
   const suggestTerm = useDebounced(value.trim(), SUGGEST_DEBOUNCE_MS);
   const suggest = useSuggest(suggestTerm);
   const trimmed = value.trim();
@@ -70,8 +87,9 @@ export function SearchPage() {
   useEffect(() => {
     if (!focused) return;
     const hide = () => setFocused(false);
-    window.addEventListener('scroll', hide, { passive: true });
-    return () => window.removeEventListener('scroll', hide);
+    const scroller = pageScroller();
+    scroller.addEventListener('scroll', hide, { passive: true });
+    return () => scroller.removeEventListener('scroll', hide);
   }, [focused]);
 
   const run = (term: string) => {
@@ -87,16 +105,8 @@ export function SearchPage() {
   const hasQuery = q.length > 0;
   const showRecents = !value.trim() && !hasQuery;
   const dipped = search.isPlaceholderData || (hasQuery && search.isFetching && !!search.data && search.data.query !== q);
-  const noResults =
-    !!search.data &&
-    !search.isPlaceholderData &&
-    !search.data.top &&
-    [search.data.songs, search.data.albums, search.data.artists, search.data.playlists, search.data.youtube].every((l) => l.length === 0) &&
-    !youtube.isPending &&
-    !youtube.data?.length &&
-    !soundcloud.isPending &&
-    !soundcloud.data?.tracks.length &&
-    !soundcloud.data?.sets.length;
+  const noResults = !!results && !search.isPlaceholderData && results.empty;
+  const showChips = !offline && !showRecents && !!results && !noResults && !(search.isError && !search.data);
 
   return (
     <div className="px-4 pb-8 lg:px-8">
@@ -186,6 +196,7 @@ export function SearchPage() {
             )}
           </AnimatePresence>
         </form>
+        {showChips && results && <SearchChips active={chip} counts={results.counts} onPick={pickChip} />}
       </div>
 
       {offline && (
@@ -221,19 +232,16 @@ export function SearchPage() {
             <SearchResultsSkeleton />
           ) : noResults ? (
             <EmptyState icon="search" title={`No results for "${q}"`} description="Check the spelling or try a different search." />
-          ) : search.data ? (
+          ) : results ? (
             <div aria-busy={dipped}>
               <div
                 aria-hidden="true"
                 className={`mb-2 h-0.5 rounded-full bg-accent/70 transition-opacity duration-200 ${dipped ? 'animate-pulse opacity-100' : 'opacity-0'}`}
               />
               <SearchResultsView
-                data={search.data}
-                query={search.data.query || q}
-                extraYoutube={youtube.data}
-                youtubePending={youtube.isPending}
-                soundcloud={soundcloud.data}
-                soundcloudPending={soundcloud.isPending}
+                results={results}
+                chip={chip}
+                onChip={pickChip}
                 onInteract={() => {
                   setCommitted(q);
                   addRecent(q);

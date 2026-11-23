@@ -1,181 +1,215 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { SearchResults as Results, SoundCloudResults, Track } from '../../api/types';
+import type { AlbumSummary, Track, YtPlaylistSummary } from '../../api/types';
 import { AlbumCard, ArtistCard, PlaylistCard, Shelf, ShelfSkeleton } from '../cards';
-import { TrackList } from '../tracks/TrackList';
 import { TrackRow } from '../tracks/TrackRow';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
+import { originSource } from './rank';
+import type { Hit } from './rank';
+import { SourceIcon } from './SourceIcon';
 import { TopResultCard, TopResultSkeleton } from './TopResultCard';
+import type { Chip, UnifiedResults } from './useUnifiedResults';
 
 const COLLAPSED = 5;
 const LONG_VIDEO_SECONDS = 20 * 60;
 
 const isMixtapeLike = (t: Track) => t.duration > LONG_VIDEO_SECONDS || t.labels.includes('mixtape');
+const isAlbum = (x: YtPlaylistSummary | AlbumSummary): x is AlbumSummary => 'browseId' in x;
 
-function Heading({ children }: { children: string }) {
-  return <h2 className="flex min-h-11 items-end pb-1 text-heading font-bold text-fg">{children}</h2>;
-}
-
-function SongRows({ tracks, context, onInteract }: { tracks: Track[]; context: PlaybackContext; onInteract: () => void }) {
-  const [expanded, setExpanded] = useState(false);
-  const more = tracks.length > COLLAPSED;
-  const play = (i: number) => {
-    onInteract();
-    usePlayerStore.getState().play(tracks.slice(), i, context);
-  };
+function Heading({ children, aside }: { children: string; aside?: React.ReactNode }) {
   return (
-    <section aria-label="Songs">
-      <Heading>Songs</Heading>
-      <div className="-mx-3">
-        {expanded ? (
-          <TrackList tracks={tracks} context={context} />
-        ) : (
-          tracks.slice(0, COLLAPSED).map((t, i) => <TrackRow key={`${t.id}:${i}`} track={t} onPlay={() => play(i)} />)
-        )}
-      </div>
-      {more && (
-        <Pressable
-          onClick={() => setExpanded((e) => !e)}
-          aria-expanded={expanded}
-          className="mt-1 inline-flex min-h-11 items-center rounded-sm text-caption font-semibold text-fg-2 hover:text-fg"
-        >
-          {expanded ? 'Show less' : `Show all ${tracks.length}`}
-        </Pressable>
-      )}
-    </section>
+    <div className="flex min-h-11 items-end justify-between gap-3 pb-1">
+      <h2 className="text-heading font-bold text-fg">{children}</h2>
+      {aside}
+    </div>
   );
 }
 
-/** Upload rows (plain YouTube or SoundCloud) with an "open as mixtape" button on long ones. */
-function UploadRows({
-  title,
-  tracks,
-  pending,
-  context,
-  onInteract,
-}: {
-  title: string;
-  tracks: Track[];
-  pending: boolean;
-  context: PlaybackContext;
-  onInteract: () => void;
-}) {
-  const navigate = useNavigate();
+/** Subtle note while SoundCloud / YouTube are still coming in. Sits in a heading row, so it never shifts layout. */
+function MoreLoading({ show }: { show: boolean }) {
   return (
-    <section aria-label={title}>
-      <Heading>{title}</Heading>
-      <div className="-mx-3">
-        {tracks.map((t, i) => (
-          <div key={`${t.id}:${i}`} className="flex items-center">
-            <div className="min-w-0 flex-1">
-              <TrackRow
-                track={t}
-                onPlay={() => {
-                  onInteract();
-                  usePlayerStore.getState().play(tracks.slice(), i, context);
-                }}
-              />
-            </div>
-            {isMixtapeLike(t) && (
-              <IconButton
-                icon="library"
-                label={`Open ${t.title} as mixtape`}
-                variant="filled"
-                iconSize={18}
-                onClick={() => {
-                  onInteract();
-                  void navigate(`/mixtape/${t.parentVideoId ?? t.videoId}`);
-                }}
-                className="mr-1 shrink-0"
-              />
-            )}
-          </div>
-        ))}
-        {pending && (
-          <div aria-hidden="true">
-            {Array.from({ length: 3 }, (_, i) => <SkeletonTrackRow key={i} />)}
-          </div>
-        )}
-      </div>
-    </section>
+    <span
+      role="status"
+      className={`flex items-center gap-1.5 pb-1 text-caption text-fg-3 transition-opacity duration-300 ${show ? 'opacity-100' : 'opacity-0'}`}
+    >
+      {show && (
+        <>
+          <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-accent" />
+          More results loading…
+        </>
+      )}
+    </span>
   );
 }
 
 /**
- * Grouped search results. Shelves bleed to the page edge, so the parent adds no horizontal padding to them.
- * `extraYoutube` (plain-YouTube results, loaded after `data`) is appended to the YouTube section,
- * minus videos already shown; `youtubePending` shows skeleton rows there meanwhile. `soundcloud`
- * (also loaded after `data`) renders above the YouTube section: sets as a shelf, then uploads.
+ * Song rows from any source with a source mark, keyed by track id so rows keep their DOM when
+ * late results slot in. Long uploads get an "open as mixtape" button.
  */
-export function SearchResultsView({
-  data,
-  query,
-  extraYoutube,
-  youtubePending = false,
-  soundcloud,
-  soundcloudPending = false,
-  onInteract,
-}: {
-  data: Results;
-  query: string;
-  extraYoutube?: Track[];
-  youtubePending?: boolean;
-  soundcloud?: SoundCloudResults;
-  soundcloudPending?: boolean;
-  onInteract: () => void;
-}) {
-  const context: PlaybackContext = { kind: 'search', label: `Search: ${query}`, route: `/search?q=${encodeURIComponent(query)}` };
-  const shownIds = new Set([...data.songs, ...data.youtube].map((t) => t.videoId));
-  const youtube = [...data.youtube, ...(extraYoutube ?? []).filter((t) => !shownIds.has(t.videoId))];
-  const scTracks = soundcloud?.tracks ?? [];
-  const scSets = soundcloud?.sets ?? [];
-  const nothing =
-    !data.top && !data.songs.length && !data.albums.length && !data.artists.length && !data.playlists.length && !youtube.length &&
-    !scTracks.length && !scSets.length;
-  if (nothing && !youtubePending && !soundcloudPending) return null;
-
-  // The top result already shows this item; keep it out of the shelves.
-  const top = data.top;
-  const albums = data.albums.filter((a) => !(top?.type === 'album' && top.album.browseId === a.browseId));
-  const artists = data.artists.filter((a) => !(top?.type === 'artist' && top.artist.browseId === a.browseId));
-  const playlists = data.playlists.filter((p) => !(top?.type === 'playlist' && top.playlist.playlistId === p.playlistId));
-
+function SongRows({ hits, context, onInteract }: { hits: readonly Hit[]; context: PlaybackContext; onInteract: () => void }) {
+  const navigate = useNavigate();
   return (
-    <div className="flex flex-col gap-6 pb-6">
-      {data.top && <TopResultCard top={data.top} context={context} onInteract={onInteract} />}
-      {data.songs.length > 0 && <SongRows tracks={data.songs} context={context} onInteract={onInteract} />}
-      {albums.length > 0 && (
-        <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Albums" gutter="px-4 lg:px-8">{albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</Shelf>
+    <div className="-mx-3">
+      {hits.map((h, i) => (
+        <div key={h.key} data-row={h.key} className="flex items-center">
+          <div className="min-w-0 flex-1">
+            <TrackRow
+              track={h.track}
+              onPlay={() => {
+                onInteract();
+                usePlayerStore.getState().play(hits.map((x) => x.track), i, context);
+              }}
+              trailing={<SourceIcon source={originSource(h.origin)} className="shrink-0 text-fg-3" />}
+            />
+          </div>
+          {h.origin !== 'ytm-song' && isMixtapeLike(h.track) && (
+            <IconButton
+              icon="library"
+              label={`Open ${h.track.title} as mixtape`}
+              variant="filled"
+              iconSize={18}
+              onClick={() => {
+                onInteract();
+                void navigate(`/mixtape/${h.track.parentVideoId ?? h.track.videoId}`);
+              }}
+              className="mr-1 shrink-0"
+            />
+          )}
         </div>
-      )}
-      {artists.length > 0 && (
-        <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Artists" gutter="px-4 lg:px-8">{artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</Shelf>
-        </div>
-      )}
-      {playlists.length > 0 && (
-        <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="Playlists" gutter="px-4 lg:px-8">{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
-        </div>
-      )}
-      {scSets.length > 0 && (
-        <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
-          <Shelf title="SoundCloud sets" gutter="px-4 lg:px-8">{scSets.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Shelf>
-        </div>
-      )}
-      {(scTracks.length > 0 || soundcloudPending) && (
-        <UploadRows title="SoundCloud" tracks={scTracks} pending={soundcloudPending} context={context} onInteract={onInteract} />
-      )}
-      {(youtube.length > 0 || youtubePending) && (
-        <UploadRows title="From YouTube" tracks={youtube} pending={youtubePending} context={context} onInteract={onInteract} />
-      )}
+      ))}
     </div>
   );
+}
+
+function PendingRows({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <div aria-hidden="true" className="-mx-3">
+      {Array.from({ length: 3 }, (_, i) => <SkeletonTrackRow key={i} />)}
+    </div>
+  );
+}
+
+function ShelfRow({ title, onInteract, children }: { title: string; onInteract: () => void; children: React.ReactNode[] }) {
+  if (children.length === 0) return null;
+  return (
+    <div className="-mx-4 lg:-mx-8" onClickCapture={onInteract}>
+      <Shelf title={title} gutter="px-4 lg:px-8">{children}</Shelf>
+    </div>
+  );
+}
+
+function Grid({ title, onInteract, children }: { title: string; onInteract: () => void; children: React.ReactNode[] }) {
+  return (
+    <section aria-label={title} onClickCapture={onInteract}>
+      <h2 className="sr-only">{title}</h2>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-5 pt-2 sm:grid-cols-3 lg:grid-cols-5 lg:gap-x-4">{children}</div>
+    </section>
+  );
+}
+
+const setCard = (s: YtPlaylistSummary | AlbumSummary) =>
+  isAlbum(s) ? <AlbumCard key={s.browseId} album={s} /> : <PlaylistCard key={s.playlistId} playlist={s} />;
+
+/**
+ * Search results for one filter chip. "All": top result, the first songs, then shelves. Every other
+ * chip: that full list. Shelves bleed to the page edge, so the parent adds no horizontal padding.
+ */
+export function SearchResultsView({
+  results: r,
+  chip,
+  onChip,
+  onInteract,
+}: {
+  results: UnifiedResults;
+  chip: Chip;
+  onChip: (c: Chip) => void;
+  onInteract: () => void;
+}) {
+  const context: PlaybackContext = { kind: 'search', label: `Search: ${r.query}`, route: `/search?q=${encodeURIComponent(r.query)}` };
+  const songTracks = r.songs.map((h) => h.track);
+
+  switch (chip) {
+    case 'songs':
+      return (
+        <section aria-label="Songs" className="pb-6">
+          <Heading aside={<MoreLoading show={r.loadingMore} />}>Songs</Heading>
+          <SongRows hits={r.songs} context={context} onInteract={onInteract} />
+          <PendingRows show={r.loadingMore && r.songs.length < COLLAPSED} />
+        </section>
+      );
+    case 'soundcloud':
+      return (
+        <div className="flex flex-col gap-6 pb-6">
+          <ShelfRow title="Sets" onInteract={onInteract}>
+            {r.scSets.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}
+          </ShelfRow>
+          {(r.scTracks.length > 0 || r.scPending) && (
+            <section aria-label="SoundCloud tracks">
+              <Heading>Tracks</Heading>
+              <SongRows hits={r.scTracks} context={context} onInteract={onInteract} />
+              <PendingRows show={r.scPending} />
+            </section>
+          )}
+        </div>
+      );
+    case 'youtube':
+      return (
+        <section aria-label="YouTube" className="pb-6">
+          <Heading aside={<MoreLoading show={r.ytPending} />}>Videos</Heading>
+          <SongRows hits={r.youtube} context={context} onInteract={onInteract} />
+          <PendingRows show={r.ytPending} />
+        </section>
+      );
+    case 'artists':
+      return <Grid title="Artists" onInteract={onInteract}>{r.artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</Grid>;
+    case 'albums':
+      return <Grid title="Albums" onInteract={onInteract}>{r.albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</Grid>;
+    case 'sets':
+      return <Grid title="Sets and mixtapes" onInteract={onInteract}>{r.sets.map(setCard)}</Grid>;
+    case 'playlists':
+      return <Grid title="Playlists" onInteract={onInteract}>{r.playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</Grid>;
+    case 'all': {
+      // The top card already plays its song; the short list starts after it.
+      const topKey = r.top?.kind === 'song' ? r.top.hit.key : null;
+      const first = r.songs.filter((h) => h.key !== topKey).slice(0, COLLAPSED);
+      // The top card already shows its item; keep it out of the shelves.
+      const t = r.top?.kind === 'result' ? r.top.top : null;
+      const artists = r.artists.filter((a) => !(t?.type === 'artist' && t.artist.browseId === a.browseId));
+      const albums = r.albums.filter((a) => !(t?.type === 'album' && t.album.browseId === a.browseId));
+      const sets = r.sets.filter((x) =>
+        isAlbum(x) ? !(t?.type === 'album' && t.album.browseId === x.browseId) : !(t?.type === 'playlist' && t.playlist.playlistId === x.playlistId),
+      );
+      const playlists = r.playlists.filter((p) => !(t?.type === 'playlist' && t.playlist.playlistId === p.playlistId));
+      return (
+        <div className="flex flex-col gap-6 pb-6">
+          {r.top && <TopResultCard pick={r.top} queue={songTracks} context={context} onInteract={onInteract} />}
+          {(first.length > 0 || r.loadingMore) && (
+            <section aria-label="Songs">
+              <Heading aside={<MoreLoading show={r.loadingMore} />}>Songs</Heading>
+              <SongRows hits={first} context={context} onInteract={onInteract} />
+              <PendingRows show={r.loadingMore && first.length < COLLAPSED} />
+              {r.songs.length > first.length && (
+                <Pressable
+                  onClick={() => onChip('songs')}
+                  className="mt-1 inline-flex min-h-11 items-center rounded-sm text-caption font-semibold text-fg-2 hover:text-fg"
+                >
+                  Show all {r.songs.length}
+                </Pressable>
+              )}
+            </section>
+          )}
+          <ShelfRow title="Artists" onInteract={onInteract}>{artists.map((a) => <ArtistCard key={a.browseId} artist={a} />)}</ShelfRow>
+          <ShelfRow title="Albums" onInteract={onInteract}>{albums.map((a) => <AlbumCard key={a.browseId} album={a} />)}</ShelfRow>
+          <ShelfRow title="Sets and mixtapes" onInteract={onInteract}>{sets.map(setCard)}</ShelfRow>
+          <ShelfRow title="Playlists" onInteract={onInteract}>{playlists.map((p) => <PlaylistCard key={p.playlistId} playlist={p} />)}</ShelfRow>
+        </div>
+      );
+    }
+  }
 }
 
 export function SearchResultsSkeleton() {
