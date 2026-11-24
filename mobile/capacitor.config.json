@@ -1,0 +1,17 @@
+{
+  "appId": "com.bootleg.app",
+  "appName": "Bootleg",
+  "webDir": "www",
+  "backgroundColor": "#09090b",
+  "server": {
+    "allowNavigation": [
+      "*"
+    ],
+    "errorPath": "index.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "limitsNavigationsToAppBoundDomains": false
+  }
+}

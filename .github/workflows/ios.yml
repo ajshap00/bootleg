@@ -1,0 +1,131 @@
+name: iOS app
+
+# Builds an UNSIGNED Bootleg.ipa for sideloading with AltStore / SideStore (they re-sign it with
+# your free Apple ID). See mobile/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_bound_domains:
+        description: >-
+          Server domain(s) for in-app offline downloads, comma separated, max 9
+          (e.g. my-pc.tail1234.ts.net). Empty = use the IOS_APP_BOUND_DOMAINS repo variable;
+          if that is empty too, downloads are off in the app.
+        required: false
+        default: ''
+      publish_release:
+        description: Also attach Bootleg.ipa to the "ios-latest" GitHub Release
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: write # only for the ios-latest release upload
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Capacitor 8 needs Xcode 26+.
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      APP_BOUND_DOMAINS: ${{ inputs.app_bound_domains || vars.IOS_APP_BOUND_DOMAINS || '' }}
+      PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish_release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Launcher tests
+        run: npm test
+
+      - name: Copy launcher into the iOS project
+        run: npx cap sync ios
+
+      - name: App-bound domains (offline downloads)
+        run: |
+          domains="$(node scripts/app-bound-domains.mjs "$APP_BOUND_DOMAINS")"
+          plist=ios/App/App/Info.plist
+          if [ -z "$domains" ]; then
+            echo "No app-bound domains: offline downloads will be unavailable in the app."
+            exit 0
+          fi
+          /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains array" "$plist"
+          i=0
+          while IFS= read -r d; do
+            /usr/libexec/PlistBuddy -c "Add :WKAppBoundDomains:$i string $d" "$plist"
+            i=$((i + 1))
+          done <<< "$domains"
+          echo "WKAppBoundDomains:"; /usr/libexec/PlistBuddy -c "Print :WKAppBoundDomains" "$plist"
+
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: mobile/build/spm
+          key: spm-${{ hashFiles('mobile/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -version
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            -clonedSourcePackagesDirPath build/spm \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tail -n 200
+          exit "${PIPESTATUS[0]}"
+
+      - name: Package Bootleg.ipa
+        run: |
+          app=build/dd/Build/Products/Release-iphoneos/App.app
+          test -f "$app/public/index.html"
+          plutil -p "$app/Info.plist" | grep -E 'CFBundleDisplayName|UIBackgroundModes|WKAppBoundDomains' -A2
+          rm -rf Payload Bootleg.ipa
+          mkdir Payload
+          cp -R "$app" Payload/Bootleg.app
+          zip -qry Bootleg.ipa Payload
+          ls -lh Bootleg.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bootleg-ipa
+          path: mobile/Bootleg.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish to the ios-latest release
+        if: env.PUBLISH_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Unsigned Bootleg.ipa for AltStore / SideStore. Built from ${GITHUB_SHA::7} (run ${{ github.run_number }})."
+          if gh release view ios-latest >/dev/null 2>&1; then
+            gh release upload ios-latest Bootleg.ipa --clobber
+            gh release edit ios-latest --notes "$notes"
+          else
+            gh release create ios-latest Bootleg.ipa --prerelease --title "Bootleg iOS (latest)" --notes "$notes" --target "$GITHUB_SHA"
+          fi

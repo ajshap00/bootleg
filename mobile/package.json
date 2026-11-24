@@ -1,0 +1,17 @@
+{
+  "name": "bootleg-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Native iPhone shell (Capacitor) around a self-hosted Bootleg server",
+  "scripts": {
+    "sync": "cap sync ios",
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "~8.6.2",
+    "@capacitor/ios": "~8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "~8.6.2"
+  }
+}
