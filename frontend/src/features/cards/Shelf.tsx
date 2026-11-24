@@ -7,6 +7,9 @@ import { fade, useIsReducedMotion } from '../../design/motion';
 import { cn } from '../../ui/cn';
 
 const ITEM_WIDTH = 'w-36 sm:w-40 lg:w-44';
+/** Desktop: the right edge fades out while more cards lie past it; scrolled to the end, it is crisp. */
+const SHELF_FADE =
+  'lg:[-webkit-mask-image:linear-gradient(to_right,black_90%,transparent)] lg:[mask-image:linear-gradient(to_right,black_90%,transparent)]';
 
 function Chevron({ dir }: { dir: 'left' | 'right' }) {
   return (
@@ -104,7 +107,7 @@ export function Shelf({ title, seeAll, children, className, gutter = 'px-4', exp
         <div
           ref={scroller}
           onScroll={measure}
-          className={cn('no-scrollbar -mt-2 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain pt-2 pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4', gutter, gutter.includes('lg:px-8') && 'lg:scroll-px-8')}
+          className={cn('no-scrollbar -mt-2 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto overscroll-x-contain pt-2 pb-1 [-webkit-overflow-scrolling:touch] lg:gap-4', gutter, gutter.includes('lg:px-8') && 'lg:scroll-px-8', edges.right && SHELF_FADE)}
         >
           {Children.map(children, (child) => (
             <div className={cn('shrink-0 snap-start', itemWidth)}>{child}</div>

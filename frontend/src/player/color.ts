@@ -63,6 +63,19 @@ function luminance([r, g, b]: Rgb): number {
 /** Relative luminance that keeps accent text >= 4.5:1 on the dark surfaces and glass. */
 const MIN_ACCENT_LUMINANCE = 0.22;
 
+const ON_ACCENT_DARK: Rgb = [10, 10, 12];
+const ON_ACCENT_LIGHT: Rgb = [255, 255, 255];
+
+function contrast(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Text colour on an accent fill: near-black or white, whichever contrasts more (WCAG AA needs 4.5:1). */
+function onAccent(accent: Rgb): Rgb {
+  return contrast(accent, ON_ACCENT_DARK) >= contrast(accent, ON_ACCENT_LIGHT) ? ON_ACCENT_DARK : ON_ACCENT_LIGHT;
+}
+
 /** Bright enough to read as an accent on the dark UI. */
 function toAccent(c: Rgb): Rgb {
   const [h, s, l0] = rgbToHsl(c);
@@ -172,12 +185,13 @@ const join = (c: Rgb) => `${c[0]} ${c[1]} ${c[2]}`;
 
 function applyColors(colors: ArtworkColors): void {
   const root = document.documentElement.style;
+  const accent = colors.neutral ? NEUTRAL_ACCENT : toAccent(colors.dominant);
+  root.setProperty('--accent-rgb', join(accent));
+  root.setProperty('--on-accent', `rgb(${join(onAccent(accent))})`);
   if (colors.neutral) {
-    root.setProperty('--accent-rgb', join(NEUTRAL_ACCENT));
     root.setProperty('--np-grad-1', join(NEUTRAL_BACKDROP_1));
     root.setProperty('--np-grad-2', join(NEUTRAL_BACKDROP_2));
   } else {
-    root.setProperty('--accent-rgb', join(toAccent(colors.dominant)));
     root.setProperty('--np-grad-1', join(toBackdrop(colors.dominant)));
     root.setProperty('--np-grad-2', join(toBackdrop(colors.secondary)));
   }

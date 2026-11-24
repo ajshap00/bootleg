@@ -9,6 +9,7 @@ import { cn } from '../ui/cn';
 import { LogoMark, Wordmark } from '../ui/Logo';
 import { preloadRoute } from './lazyRoutes';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS, activeNavTo } from './nav';
+import { toggleSidebar } from './panelSizes';
 import { ResizeHandle } from './ResizeHandle';
 import { useUiStore } from './uiStore';
 
@@ -18,11 +19,21 @@ export interface SidebarProps {
   onCreatePlaylist?: () => void;
 }
 
+/** Logo plus the collapse toggle: beside the wordmark when open, under the mark in the icon rail. */
 function Brand({ collapsed }: { collapsed: boolean }) {
   return (
-    <div className={cn('flex items-center gap-3 pt-6 pb-5', collapsed ? 'justify-center' : 'px-3')}>
+    <div className={cn('flex pt-6 pb-5', collapsed ? 'flex-col items-center gap-2' : 'items-center gap-3 pl-3')}>
       <LogoMark size={32} />
-      {collapsed ? <span className="sr-only">BOOTLEG</span> : <Wordmark height={15} className="text-fg" />}
+      {collapsed ? <span className="sr-only">BOOTLEG</span> : <Wordmark height={15} className="min-w-0 text-fg" />}
+      <IconButton
+        icon="chevron-left"
+        label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        aria-expanded={!collapsed}
+        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        iconSize={20}
+        onClick={toggleSidebar}
+        className={cn(collapsed ? '' : 'ml-auto -mr-1', collapsed && '[&_svg]:rotate-180')}
+      />
     </div>
   );
 }

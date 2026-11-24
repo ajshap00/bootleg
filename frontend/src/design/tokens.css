@@ -255,19 +255,42 @@
     scrollbar-color: rgb(255 255 255 / 0.18) transparent;
   }
   *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
   }
   *::-webkit-scrollbar-thumb {
     background: rgb(255 255 255 / 0.16);
-    border-radius: 10px;
-    border: 3px solid transparent;
+    border-radius: 8px;
+    border: 2px solid transparent;
     background-clip: content-box;
   }
   *::-webkit-scrollbar-thumb:hover {
     background: rgb(255 255 255 / 0.28);
     background-clip: content-box;
-    border: 3px solid transparent;
+    border: 2px solid transparent;
+  }
+  /* Mouse: thumbs stay out of sight until the pointer is over their scroller. Scrolling is unchanged. */
+  @media (hover: hover) {
+    * {
+      scrollbar-color: transparent transparent;
+    }
+    *:hover {
+      scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: transparent;
+    }
+    *:hover::-webkit-scrollbar-thumb {
+      background: rgb(255 255 255 / 0.16);
+      background-clip: content-box;
+    }
+    *:hover::-webkit-scrollbar-thumb:hover {
+      background: rgb(255 255 255 / 0.28);
+      background-clip: content-box;
+    }
   }
 }
 

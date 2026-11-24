@@ -12,7 +12,7 @@ import { RightPanel } from './RightPanel';
 import type { RightPanelProps } from './RightPanel';
 import { Sidebar } from './Sidebar';
 import { TabBar } from './TabBar';
-import { useUiStore } from './uiStore';
+import { panelVisible, useUiStore } from './uiStore';
 import { useIsDesktop } from './useMediaQuery';
 
 export interface AppShellProps {
@@ -61,7 +61,7 @@ function useDocumentPinned() {
 export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent }: AppShellProps) {
   const desktop = useIsDesktop();
   const playerVisible = useUiStore((s) => s.playerVisible);
-  const panelOpen = useUiStore((s) => s.rightPanel !== null);
+  const panelOpen = useUiStore(panelVisible);
   useDocumentPinned();
   useEffect(() => (desktop ? watchSizes() : undefined), [desktop]);
 
@@ -99,7 +99,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
         {/* 1px taller than the scroller, so short pages still scroll here and never chain to the document. */}
         {/* Desktop: a size container, so pages scale with the main column as the side panels are dragged. */}
         <div
-          className={cn('mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]', desktop && '@container')}
+          className={cn('mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]', desktop && '@container/main')}
           style={{
             paddingBottom: 'var(--chrome-bottom)',
             paddingLeft: desktop ? 0 : 'var(--safe-left)',

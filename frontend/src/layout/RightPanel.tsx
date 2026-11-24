@@ -8,7 +8,7 @@ import { NowPlayingPanel, NowPlayingWash } from '../player/NowPlayingPanel';
 import { Queue } from '../player/Queue';
 import { ContextLink } from '../player/TrackLinks';
 import { ResizeHandle } from './ResizeHandle';
-import { useUiStore } from './uiStore';
+import { panelVisible, useUiStore } from './uiStore';
 import type { RightPanelKind } from './uiStore';
 
 const TITLES: Record<RightPanelKind, string> = { now: 'Now Playing', queue: 'Queue', lyrics: 'Lyrics' };
@@ -23,7 +23,7 @@ export interface RightPanelProps {
  * the player bar's Queue and Lyrics toggles take it over, with a back arrow to Now Playing.
  */
 export function RightPanel({ content }: RightPanelProps) {
-  const kind = useUiStore((s) => s.rightPanel);
+  const kind = useUiStore((s) => (panelVisible(s) ? s.rightPanel : null));
   const reduce = useIsReducedMotion();
   // Now Playing is the home view: queue/lyrics push in from the right, back slides them out.
   const depth = kind === 'now' ? 0 : 1;

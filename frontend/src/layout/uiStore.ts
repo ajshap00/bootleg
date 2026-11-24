@@ -19,6 +19,8 @@ interface UiState {
   setPlayerVisible: (visible: boolean) => void;
   /** Desktop sidebar drawn icons-only (dragged below the snap width). Widths live in panelSizes.ts. */
   sidebarCollapsed: boolean;
+  /** Desktop: the page would get under 800px beside the panel (panelSizes.ts). Read through panelVisible. */
+  panelNoRoom: boolean;
   /** DOM node registered by <PlayerSlot/>; target for <PlayerPortal/>. */
   playerSlot: HTMLElement | null;
   setPlayerSlot: (el: HTMLElement | null) => void;
@@ -46,6 +48,14 @@ function savePanel(kind: RightPanelKind | null): { rightPanel: RightPanelKind | 
   return { rightPanel: kind };
 }
 
+/**
+ * Whether the right panel is drawn. Without room, Now Playing steps aside (the player bar already
+ * shows the track) and the saved choice is kept; queue and lyrics, opened on purpose, always show.
+ */
+export function panelVisible(s: Pick<UiState, 'rightPanel' | 'panelNoRoom'>): boolean {
+  return s.rightPanel !== null && !(s.panelNoRoom && s.rightPanel === 'now');
+}
+
 export const useUiStore = create<UiState>((set) => ({
   rightPanel: savedPanel(),
   toggleRightPanel: (kind) =>
@@ -55,6 +65,7 @@ export const useUiStore = create<UiState>((set) => ({
   playerVisible: false,
   setPlayerVisible: (playerVisible) => set({ playerVisible }),
   sidebarCollapsed: false,
+  panelNoRoom: false,
   playerSlot: null,
   setPlayerSlot: (playerSlot) => set({ playerSlot }),
 }));

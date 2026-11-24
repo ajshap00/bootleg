@@ -28,12 +28,20 @@ import { HomeHero, LikedHero, WelcomeHero } from './HomeHero';
 import { readVisits } from './visits';
 
 const SHARED_RECENT_MS = 7 * 24 * 3600 * 1000;
-/** Quick grid: six on phones, eight beside the hero on desktop. */
+/** Quick grid: six on phones, eight on desktop. */
 const QUICK_COUNT = 8;
 const QUICK_PHONE = 6;
 const SHELF_COUNT = 14;
 const GUTTER = 'px-4 lg:px-8';
 const BIG_CARD = 'w-40 sm:w-44 lg:w-52';
+/**
+ * Desktop hero + quick grid follow the main column (`main` container), not the window: stacked
+ * rows in a narrow column, side by side once the grid beside the hero has room for two tile columns.
+ */
+const TOP_ROW = 'grid gap-3 lg:gap-4';
+const TOP_ROW_SPLIT = '@min-[1180px]/main:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]';
+/** Phones: two columns. Desktop: as many 240px+ tiles as fit the grid's own width. */
+const QUICK_GRID = 'grid grid-cols-2 content-start gap-2 lg:grid-cols-[repeat(auto-fill,minmax(min(240px,100%),1fr))]';
 
 // The staggered rise plays on the first home render of a page session only; later visits paint at rest.
 let revealed = false;
@@ -163,11 +171,11 @@ function lastPlayedLabel(iso: string): string {
 function HomeSkeleton() {
   return (
     <div className="flex flex-col gap-9" aria-hidden="true">
-      <div className={cn('grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:gap-4', GUTTER)}>
+      <div className={cn(TOP_ROW, TOP_ROW_SPLIT, GUTTER)}>
         <Skeleton className="h-[184px] w-full rounded-xl lg:h-[296px]" />
-        <div className="grid grid-cols-2 gap-2 lg:grid-rows-4">
+        <div className={QUICK_GRID}>
           {Array.from({ length: QUICK_COUNT }, (_, i) => (
-            <Skeleton key={i} className={cn('h-14 w-full rounded-sm lg:h-auto', i >= QUICK_PHONE && 'hidden lg:block')} />
+            <Skeleton key={i} className={cn('h-14 w-full rounded-sm lg:h-16', i >= QUICK_PHONE && 'hidden lg:block')} />
           ))}
         </div>
       </div>
@@ -273,7 +281,7 @@ export function HomePage() {
     <div className="flex flex-col gap-9 pb-10 lg:gap-11 lg:pb-16">
       <header className={cn('flex items-center gap-3 pt-[calc(var(--safe-top)+12px)] lg:pt-8', GUTTER)}>
         <LogoMark size={30} className="lg:hidden" />
-        <h1 className="min-w-0 flex-1 truncate text-title font-extrabold text-fg lg:text-display">{greeting()}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-title font-extrabold text-fg">{greeting()}</h1>
         <SettingsButton className="-mr-2 lg:hidden" />
       </header>
 
@@ -288,10 +296,10 @@ export function HomePage() {
       ) : (
         <>
           {section(
-            <div className={cn('grid gap-3 lg:gap-4', feed.quick.length > 0 && 'lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]', GUTTER)}>
+            <div className={cn(TOP_ROW, feed.quick.length > 0 && TOP_ROW_SPLIT, GUTTER)}>
               {hero}
               {feed.quick.length > 0 && (
-                <div className="grid grid-cols-2 content-start gap-2 lg:grid-rows-4 lg:content-stretch">
+                <div className={QUICK_GRID}>
                   {feed.quick.map((it, i) => (
                     <QuickTile key={it.key} item={it} className={i >= QUICK_PHONE ? 'hidden lg:flex' : undefined} />
                   ))}

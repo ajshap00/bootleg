@@ -77,7 +77,7 @@ export const layout = {
   miniPlayerHeight: 64,
   playerBarHeight: 84,
   sidebarWidth: 248,
-  rightPanelWidth: 360,
+  rightPanelWidth: 320,
   minTarget: 44,
 } as const;
 

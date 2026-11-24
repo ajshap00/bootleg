@@ -55,12 +55,15 @@ export function PlayButton({
   item,
   size = 'md',
   label,
+  shortLabel,
   className,
 }: {
   item: HomeItem;
   size?: 'sm' | 'md' | 'lg';
   /** Visible text: turns the disc into a pill (the home hero). */
   label?: string;
+  /** Replaces `label` inside a narrow home hero (its `hero` container). */
+  shortLabel?: string;
   className?: string;
 }) {
   const qc = useQueryClient();
@@ -82,7 +85,7 @@ export function PlayButton({
       setBusy(false);
     }
   };
-  const dim = label ? 'h-12 gap-2 pl-4 pr-5' : size === 'sm' ? 'size-10' : size === 'lg' ? 'size-14' : 'size-11';
+  const dim = label ? 'h-12 gap-2 pl-4 pr-5 whitespace-nowrap' : size === 'sm' ? 'size-10' : size === 'lg' ? 'size-14' : 'size-11';
   const icon = size === 'sm' ? 18 : size === 'lg' || label ? 22 : 20;
   return (
     <Pressable
@@ -103,7 +106,15 @@ export function PlayButton({
         // The play triangle sits 1px right so it reads as optically centred.
         <Icon name={playing ? 'pause' : 'play'} size={icon} className={playing ? '' : 'translate-x-px'} />
       )}
-      {label && <span className="text-body font-bold">{playing ? 'Pause' : label}</span>}
+      {label &&
+        (playing || !shortLabel ? (
+          <span className="text-body font-bold">{playing ? 'Pause' : label}</span>
+        ) : (
+          <>
+            <span className="text-body font-bold @max-[400px]/hero:hidden">{label}</span>
+            <span className="hidden text-body font-bold @max-[400px]/hero:inline">{shortLabel}</span>
+          </>
+        ))}
     </Pressable>
   );
 }
@@ -135,7 +146,7 @@ export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: s
           {badge && <div className="absolute top-2 left-2">{badge}</div>}
         </div>
         <div className="flex w-full min-w-0 flex-col gap-0.5">
-          <span className="truncate text-body font-semibold text-fg">{item.title}</span>
+          <span title={item.title} className="truncate text-body font-semibold text-fg">{item.title}</span>
           <span className="truncate text-caption text-fg-2">{meta ?? subtitle(item)}</span>
         </div>
       </PressableLink>
@@ -150,8 +161,10 @@ export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: s
   );
 }
 
+// Desktop tiles are size containers: a narrow tile drops its kind label and shows the kind by art shape.
+// No container on phones, so the @…/tile rules below never apply there.
 const TILE =
-  'fill-glass flex min-h-14 w-full min-w-0 items-stretch gap-3 overflow-hidden rounded-sm pr-3 text-left lg:min-h-16 lg:pr-1';
+  'fill-glass flex min-h-14 w-full min-w-0 items-stretch gap-3 overflow-hidden rounded-sm pr-3 text-left lg:@container/tile lg:min-h-16 lg:pr-1';
 
 /** First letters of the first two words: the tile's stand-in when an artist or album has no art. */
 function initials(name: string): string {
@@ -163,11 +176,11 @@ function initials(name: string): string {
     .join('');
 }
 
-/** Square art filling the tile's height, flush with its left edge; the tile's radius clips it. */
+/** Square art filling the tile's height, flush with its left edge; the tile's radius clips it. Narrow tile: artists turn round. */
 function TileArt({ item }: { item: HomeItem }) {
   return (
     // Explicit size: Safari gives an aspect-ratio box with only a stretched height zero width.
-    <div className="size-14 shrink-0 lg:size-16">
+    <div className={cn('size-14 shrink-0 lg:size-16', item.kind === 'artist' && '@max-[200px]/tile:overflow-hidden @max-[200px]/tile:rounded-full')}>
       {item.playlist ? (
         <PlaylistArt playlist={item.playlist} shape="none" />
       ) : (
@@ -194,12 +207,14 @@ export function QuickTile({ item, className }: { item: HomeItem; className?: str
       <PressableLink {...useLinkProps(item)} pressScale={0.97} className="flex min-w-0 flex-1 items-stretch gap-3">
         <TileArt item={item} />
         <span className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="truncate text-caption font-semibold text-fg">{item.title}</span>
-          <span className="truncate text-[11px] leading-[14px] text-fg-2">{item.playlist ? 'Playlist' : KIND_LABEL[item.kind]}</span>
+          <span title={item.title} className="truncate text-caption font-semibold text-fg lg:line-clamp-2 lg:whitespace-normal lg:break-words">
+            {item.title}
+          </span>
+          <span className="truncate text-[11px] leading-[14px] text-fg-2 @max-[200px]/tile:hidden">{item.playlist ? 'Playlist' : KIND_LABEL[item.kind]}</span>
         </span>
       </PressableLink>
       {/* Desktop only: at phone width the button would crush the title; the cards below keep theirs. */}
-      <span className="hidden self-center lg:block">
+      <span className="hidden self-center @min-[200px]/tile:block">
         <PlayButton item={item} size="sm" className="mr-1 opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100 data-[playing=true]:opacity-100" />
       </span>
     </div>

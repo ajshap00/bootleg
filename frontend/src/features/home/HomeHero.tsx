@@ -98,13 +98,18 @@ interface ShellProps {
 /**
  * The panel: lit from the top-left by the cover's own colour (a local variable, never the global
  * accent), cover left, title and context right, one big action at the bottom of the text column.
+ * Desktop: a size container (`hero`) that scales its title with its own width and stacks the cover
+ * on top below 520px. Phones keep the fixed layout.
  */
 function HeroShell({ tint, label, art, title, meta, to, linkState, action, className }: ShellProps) {
   const body = (
     <>
       <div className="w-[var(--hero-art)] shrink-0 self-start shadow-[0_18px_40px_-14px_rgb(0_0_0/0.75)]">{art}</div>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-1 pb-16 lg:gap-2 lg:pt-2">
-        <h2 className="line-clamp-3 text-title font-extrabold text-balance text-white lg:line-clamp-2 lg:text-[44px] lg:leading-[46px] lg:tracking-[-0.035em]">
+        <h2
+          title={title}
+          className="line-clamp-3 text-title font-extrabold text-balance text-white lg:line-clamp-2 lg:text-[clamp(1.75rem,9cqi,4rem)] lg:leading-[1.05] lg:tracking-[-0.035em] lg:break-words"
+        >
           {title}
         </h2>
         <div className="flex min-w-0 flex-col gap-0.5 text-caption text-white/72 lg:text-body">{meta}</div>
@@ -115,7 +120,7 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
     <section
       aria-label={label}
       className={cn(
-        'relative isolate flex overflow-hidden rounded-xl bg-surface [--hero-art:120px] lg:[--hero-art:clamp(160px,14vw,216px)]',
+        'relative isolate flex overflow-hidden rounded-xl bg-surface [--hero-art:120px] lg:@container/hero lg:[--hero-art:clamp(140px,30cqi,216px)]',
         className,
       )}
       style={{ '--hero-rgb': tint } as CSSProperties}
@@ -130,13 +135,15 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.1),inset_0_0_0_1px_rgb(255_255_255/0.06)]" />
       {to ? (
-        <PressableLink to={to} state={linkState} pressScale={0.985} className="flex min-w-0 flex-1 gap-4 p-4 lg:gap-6 lg:p-6">
+        <PressableLink to={to} state={linkState} pressScale={0.985} className="flex min-w-0 flex-1 gap-4 p-4 lg:gap-6 lg:p-6 @max-[520px]/hero:flex-col">
           {body}
         </PressableLink>
       ) : (
-        <div className="flex min-w-0 flex-1 gap-4 p-4 lg:gap-6 lg:p-6">{body}</div>
+        <div className="flex min-w-0 flex-1 gap-4 p-4 lg:gap-6 lg:p-6 @max-[520px]/hero:flex-col">{body}</div>
       )}
-      <div className="absolute bottom-4 left-[calc(var(--hero-art)+2rem)] lg:bottom-6 lg:left-[calc(var(--hero-art)+3rem)]">{action}</div>
+      <div className="absolute bottom-4 left-[calc(var(--hero-art)+2rem)] lg:bottom-6 lg:left-[calc(var(--hero-art)+3rem)] @max-[520px]/hero:left-6">
+        {action}
+      </div>
     </section>
   );
 }
@@ -159,13 +166,13 @@ export function HomeHero({ item, className }: { item: HomeItem; className?: stri
       title={item.title}
       meta={
         <>
-          <span className="truncate font-semibold text-white/85">{kind}</span>
-          {when && <span className="truncate">{when}</span>}
+          <span className="truncate font-semibold text-white/85 lg:whitespace-normal">{kind}</span>
+          {when && <span className="truncate lg:whitespace-normal">{when}</span>}
         </>
       }
       to={entityRoute(item)}
       linkState={{ art: item.artworkUrl }}
-      action={<PlayButton item={item} label="Jump back in" className="shadow-[0_10px_24px_-10px_rgb(0_0_0/0.7)]" />}
+      action={<PlayButton item={item} label="Jump back in" shortLabel="Resume" className="shadow-[0_10px_24px_-10px_rgb(0_0_0/0.7)]" />}
       className={className}
     />
   );
@@ -194,7 +201,7 @@ export function LikedHero({ count, className }: { count: number; className?: str
           onClick={play}
           disabled={!likes.data?.length}
           pressScale={0.92}
-          className="fill-accent flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-body font-bold"
+          className="fill-accent flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-body font-bold whitespace-nowrap"
         >
           <Icon name={nowPlaying ? 'pause' : 'play'} size={22} className={nowPlaying ? '' : 'translate-x-px'} />
           {nowPlaying ? 'Pause' : 'Play'}
@@ -219,7 +226,7 @@ export function WelcomeHero({ onSearch, className }: { onSearch: () => void; cla
       title="Let's find your sound"
       meta={<span>Search for an artist, an album or a mixtape. What you play shows up here.</span>}
       action={
-        <Pressable onClick={onSearch} pressScale={0.94} className="fill-solid flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-body font-bold">
+        <Pressable onClick={onSearch} pressScale={0.94} className="fill-solid flex h-12 items-center gap-2 rounded-full pr-5 pl-4 text-body font-bold whitespace-nowrap">
           <Icon name="search" size={20} />
           Search
         </Pressable>

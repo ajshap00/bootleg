@@ -1,3 +1,4 @@
+import { toast } from '../ui/toast';
 import { cn } from '../ui/cn';
 import { Artwork } from '../ui/Artwork';
 import { TrackMenu } from '../features/tracks/TrackMenu';
@@ -21,6 +22,13 @@ export function PlayerBar() {
   const onRemoveFromPlaylist = useContextPlaylistRemoval(track);
   const panel = useUiStore((s) => s.rightPanel);
   const toggle = useUiStore((s) => s.toggleRightPanel);
+  // The page keeps 800px: on a narrow window Now Playing stays hidden (the bar shows the track).
+  const noRoom = useUiStore((s) => s.panelNoRoom);
+  const toggleNow = () => {
+    if (!noRoom) return toggle('now');
+    if (panel !== 'now') toggle('now');
+    toast('Widen the window or collapse the sidebar to show Now Playing');
+  };
 
   return (
     <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(360px,640px)_minmax(0,1fr)] items-center gap-4 px-4">
@@ -74,7 +82,7 @@ export function PlayerBar() {
 
       <div className="flex items-center justify-end gap-1">
         <SleepIndicator className="mr-1" />
-        <PlayerToggle icon="now-playing" label="Now Playing view" active={panel === 'now'} iconSize={20} onClick={() => toggle('now')} />
+        <PlayerToggle icon="now-playing" label="Now Playing view" active={panel === 'now' && !noRoom} iconSize={20} onClick={toggleNow} />
         <PlayerToggle icon="lyrics" label="Lyrics" active={panel === 'lyrics'} iconSize={20} onClick={() => toggle('lyrics')} />
         <PlayerToggle icon="queue" label="Queue" active={panel === 'queue'} iconSize={20} onClick={() => toggle('queue')} />
         <DevicesButton iconSize={20} />
