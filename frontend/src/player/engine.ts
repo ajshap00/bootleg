@@ -4,7 +4,7 @@ import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
 import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
-import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
+import { eqAfterPause, eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { gaplessStep, silentWav } from './gapless';
 import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
@@ -698,6 +698,7 @@ class Engine {
     for (const el of [this.primary, this.secondary]) {
       if (el && !el.paused) this.pauseEl(el);
     }
+    eqAfterPause();
   }
 
   // ----- interruptions and returning to the app -----

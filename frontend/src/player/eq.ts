@@ -258,6 +258,8 @@ function buildGraph(): Graph | null {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && anyPlaying()) resume();
+    // Leaving the app while paused: undo eqAfterPause's suspend, so a lock-screen play has a running context.
+    if (document.visibilityState === 'hidden') resume();
   });
   graph = g;
   for (const el of elements) capture(g, el);
@@ -301,6 +303,22 @@ export function setElementLevel(el: HTMLAudioElement, gainDb: number, ramp: bool
 export function eqBeforePlay(): void {
   if (!graph && useEq.getState().enabled) buildGraph();
   resume();
+}
+
+/**
+ * Engine hook, called after a pause silenced every element. Suspends the context so WebKit's
+ * render thread stops: with it running, a stalled graph can keep repeating its last buffer after
+ * the pause (heard as a short loop that only killing the app stops). Only while the app is on
+ * screen: there the next play is a tap, a gesture that may resume the context. A lock-screen or
+ * CarPlay play has no gesture, and iOS may refuse to resume, which would play silence.
+ */
+export function eqAfterPause(): void {
+  const g = graph;
+  if (!g || document.visibilityState !== 'visible') return;
+  // A beat later, so the element's pause lands first and a quick pause/play does not churn.
+  window.setTimeout(() => {
+    if (graph === g && g.ctx.state === 'running' && !anyPlaying()) g.ctx.suspend().catch(() => undefined);
+  }, 150);
 }
 
 useEq.subscribe((s, p) => {
