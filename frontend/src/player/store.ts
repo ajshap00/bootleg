@@ -73,7 +73,8 @@ interface PlayerActions {
   resume: () => void;
   /** `auto` is true when the previous track ended by itself (repeat-one applies). */
   next: (auto?: boolean) => void;
-  prev: () => void;
+  /** `force`: always step back (swipes), never restart the current track. */
+  prev: (force?: boolean) => void;
   seek: (seconds: number) => void;
   /** `uids` names the new entries (a Connect remote add mints them); fresh ones otherwise. */
   playNext: (tracks: Track[], uids?: string[]) => void;
@@ -313,12 +314,12 @@ export const usePlayerStore = create<PlayerState>()(
         if (s.autoplay && s.current) get().fillAutoplay(true);
       },
 
-      prev: () => {
+      prev: (force = false) => {
         const s = get();
         if (!s.current) return;
         const restart = () =>
           set({ seekRequest: { position: 0, id: ++seekCounter }, playing: true });
-        const r = resolvePrev(s, useProgress.getState().position);
+        const r = resolvePrev(s, force ? 0 : useProgress.getState().position);
         if (!r) return restart();
         set({ ...r, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
       },

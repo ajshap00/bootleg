@@ -506,6 +506,11 @@ export const transport = {
     if (isPassive()) remoteCommand('prev');
     else usePlayerStore.getState().prev();
   },
+  /** Swipes: always the previous track, never a restart. A remote device applies its own prev rule. */
+  prevTrack(): void {
+    if (isPassive()) remoteCommand('prev');
+    else usePlayerStore.getState().prev(true);
+  },
   seek(seconds: number): void {
     if (isPassive()) remoteCommand('seek', Math.max(0, seconds));
     else usePlayerStore.getState().seek(seconds);

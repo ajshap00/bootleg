@@ -37,7 +37,9 @@ const PENDING_MS = 3000;
  */
 function useNeighbours(): { current: Entry | null; prev: Entry | null; next: Entry | null; restart: boolean } {
   const passive = usePassive();
-  const restart = useDisplayProgress((p) => p.position > PREV_RESTART_S);
+  // Local swipes always step back (prevTrack); a remote device applies its own prev rule.
+  const pastRestart = useDisplayProgress((p) => p.position > PREV_RESTART_S);
+  const restart = passive && pastRestart;
   const localCurrent = usePlayerStore((s) => s.current);
   const localNext = usePlayerStore((s) => resolveNext(s, false)?.current ?? null);
   const localPrev = usePlayerStore((s) => resolvePrev(s, 0)?.current ?? null);
@@ -143,7 +145,7 @@ export function useSkipCarousel(reduce: boolean, distance: () => number): SkipCa
       if (latest.current.reduce) x.jump(0);
       else animate(x, to, { ...springs.swipe, velocity });
       if (dir < 0) transport.next();
-      else transport.prev();
+      else transport.prevTrack();
     },
   }));
 
