@@ -544,8 +544,8 @@ skipped). The steps are the same for both:
   ±40 dB are dropped. It is stored with the cached stream URL (`StreamInfo.loudness_db`).
 - `null` when unknown: a yt-dlp resolve (yt-dlp does not expose loudness), SoundCloud, or a cache
   row written before this field existed.
-- Player (`frontend/src/player/leveling.ts`, `engine.ts`): gain = `-loudnessDb` clamped to
-  [-12, +6] dB; unknown = 0 dB. The engine calls `/prepare` for a track whose loudness it does not
+- Player (`frontend/src/player/leveling.ts`, `engine.ts`): gain = `TARGET_OFFSET_DB (5) - loudnessDb`
+  (a target of about -9 LUFS) clamped to [-12, +6] dB; without the EQ graph only cuts apply; unknown = 0 dB. The engine calls `/prepare` for a track whose loudness it does not
   know yet. Setting: Settings → Playback → "Volume leveling" (default on, `bootleg-player`
   storage).
   - Element in the EQ's Web Audio graph (EQ turned on): per-element GainNode, boost and cut,

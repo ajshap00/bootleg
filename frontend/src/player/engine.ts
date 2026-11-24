@@ -1022,7 +1022,7 @@ class Engine {
       const t0 = performance.now();
       const step = window.setInterval(() => {
         const t = clamp((performance.now() - t0) / Math.max(1, ms), 0, 1);
-        this.fadeGain = 1 - t;
+        this.fadeGain = sliderGain(1 - t); // same loudness curve as the slider: an even-sounding fade
         this.applyVolume(); // a running crossfade picks fadeGain up in stepFade
         if (t >= 1) {
           window.clearInterval(step);

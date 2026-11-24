@@ -54,7 +54,7 @@ interface PlayerData {
   repeat: RepeatMode;
   autoplay: boolean;
   crossfadeSeconds: number;
-  /** Volume leveling: play every track at YouTube's reference loudness. */
+  /** Volume leveling: play every track at one target loudness (about -9 LUFS; see leveling.ts). */
   leveling: boolean;
 }
 
