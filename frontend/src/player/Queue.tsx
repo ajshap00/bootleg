@@ -28,14 +28,14 @@ interface RowProps {
   current?: boolean;
   /** Another device's queue that cannot be edited from here (it publishes no entry ids). */
   readOnly?: boolean;
-  /** Pointer-down handler for the drag handle; omit to hide the handle. */
-  onHandleDown?: (e: React.PointerEvent) => void;
+  /** Starts a reorder drag, from the handle at once or from the row after a hold; omit for a fixed row. */
+  onDragStart?: (e: PointerEvent | React.PointerEvent) => void;
   /** Narrow panel: no duration, and the drag handle only on hover or focus, so titles keep their room. */
   narrow?: boolean;
 }
 
 /** Queue entry with the song menu ("Remove from Queue" lives there, not behind a swipe). */
-function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProps) {
+function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps) {
   const playing = useDisplayPlaying();
   const { track } = item;
   const duration = narrow ? null : trackDuration(track.duration);
@@ -66,7 +66,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProp
         {!current && duration && <span className="tabular text-caption text-fg-3">{duration}</span>}
       </Pressable>
       <ContextMenuTrigger label={`More options for ${track.title}`} />
-      {onHandleDown && (
+      {onDragStart && (
         <div
           aria-label="Drag to reorder"
           role="button"
@@ -74,7 +74,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProp
           onPointerDown={(e) => {
             // Not a long-press for the song menu: holding the handle before dragging is normal.
             e.stopPropagation();
-            onHandleDown(e);
+            onDragStart(e);
           }}
           className={cn(
             'size-11 shrink-0 cursor-grab items-center justify-center text-fg-3 active:cursor-grabbing',
@@ -89,7 +89,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProp
     </div>
   );
   return (
-    <TrackMenu track={track} queueUid={current || readOnly ? undefined : item.uid}>
+    <TrackMenu track={track} queueUid={current || readOnly ? undefined : item.uid} onHoldDrag={onDragStart}>
       {body}
     </TrackMenu>
   );
@@ -107,7 +107,7 @@ function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: stri
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
       className="relative rounded-sm"
     >
-      <QueueRow item={item} bg={bg} narrow={narrow} onHandleDown={(e) => controls.start(e)} />
+      <QueueRow item={item} bg={bg} narrow={narrow} onDragStart={(e) => controls.start(e)} />
     </Reorder.Item>
   );
 }

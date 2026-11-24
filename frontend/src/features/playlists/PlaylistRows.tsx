@@ -17,6 +17,7 @@ import { Pressable } from '../../ui/Pressable';
 import { VirtualList } from '../../ui/VirtualList';
 import { SwipeRow } from '../../ui/SwipeRow';
 import { cn } from '../../ui/cn';
+import { useHoldDrag } from '../../ui/useHoldDrag';
 import { LIST_PAD } from '../../ui/collectionLayout';
 import { TrackMenu } from '../tracks/TrackMenu';
 import { addToQueueWithUndo } from '../tracks/trackMenuItems';
@@ -146,15 +147,19 @@ function RemoveButton({ entry, onRemove }: { entry: PlaylistEntry; onRemove: Edi
 
 function ReorderRow({ entry, onDragEnd, onRemove, onMove }: { entry: PlaylistEntry; onDragEnd: () => void } & EditActions) {
   const controls = useDragControls();
+  // No song menu in edit mode: hold-then-move (or a mouse press-and-move) on the row drags too.
+  const { ref: holdRef, handlers: hold } = useHoldDrag<HTMLDivElement>({ onDrag: (e) => controls.start(e) });
   return (
     <Reorder.Item
+      ref={holdRef}
       as="div"
       value={entry}
       dragListener={false}
       dragControls={controls}
       onDragEnd={onDragEnd}
-      whileDrag={{ scale: 1.02 }}
-      className={EDIT_ROW}
+      whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
+      className={cn(EDIT_ROW, 'select-none [-webkit-touch-callout:none]')}
+      {...hold}
     >
       <Artwork src={entry.track.artworkUrl} shape="sm" size={44} />
       <Text entry={entry} active={false} />
@@ -162,7 +167,10 @@ function ReorderRow({ entry, onDragEnd, onRemove, onMove }: { entry: PlaylistEnt
       <button
         type="button"
         aria-label={`Reorder ${entry.track.title}. Arrow up or down to move.`}
-        onPointerDown={(e) => controls.start(e)}
+        onPointerDown={(e) => {
+          e.stopPropagation(); // the handle drags at once, no hold
+          controls.start(e);
+        }}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
           e.preventDefault();

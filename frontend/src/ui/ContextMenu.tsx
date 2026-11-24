@@ -10,6 +10,8 @@ import { Pressable } from './Pressable';
 import { Sheet } from './Sheet';
 import { cn } from './cn';
 import { useModalLayer } from './useModalLayer';
+import { swallowReleaseClicks, useHoldDrag } from './useHoldDrag';
+import type { Point } from './useHoldDrag';
 
 export interface ContextMenuItem {
   label: string;
@@ -25,36 +27,15 @@ export interface ContextMenuProps {
   disabled?: boolean;
   /** Shown at the top of the mobile sheet (artwork, title, artist) so it is clear what the menu acts on. */
   header?: ReactNode;
+  /**
+   * Reorderable rows: a long-press no longer opens the menu straight away. Moving after the hold
+   * hands the live event here (start the drag with it); releasing without moving opens the menu.
+   */
+  onHoldDrag?: (e: PointerEvent) => void;
 }
 
 type Open = { x: number; y: number; touch: boolean };
 
-const LONG_PRESS_MS = 420;
-
-/**
- * The long-press opens the sheet while the finger is still down, so the
- * release lands on the freshly opened backdrop or an item: iOS hit-tests its
- * synthesized click at the lift point, and Chrome may dispatch the click to
- * the sheet. Until the user starts a new gesture (pointerdown or key press),
- * swallow every click at the window capture phase so the release that ends
- * the long-press can never close the sheet or select an item.
- */
-function swallowReleaseClicks(): () => void {
-  const swallow = (e: Event) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
-  const disarm = () => {
-    window.removeEventListener('click', swallow, true);
-    window.removeEventListener('pointerdown', disarm, true);
-    window.removeEventListener('keydown', disarm, true);
-  };
-  window.addEventListener('click', swallow, true);
-  window.addEventListener('pointerdown', disarm, true);
-  window.addEventListener('keydown', disarm, true);
-  return disarm;
-}
-const MOVE_TOLERANCE = 8;
 const MENU_W = 232;
 const ROW_H = 44;
 
@@ -66,10 +47,8 @@ const OpenFromContext = createContext<((anchor: HTMLElement) => void) | null>(nu
  * opens the same actions in a bottom sheet. A ContextMenuTrigger inside the
  * children opens it too: a popover under the button on desktop, the sheet on mobile.
  */
-export function ContextMenu({ items, children, className, disabled, header }: ContextMenuProps) {
+export function ContextMenu({ items, children, className, disabled, header, onHoldDrag }: ContextMenuProps) {
   const [open, setOpen] = useState<Open | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  const start = useRef({ x: 0, y: 0 });
   const justOpened = useRef(false);
   const staleTimer = useRef<number | undefined>(undefined);
   const releaseGuard = useRef<(() => void) | undefined>(undefined);
@@ -87,11 +66,21 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
     },
     [disabled],
   );
-  const cancelPress = () => window.clearTimeout(timer.current);
+  const openSheet = (at: Point) => {
+    justOpened.current = true;
+    releaseGuard.current?.();
+    releaseGuard.current = swallowReleaseClicks();
+    setOpen({ x: at.x, y: at.y, touch: true });
+  };
+  const { ref: holdRef, handlers: hold, isHeld } = useHoldDrag<HTMLDivElement>({
+    disabled,
+    onDrag: onHoldDrag,
+    onHold: onHoldDrag ? undefined : openSheet,
+    onHoldRelease: openSheet,
+  });
 
   useEffect(
     () => () => {
-      window.clearTimeout(timer.current);
       window.clearTimeout(staleTimer.current);
       releaseGuard.current?.();
     },
@@ -113,26 +102,12 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
   const onPointerDown = (e: React.PointerEvent) => {
     if (!inside(e)) return;
     justOpened.current = false;
-    if (disabled || e.pointerType === 'mouse') return;
-    start.current = { x: e.clientX, y: e.clientY };
-    cancelPress();
-    timer.current = window.setTimeout(() => {
-      justOpened.current = true;
-      releaseGuard.current?.();
-      releaseGuard.current = swallowReleaseClicks();
-      navigator.vibrate?.(12);
-      setOpen({ x: start.current.x, y: start.current.y, touch: true });
-    }, LONG_PRESS_MS);
-  };
-
-  const onPointerMove = (e: React.PointerEvent) => {
-    if (!inside(e)) return;
-    if (Math.hypot(e.clientX - start.current.x, e.clientY - start.current.y) > MOVE_TOLERANCE) cancelPress();
+    hold.onPointerDown(e);
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
     if (!inside(e)) return;
-    cancelPress();
+    hold.onPointerUp();
     if (justOpened.current) {
       window.clearTimeout(staleTimer.current);
       staleTimer.current = window.setTimeout(() => {
@@ -149,16 +124,18 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
 
   return (
     <div
+      ref={holdRef}
       className={className}
-      style={{ WebkitTouchCallout: 'none' }}
+      style={onHoldDrag ? { WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' } : { WebkitTouchCallout: 'none' }}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
+      onPointerMove={(e) => inside(e) && hold.onPointerMove(e)}
       onPointerUp={onPointerUp}
-      onPointerCancel={(e) => inside(e) && cancelPress()}
+      onPointerCancel={(e) => inside(e) && hold.onPointerCancel()}
       onContextMenu={(e) => {
         if (!inside(e) || disabled) return;
         e.preventDefault();
-        if (justOpened.current) return; // long-press already opened the sheet
+        // The long-press already opened the sheet, or is holding to decide between drag and menu (Android fires this).
+        if (justOpened.current || isHeld()) return;
         setOpen({ x: e.clientX, y: e.clientY, touch: false });
       }}
       onClickCapture={(e) => {
