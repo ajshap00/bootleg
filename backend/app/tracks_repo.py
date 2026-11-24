@@ -63,6 +63,12 @@ def upsert_track(session: Session, track: s.Track) -> None:
     # A client copy saved before `explicit` existed says false; keep the stored answer.
     if not track.explicit and stored.explicit:
         keep["explicit"] = True
+    # Artwork and album filled in by the server (`spotify_enrich`) survive an older client copy.
+    if track.id.startswith(RESOLVE_PREFIXES):
+        if not track.artwork_url and stored.artwork_url:
+            keep["artwork_url"] = stored.artwork_url
+        if not track.album_id and stored.album_id:
+            keep["album_id"] = stored.album_id
     payload = track.model_copy(update=keep).model_dump_json(by_alias=True)
     if row.data != payload:
         row.data = payload

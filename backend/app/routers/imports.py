@@ -21,6 +21,7 @@ from .. import schemas as s
 from .. import soundcloud_service as sc
 from .. import spotify_catalog as spc
 from .. import spotify_match as sm
+from .. import spotify_enrich
 from .. import spotify_history as sh
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
@@ -302,6 +303,7 @@ async def import_spotify_history(user: CurrentUser, files: list[UploadFile] = Fi
     report = await run_db(sh.import_files, user.id, [(f.filename or "upload", f.file) for f in files])
     if report.plays_imported:
         sh.schedule_credits()
+        spotify_enrich.schedule_enrich()
     return report
 
 

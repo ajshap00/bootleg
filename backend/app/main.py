@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import attribution, auth, explicit_backfill, genres, overrides, spotify_history, stream
+from . import attribution, auth, explicit_backfill, genres, overrides, spotify_enrich, spotify_history, stream
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
@@ -117,6 +117,8 @@ async def lifespan(app: FastAPI):
     backfill = asyncio.create_task(attribution.backfill())
     # Imported Spotify artists not credited yet: resumes the paced lookups where the last run stopped.
     spotify_history.schedule_credits(spotify_history.LOOKUP_DELAY)
+    # Imported Spotify tracks without artwork / album: resumes the paced catalog lookups.
+    spotify_enrich.schedule_enrich(spotify_enrich.ENRICH_DELAY)
     # Tracks saved before the explicit flag existed read back as not explicit; low priority.
     explicit = asyncio.create_task(explicit_backfill.backfill())
     reaper = asyncio.create_task(track_overrides.reap_uploads_forever())  # unsaved artwork uploads
@@ -127,6 +129,7 @@ async def lifespan(app: FastAPI):
         explicit.cancel()
         reaper.cancel()
         spotify_history.cancel_credits()
+        spotify_enrich.cancel_enrich()
         genres.cancel()
         await app.state.http.aclose()
 

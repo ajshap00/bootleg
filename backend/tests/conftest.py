@@ -39,6 +39,9 @@ def _no_artist_lookups(monkeypatch):
         return []
 
     monkeypatch.setattr(attribution, "_search_artists", none)
+    from app import spotify_history
+
+    monkeypatch.setattr(spotify_history, "_search_songs", none)
 
 
 @pytest.fixture(autouse=True)

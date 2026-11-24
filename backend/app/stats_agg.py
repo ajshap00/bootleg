@@ -10,7 +10,8 @@ ever played (weighted by all-time plays), never from the range alone:
   the attribution cache (cache-only), so YouTube / SoundCloud / Spotify-import plays merge.
 - album: the YT albumId, else `name:<norm(album)>|<norm(primary artist)>`. A name-only album
   (Spotify imports) merges into the albumId that the same artist's tracks with that album name
-  (edition words such as "(Deluxe)" removed) carry most often.
+  (edition words such as "(Deluxe)" removed) carry most often. A `spotify:` catalog albumId is
+  used only when no YT albumId carries that name.
 - song: `<artist key>|<norm(title without feat.)>`, so the same song played from a Spotify import
   and from YT Music is one row. The row's playable Track prefers a YT Music track.
 """
@@ -177,11 +178,15 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
         for k, c in labels.items()
     }
 
-    # Albums: (album name, artist) -> the albumId most plays with that name carry.
+    # Albums: (album name, artist) -> the albumId most plays with that name carry. A Spotify catalog
+    # id (imports enriched from the catalog) is weak: the YT albumId of the same name wins, so one
+    # album played from both sources stays one row, and Spotify editions of one name merge.
     album_ids: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
+    spotify_ids: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for m in metas:
         if m.album_id and m.album:
-            album_ids[(key_of(strip_edition(m.album)), artist_of[m.id])][m.album_id] += w[m.id]
+            ids = spotify_ids if m.album_id.startswith("spotify:") else album_ids
+            ids[(key_of(strip_edition(m.album)), artist_of[m.id])][m.album_id] += w[m.id]
     album_of: dict[str, str] = {}
     album_titles: defaultdict[str, Counter[str]] = defaultdict(Counter)
     album_artists: defaultdict[str, Counter[str]] = defaultdict(Counter)
@@ -190,10 +195,15 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
         if not m.album and not m.album_id:
             continue
         name_key = (key_of(strip_edition(m.album)), artist_of[m.id])
-        if m.album_id:
+        weak = bool(m.album_id) and m.album_id.startswith("spotify:")
+        if m.album_id and not weak:
             key = m.album_id
         elif name_key in album_ids:
             key = album_ids[name_key].most_common(1)[0][0]
+        elif name_key in spotify_ids:
+            key = spotify_ids[name_key].most_common(1)[0][0]
+        elif m.album_id:
+            key = m.album_id
         elif name_key[0]:
             key = f"name:{name_key[0]}|{key_of(primary[m.id])}"
         else:
@@ -201,7 +211,7 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
         album_of[m.id] = key
         if m.album:
             # A YT title beats a Spotify one for the label: it matches the albumId's page.
-            album_titles[key][m.album] += w[m.id] + (10**9 if m.album_id else 0)
+            album_titles[key][m.album] += w[m.id] + (10**9 if m.album_id and not weak else 0)
         album_artists[key][artist_of[m.id]] += w[m.id]
         if m.artwork_url:
             cand = (_art_rank(m), -w[m.id], m.artwork_url)

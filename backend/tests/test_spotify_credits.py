@@ -109,14 +109,15 @@ def test_second_miss_waits_longer(imported, monkeypatch):
     assert again.lookups == 1 and again.next_due - datetime.now(timezone.utc) > timedelta(days=6)
 
 
-def test_old_plain_miss_is_retried_and_fresh_one_is_not(imported, monkeypatch):
-    imported(ext("Song", "Elton John"))
-    write_cache("attr:artist:eltonjohn", {"v": None})  # written by the upload attribution: no retry
+def test_unversioned_miss_is_retried_at_once_and_a_new_miss_is_not(imported, monkeypatch):
+    imported(ext("Song", "Elton John"), ext("Other", "Nobody Known"))
+    write_cache("attr:artist:eltonjohn", {"v": None})  # upload attribution, or before the song fallback
+    write_cache("attr:artist:nobodyknown", {"v": None, "retry": "2999-01-01T00:00:00+00:00", "tries": 1})
     looked: list[str] = []
     searcher(monkeypatch, {"Elton John": ["Elton John"]}, looked)
-    assert asyncio.run(sh.credit_pass()).lookups == 0
-    _age("attr:artist:eltonjohn", days=2)
-    assert asyncio.run(sh.credit_pass()).credited == 1 and looked == ["Elton John"]
+    assert asyncio.run(sh.credit_pass()).credited == 1
+    assert sorted(looked) == ["Elton John", "Nobody Known"]  # both unversioned: looked up again now
+    assert asyncio.run(sh.credit_pass()).lookups == 0  # the new miss carries the version: it waits
 
 
 def test_errors_end_the_pass_without_caching_and_the_runner_resumes(imported, monkeypatch):
@@ -222,3 +223,96 @@ def test_sleeping_runner_wakes_for_a_new_import(imported, client, monkeypatch):
     assert asyncio.run(go())
     assert looked == ["Nobody Known", "Chief Keef"]
     assert artist_ids()["Chief Keef"] == {"UCChiefKeef"}
+
+
+def song_searcher(monkeypatch, songs: dict[str, list[tuple[str, list[tuple[str, str]]]]], queries: list[str]):
+    """YT Music song search: query -> [(title, [(artist name, browseId)])]."""
+    async def search(query):
+        queries.append(query)
+        return [{"title": t, "artists": [{"name": n, "id": i} for n, i in arts]} for t, arts in songs.get(query, [])]
+
+    monkeypatch.setattr(sh, "_search_songs", search)
+
+
+def test_song_fallback_credits_plausible_names_only(imported, monkeypatch):
+    imported(ext("Ex-Factor", "Ms. Lauryn Hill"), ext("Number One", "Pharrell Williams"),
+             ext("Onna Come Up (feat. G Herbo) [Remix]", "Lil Eazzyy"),
+             ext("Who Says", "Selena Gomez & The Scene"), ext("Black Friday", "The Kendrick"),
+             ext("Robbery", "50 Cent, DJ Whoo Kid"), ext("My Youth", "Time Is Yours"),
+             ext("Happy", "Pharrell Wannabe"))
+    looked: list[str] = []
+    searcher(monkeypatch, {"Pharrell Williams": ["Pharrell", "N.E.R.D."], "Ms. Lauryn Hill": ["Fugees"],
+                           "Pharrell Wannabe": ["Someone"]}, looked)
+    queries: list[str] = []
+    song_searcher(monkeypatch, {
+        "Ex-Factor Ms. Lauryn Hill": [("Ex-Factor", [("Lauryn Hill", "UClauryn")])],
+        "Number One Pharrell Williams": [("Number One (feat. Kanye West)", [("Pharrell", "UCPharrell")])],
+        "Onna Come Up (feat. G Herbo) [Remix] Lil Eazzyy": [
+            ("Onna Come Up [Remix] (feat. G Herbo)", [("Lil Eazzyy", "UCeazzyy")])],
+        "Who Says Selena Gomez & The Scene": [("Who Says", [("Selena Gomez", "UCselena")])],
+        "Black Friday The Kendrick": [("Black Friday", [("Kendrick Lamar", "UCkendrick")])],  # not "The Kendrick"
+        "Robbery 50 Cent, DJ Whoo Kid": [("How to Rob", [("50 Cent", "UC50")])],  # title differs
+        "My Youth Time Is Yours": [("Time Of Your Song", [("Matisyahu", "UCm")])],
+        # a shorter form the artist search did not list is not enough
+        "Happy Pharrell Wannabe": [("Happy", [("Pharrell", "UCPharrell")])],
+    }, queries)
+    asyncio.run(sh.credit_artists())
+    ids = artist_ids()
+    assert ids["Ms. Lauryn Hill"] == {"UClauryn"}
+    assert ids["Pharrell Williams"] == {"UCPharrell"}  # shorter form, and the artist search listed it
+    assert ids["Lil Eazzyy"] == {"UCeazzyy"}  # same title once "(feat. ...)" is dropped
+    assert ids["Selena Gomez & The Scene"] == {"UCselena"}  # first name of a joint credit
+    for name in ("The Kendrick", "50 Cent, DJ Whoo Kid", "Time Is Yours", "Pharrell Wannabe"):
+        assert ids[name] == {None}, name
+    cached = json.loads(_cache_value("attr:artist:pharrellwilliams"))
+    assert cached["v"] == {"name": "Pharrell", "id": "UCPharrell"}
+    assert json.loads(_cache_value("attr:artist:thekendrick"))["m"] == sh.MISS_VERSION
+
+
+def _cache_value(key: str) -> str:
+    with Session(db.get_engine()) as session:
+        return session.execute(text("SELECT value_json FROM external_cache WHERE key = :k"), {"k": key}).scalar_one()
+
+
+def test_failed_song_search_caches_no_miss(imported, monkeypatch):
+    imported(ext("Song", "Nobody Known"))
+    searcher(monkeypatch, {"Nobody Known": ["Somebody Else"]}, [])
+
+    async def broken(_query):
+        raise RuntimeError("Expecting value")
+
+    monkeypatch.setattr(sh, "_search_songs", broken)
+    result = asyncio.run(sh.credit_pass())
+    assert result.errors == 1 and result.credited == 0
+    with Session(db.get_engine()) as session:
+        assert session.execute(text("SELECT COUNT(*) FROM external_cache WHERE key = 'attr:artist:nobodyknown'")
+                               ).scalar_one() == 0
+
+
+def test_short_names_are_looked_up_under_their_own_key(imported, monkeypatch):
+    imported(ext("BURN", "¥$"), ext("Song", "S"))
+    write_cache("attr:artist:s", {"v": {"name": "S", "id": "UCs"}})  # the artist "S", not "¥$"
+    looked: list[str] = []
+    searcher(monkeypatch, {"¥$": ["S", "¥$"]}, looked)
+    asyncio.run(sh.credit_artists())
+    ids = artist_ids()
+    assert ids["¥$"] == {"UC¥$"} and ids["S"] == {"UCs"}
+    assert looked == ["¥$"]
+    assert json.loads(_cache_value("attr:artist:¥$"))["v"]["id"] == "UC¥$"
+    assert json.loads(_cache_value("attr:artist:s"))["v"]["id"] == "UCs"  # untouched
+
+
+def test_each_retry_searches_the_next_titles(imported, monkeypatch):
+    from test_spotify_history import NOW
+
+    twice = [ext(f"T{i}", "Rare Name", at=NOW - timedelta(days=d)) for i in range(4) for d in (1, 2)]
+    imported(*twice, ext("T4", "Rare Name"))  # the least played title: not among the first searches
+    searcher(monkeypatch, {"Rare Name": ["Other"]}, [])
+    queries: list[str] = []
+    song_searcher(monkeypatch, {"T4 Rare Name": [("T4", [("Rare Name", "UCrare")])]}, queries)
+    asyncio.run(sh.credit_pass())
+    assert len(queries) == sh.FALLBACK_TITLES and artist_ids()["Rare Name"] == {None}
+    _retry_in_past("attr:artist:rarename")
+    asyncio.run(sh.credit_pass())
+    assert len(set(queries)) == len(queries) > sh.FALLBACK_TITLES  # new titles, none asked twice
+    assert artist_ids()["Rare Name"] == {"UCrare"}

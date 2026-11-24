@@ -169,6 +169,27 @@ def test_live_plays_count_track_duration(login, client):
 
 # ---------------------------------------------------------------- albums
 
+def test_spotify_catalog_album_id_merges_into_the_yt_album(login, client):
+    """Imports enriched with a `spotify:` albumId still merge into the YT album of that name; with no
+    YT album, Spotify editions of one name are one row keyed on the catalog id."""
+    login()
+    write_cache("attr:artist:lilwayne", {"v": {"name": "Lil Wayne", "id": WAYNE}})
+    yt = track("a1111111111", title="A Milli", artist="Lil Wayne", artistId=WAYNE, album="Tha Carter III",
+               albumId="MPREb_c3", duration=220)
+    sp = {**spotify("1", "Lollipop", "Lil Wayne", album="Tha Carter III"), "albumId": "spotify:c3"}
+    ed1 = {**spotify("2", "Song A", "Someone", album="Solo Album"), "albumId": "spotify:solo1"}
+    ed2 = {**spotify("3", "Song B", "Someone", album="Solo Album (Deluxe)"), "albumId": "spotify:solo2"}
+    put_tracks(yt, sp, ed1, ed2)
+    play(yt, at=NOW - timedelta(days=1))
+    play(sp, at=NOW - timedelta(days=2), seconds=100, n=3)
+    play(ed1, at=NOW - timedelta(days=3), seconds=50, n=2)
+    play(ed2, at=NOW - timedelta(days=3), seconds=50)
+    albums = {a["key"]: a for a in get(client, "/api/stats/overview")["albums"]}
+    assert set(albums) == {"MPREb_c3", "spotify:solo1"}
+    assert albums["MPREb_c3"]["streams"] == 4 and albums["MPREb_c3"]["title"] == "Tha Carter III"
+    assert albums["spotify:solo1"]["streams"] == 3 and albums["spotify:solo1"]["albumId"] == "spotify:solo1"
+
+
 def test_album_merges_yt_album_id_and_spotify_album_name(login, client):
     login()
     write_cache("attr:artist:lilwayne", {"v": {"name": "Lil Wayne", "id": WAYNE}})

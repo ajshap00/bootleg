@@ -7,8 +7,9 @@ Two export formats, detected per row:
   ("YYYY-MM-DD HH:MM" UTC), `artistName`, `trackName`, `msPlayed`. Stored as "spotify_import_short".
 
 Each distinct song becomes a lightweight `spotify:` Track (not playable; see `/api/spotify-track/{id}/resolve`).
-Nothing here searches YouTube: artist credits come from the attribution cache now and from a paced
-background job (`schedule_credits`) that keeps going until every imported artist is resolved.
+The import itself searches nothing: artist credits come from the attribution cache now and from a
+paced background job (`schedule_credits`) that keeps going until every imported artist is resolved.
+Artwork and album ids come from the Spotify catalog in another background job (`spotify_enrich`).
 """
 from __future__ import annotations
 
@@ -291,7 +292,7 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
         now = utcnow()
         track_rows = []
         for tid, p in info.items():
-            match = known.get(norm(p.artist))
+            match = known.get(norm(p.artist)) if len(norm(p.artist)) >= 2 else None  # "¥$" is not "S"
             track = s.Track(
                 id=tid, video_id=tid, source="spotify", title=p.title, original_title=p.title, artist=p.artist,
                 artist_id=match[1] if match else None, album=p.album, duration=estimates[tid],
@@ -362,6 +363,13 @@ def undo(user_id: int) -> int:
 # answer lands on every Spotify track by that name in one UPDATE. Progress lives in the database
 # (tracks without an artistId plus the `attr:artist:` cache rows), so a restart resumes where the
 # last run stopped. A miss stores when to try again, so an unknown name is never hammered.
+#
+# A name the artist search misses gets a second, conservative try: a YT Music song search for one
+# of its most played titles. A song whose title matches credits its artist when the name is the
+# same up to a leading "The" / "Ms." / "Mr.", or is the first name of a joint credit ("A, B",
+# "A & B"), or is a shorter form of the name that the artist search also listed ("Pharrell" for
+# "Pharrell Williams"). A wrong credit merges stats under the wrong artist, so anything looser
+# stays a miss.
 
 LOOKUP_DELAY = 90.0  # after startup, behind the upload backfill
 LOOKUP_PAUSE = 1.5  # between YT Music lookups: one search every ~2 s at most
@@ -371,9 +379,16 @@ ERROR_BACKOFF = 60.0  # first wait after a failed pass; doubles up to MAX_BACKOF
 MAX_BACKOFF = 30 * 60.0
 EMPTY_RETRY = timedelta(hours=1)  # YT Music returned no artists at all: likely a hiccup
 MISS_RETRY = (timedelta(days=1), timedelta(days=7), timedelta(days=30))  # by attempts so far
+MISS_VERSION = 2  # misses cached before the song fallback (no "m") are looked up again at once
+FALLBACK_TITLES = 3  # song searches per missed name; each retry takes the next most played titles
 _task: asyncio.Task[int] | None = None
 _wake: asyncio.Event | None = None
 _THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
+_TITLE_RE = re.compile(r"^(?:the|ms|mrs|mr)\.?\s+", re.IGNORECASE)
+_JOINT_RE = re.compile(r"\s*(?:,|&)\s+")
+MIN_SHORT_KEY = 4  # a shorter form of the name ("Pharrell") must be at least this long
+_FEAT_GROUP_RE = re.compile(r"\s*[(\[]\s*(?:feat|ft|featuring|with)\b[^)\]]*[)\]]", re.IGNORECASE)
+_FEAT_TAIL_RE = re.compile(r"\s+(?:feat|ft|featuring)\b\.?.*$", re.IGNORECASE)
 
 
 def _uncredited_artists() -> list[str]:
@@ -399,8 +414,15 @@ def _credit(artist: str, match: attribution.Match) -> int:
         return result.rowcount or 0
 
 
+def _artist_key(name: str) -> str:
+    """`_key`, except that a name `norm` cuts to one character keys on its casefolded text: "¥$" and
+    "S" are different artists."""
+    n = norm(name)
+    return n if len(n) >= 2 else " ".join(name.casefold().split())
+
+
 def _cache_key(name: str) -> str:
-    return f"attr:artist:{_key(name)}"
+    return f"attr:artist:{_artist_key(name)}"
 
 
 def _cache_rows(keys: list[str]) -> dict[str, tuple[dict[str, Any], datetime]]:
@@ -425,6 +447,8 @@ def _due(row: tuple[dict[str, Any], datetime] | None, now: datetime) -> datetime
     value, fetched = row
     if v := value.get("v"):
         return (v["name"], v["id"])
+    if value.get("m", 0) < MISS_VERSION:
+        return now  # a miss from before the song fallback, or from the upload attribution
     retry = value.get("retry")
     if retry:
         return datetime.fromisoformat(retry)
@@ -435,24 +459,103 @@ def _pick(name: str, results: list[s.ArtistSummary]) -> s.ArtistSummary | None:
     """The result that is this artist: exact normalized name, else the same name with or without a
     leading "The" (Spotify "The Jackson 5", YT Music "Jackson 5"). Only names in this one result list
     count; a joint credit ("50 Cent, DJ Whoo Kid") is never split, since "Oh, My." is not "Oh"."""
-    key, bare = _key(name), _key(_THE_RE.sub("", name))
+    key, bare = _artist_key(name), _artist_key(_THE_RE.sub("", name))
     if not key:
         return None
-    return (next((a for a in results if _key(a.name) == key), None)
-            or next((a for a in results if bare and _key(_THE_RE.sub("", a.name)) == bare), None))
+    return (next((a for a in results if _artist_key(a.name) == key), None)
+            or next((a for a in results if bare and _artist_key(_THE_RE.sub("", a.name)) == bare), None))
+
+
+def _same_names(name: str) -> set[str]:
+    """Keys of the forms of `name` a song's artist may carry: as is, without a leading "The" / "Ms." /
+    "Mr.", and the first name of a joint credit."""
+    forms = {name, _TITLE_RE.sub("", name)}
+    first = _JOINT_RE.split(name, maxsplit=1)[0]
+    if first != name:
+        forms |= {first, _TITLE_RE.sub("", first)}
+    return {k for k in map(_artist_key, forms) if k}
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in (norm(x) for x in _TITLE_RE.sub("", name).split()) if w]
+
+
+def _shorter_form(short: str, name: str) -> bool:
+    """`short` is `name` with trailing words dropped ("Pharrell" for "Pharrell Williams")."""
+    a, b = _words(short), _words(name)
+    return 0 < len(a) < len(b) and b[:len(a)] == a and len("".join(a)) >= MIN_SHORT_KEY
+
+
+def _title_key(title: str) -> str:
+    """A title without its featured artists, wherever they sit: "Onna Come Up (feat. G Herbo) [Remix]"
+    and "Onna Come Up [Remix] (feat. G Herbo)" are one title."""
+    bare = _FEAT_TAIL_RE.sub("", _FEAT_GROUP_RE.sub("", title))
+    return norm(bare) or _key(bare)
+
+
+def _from_songs(name: str, title: str, songs: list[dict[str, Any]],
+                listed: list[s.ArtistSummary]) -> attribution.Match | None:
+    """The artist of a song result whose title matches `title` and whose artist is `name` (see
+    `_same_names`), or a shorter form of it that the artist search for `name` also listed."""
+    want = _title_key(title)
+    same = _same_names(name)
+    listed_ids = {a.browse_id for a in listed}
+    for item in songs:
+        if not want or _title_key(str(item.get("title") or "")) != want:
+            continue
+        for a in item.get("artists") or []:
+            if not isinstance(a, dict) or not a.get("id") or not a.get("name"):
+                continue
+            if _artist_key(a["name"]) in same or (a["id"] in listed_ids and _shorter_form(a["name"], name)):
+                return (a["name"], a["id"])
+    return None
+
+
+def _top_titles(name: str, limit: int, offset: int = 0) -> list[str]:
+    """The most played titles of imported tracks credited to `name`, from `offset` (modulo their
+    count) on."""
+    with Session(get_engine()) as session:
+        rows = session.execute(text(
+            "SELECT json_extract(t.data, '$.title') AS title, COUNT(h.id) AS n FROM tracks t "
+            "LEFT JOIN history h ON h.track_id = t.id "
+            "WHERE t.id LIKE 'spotify:%' AND json_extract(t.data, '$.artist') = :a "
+            "GROUP BY t.id ORDER BY n DESC, t.id"
+        ), {"a": name}).all()
+    titles = [r[0] for r in rows if r[0]]
+    start = offset % len(titles) if titles else 0
+    return titles[start:start + limit]
+
+
+async def _search_songs(query: str) -> list[dict[str, Any]]:
+    from . import youtube_service as yt
+
+    return await yt.search_songs_raw(query)
 
 
 async def _lookup(name: str, tries: int) -> attribution.Match | None:
-    """One paced YT Music search, cached under the attribution key. Raises when YT Music fails."""
+    """A YT Music artist search, then (on a miss) song searches for the name's most played titles,
+    paced and cached under the attribution key. Raises when YT Music fails (nothing cached then)."""
     results = await asyncio.wait_for(attribution._search_artists(name), LOOKUP_SECONDS)
     found = _pick(name, results)
-    if found:
-        value: dict[str, Any] = {"v": {"name": found.name, "id": found.browse_id}}
+    match: attribution.Match | None = (found.name, found.browse_id) if found else None
+    if match is None:
+        stripped = _TITLE_RE.sub("", name)
+        if stripped != name and (alt := _pick(stripped, results)):
+            match = (alt.name, alt.browse_id)  # "Ms. Lauryn Hill" is listed as "Lauryn Hill"
+    if match is None:
+        for title in await run_db(_top_titles, name, FALLBACK_TITLES, tries * FALLBACK_TITLES):
+            await asyncio.sleep(LOOKUP_PAUSE)
+            songs = await asyncio.wait_for(_search_songs(f"{title} {name}"), LOOKUP_SECONDS)
+            if match := _from_songs(name, title, songs, results):
+                break
+    if match:
+        value: dict[str, Any] = {"v": {"name": match[0], "id": match[1]}}
     else:  # no artists at all on the first try is likely a hiccup: retry soon, then back off
         wait = EMPTY_RETRY if not results and not tries else MISS_RETRY[min(tries, len(MISS_RETRY) - 1)]
-        value = {"v": None, "retry": (datetime.now(timezone.utc) + wait).isoformat(), "tries": tries + 1}
+        value = {"v": None, "retry": (datetime.now(timezone.utc) + wait).isoformat(), "tries": tries + 1,
+                 "m": MISS_VERSION}
     await run_db(write_cache, _cache_key(name), value)
-    return (found.name, found.browse_id) if found else None
+    return match
 
 
 @dataclass
@@ -474,9 +577,9 @@ async def credit_pass(pause: float | None = None, max_lookups: int | None = None
         out.next_due = min(out.next_due or when, when)
 
     try:
-        # One-character Latin keys collide ("A$" and "A!"); a name norm() empties (non-Latin scripts)
-        # keys on its casefolded text instead.
-        names = [n for n in await run_db(_uncredited_artists) if len(norm(n)) >= 2 or (not norm(n) and _key(n))]
+        # A name norm() cuts to one character or empties ("¥$", non-Latin scripts) keys on its
+        # casefolded text instead (`_artist_key`).
+        names = [n for n in await run_db(_uncredited_artists) if _artist_key(n)]
         rows = await run_db(_cache_rows, sorted({_cache_key(n) for n in names}))
         for name in names:
             key = _cache_key(name)
@@ -491,7 +594,9 @@ async def credit_pass(pause: float | None = None, max_lookups: int | None = None
                 out.lookups += 1
                 row = rows.get(key)
                 try:
-                    due = await _lookup(name, int(row[0].get("tries", 0)) if row else 0)
+                    # Attempts made before the song fallback do not count toward its titles and waits.
+                    old = row is None or row[0].get("m", 0) < MISS_VERSION
+                    due = await _lookup(name, 0 if old else int(row[0].get("tries", 0)))
                     errors = 0
                     rows.update(await run_db(_cache_rows, [key]))  # names sharing the key reuse it
                 except Exception as exc:  # noqa: BLE001 - YT Music down or throttling: back off

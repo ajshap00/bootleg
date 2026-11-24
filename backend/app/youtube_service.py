@@ -619,6 +619,11 @@ async def search_artists(query: str) -> list[s.ArtistSummary]:
     return [a for a in map(_artist_summary, raw) if a]
 
 
+async def search_songs_raw(query: str) -> list[dict[str, Any]]:
+    """YT Music `songs` filter results as ytmusicapi returns them (title, artists with ids)."""
+    return await _call("YT Music song search failed", _ytm_search_blocking, query, "songs")
+
+
 async def suggest(query: str) -> list[str]:
     return await _boxed(SUGGEST_SECONDS, "Suggestions failed", lambda: _ytmusic().get_search_suggestions(query))
 
