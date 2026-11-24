@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { ArtworkSuggestion } from '../../api/types';
 import { Artwork } from '../../ui/Artwork';
+import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icons';
 import { Skeleton } from '../../ui/Skeleton';
 import { toast } from '../../ui/toast';
@@ -27,10 +28,20 @@ export function ArtworkPicker({
   onSelect: (url: string | null) => void;
 }) {
   const q = useQuery({ queryKey: artworkKey(target), queryFn: () => fetchArtworkSuggestions(target), staleTime: 5 * 60_000 });
+  const [expanded, setExpanded] = useState(false);
+  const more = useQuery({
+    queryKey: artworkKey(target, true),
+    queryFn: () => fetchArtworkSuggestions(target, true),
+    staleTime: 5 * 60_000,
+    enabled: expanded,
+  });
   const [uploaded, setUploaded] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const items = q.data ?? [];
+  const base = q.data ?? [];
+  const seen = new Set(base.map((i) => i.url));
+  const items = [...base, ...(more.data ?? []).filter((i) => !seen.has(i.url) && seen.add(i.url))];
+  const addedNothing = expanded && more.isSuccess && items.length === base.length;
   const original = items.find((i) => i.source === 'original');
   const tiles: ArtworkSuggestion[] = [
     ...uploaded.map((url) => ({ url, label: 'Uploaded', source: 'original' as const })),
@@ -76,7 +87,7 @@ export function ArtworkPicker({
             }}
           />
         </li>
-        {q.isPending &&
+        {(q.isPending || (expanded && more.isPending)) &&
           [0, 1, 2, 3, 4].map((i) => (
             <li key={`sk${i}`}>
               <Skeleton className="aspect-square w-full rounded-md" />
@@ -109,6 +120,13 @@ export function ArtworkPicker({
           );
         })}
       </ul>
+      {q.isSuccess && !expanded && (
+        <Button variant="secondary" size="sm" className="self-center" onClick={() => setExpanded(true)}>
+          Show more
+        </Button>
+      )}
+      {addedNothing && <p className="text-center text-caption text-fg-3">No more suggestions</p>}
+      {more.isError && <p className="text-caption text-fg-2">Could not load more suggestions.</p>}
       {q.isError && <p className="text-caption text-fg-2">Could not load suggestions. You can still upload an image.</p>}
     </div>
   );

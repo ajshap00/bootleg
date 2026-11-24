@@ -78,46 +78,55 @@ def youtube_thumbs(track: s.Track) -> list[s.ArtworkSuggestion]:
                                 source="youtube") for n, label in names]
 
 
-async def spotify(title: str, artist: str, albums: bool) -> list[s.ArtworkSuggestion]:
-    """At most one Spotify search (cached 30 days): the art of the top matching songs or albums."""
+async def spotify(title: str, artist: str, albums: bool, more: bool = False) -> list[s.ArtworkSuggestion]:
+    """At most one Spotify search (cached 30 days): the art of the top matching songs or albums.
+    `more` keeps up to 10 of each (the search's own cap) under a separate cache key and returns up to 12."""
     if not spc.enabled() or not (title or artist):
         return []
     query = search_terms(title, artist)
+    keep = 10 if more else 4
 
     async def make() -> dict[str, list[dict[str, Any]]]:
         d = await spc.search(query)
-        return {"tracks": [{"art": t.get("art"), "label": t.get("album") or t.get("title")} for t in d["tracks"][:4]],
-                "albums": [{"art": a.get("art"), "label": a.get("title")} for a in d["albums"][:4]]}
+        return {"tracks": [{"art": t.get("art"), "label": t.get("album") or t.get("title")} for t in d["tracks"][:keep]],
+                "albums": [{"art": a.get("art"), "label": a.get("title")} for a in d["albums"][:keep]]}
 
     try:
-        found = await spc._cached(f"artsuggest:sp:{album_suggest.norm(query)}", SEARCH_TTL, make)  # noqa: SLF001
+        found = await spc._cached(f"artsuggest:sp{':more' if more else ''}:{album_suggest.norm(query)}", SEARCH_TTL, make)  # noqa: SLF001
     except Exception as exc:  # noqa: BLE001  (a failed catalog only drops its suggestions)
         log.info("spotify artwork search failed: %s", exc)
         return []
     rows = found["albums" if albums else "tracks"] + found["tracks" if albums else "albums"]
     return [s.ArtworkSuggestion(url=s.proxy_url(r["art"]) or "", label=r["label"] or "Spotify", source="spotify")
-            for r in rows if r.get("art")][:3]
+            for r in rows if r.get("art")][:12 if more else 3]
 
 
-async def apple(title: str, artist: str, albums: bool) -> list[s.ArtworkSuggestion]:
-    """At most one Apple search (cached 30 days): 1000 px art of the top songs or albums."""
+async def apple(title: str, artist: str, albums: bool, more: bool = False) -> list[s.ArtworkSuggestion]:
+    """At most one Apple search (cached 30 days): 1000 px art of the top songs or albums.
+    `more` searches 15 of both entities (two calls, own cache keys) and returns up to 12."""
     if not (title or artist):
         return []
     term = search_terms(title, artist)
-    entity = "album" if albums else "song"
+    primary = "album" if albums else "song"
+    entities = (primary, "song" if albums else "album") if more else (primary,)
+    limit = 15 if more else 4
 
-    async def make() -> list[dict[str, Any]]:
-        d = await itunes._get("search", {"term": term, "entity": entity, "limit": 4})  # noqa: SLF001
-        return [{"art": itunes.artwork(r.get("artworkUrl100"), 1000), "label": r.get("collectionName") or ""}
-                for r in d.get("results") or [] if r.get("artworkUrl100")]
+    def maker(entity: str):
+        async def make() -> list[dict[str, Any]]:
+            d = await itunes._get("search", {"term": term, "entity": entity, "limit": limit})  # noqa: SLF001
+            return [{"art": itunes.artwork(r.get("artworkUrl100"), 1000), "label": r.get("collectionName") or ""}
+                    for r in d.get("results") or [] if r.get("artworkUrl100")]
+        return make
 
-    try:
-        rows = await itunes._cached(f"artsuggest:it:{entity}:{album_suggest.norm(term)}", SEARCH_TTL, make)  # noqa: SLF001
-    except Exception as exc:  # noqa: BLE001
-        log.info("apple artwork search failed: %s", exc)
-        return []
+    rows: list[dict[str, Any]] = []
+    for entity in entities:
+        key = f"artsuggest:it{':more' if more else ''}:{entity}:{album_suggest.norm(term)}"
+        try:
+            rows += await itunes._cached(key, SEARCH_TTL, maker(entity))  # noqa: SLF001
+        except Exception as exc:  # noqa: BLE001
+            log.info("apple artwork search failed: %s", exc)
     return [s.ArtworkSuggestion(url=s.proxy_url(r["art"]) or "", label=r["label"] or "Apple Music", source="apple")
-            for r in rows if r.get("art")][:3]
+            for r in rows if r.get("art")][:12 if more else 3]
 
 
 def dedupe(items: list[s.ArtworkSuggestion]) -> list[s.ArtworkSuggestion]:

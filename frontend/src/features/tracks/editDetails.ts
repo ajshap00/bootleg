@@ -59,15 +59,16 @@ export interface ArtworkTarget {
   artist?: string;
   artistIds?: readonly string[];
 }
-export const artworkKey = (t: ArtworkTarget) =>
-  ['artwork-suggest', t.trackId ?? '', t.albumId ?? '', (t.artistIds ?? []).join(',')] as const;
-export function fetchArtworkSuggestions(t: ArtworkTarget) {
+export const artworkKey = (t: ArtworkTarget, more = false) =>
+  ['artwork-suggest', t.trackId ?? '', t.albumId ?? '', (t.artistIds ?? []).join(','), ...(more ? ['more'] : [])] as const;
+export function fetchArtworkSuggestions(t: ArtworkTarget, more = false) {
   const p = new URLSearchParams();
   if (t.trackId) p.set('track_id', t.trackId);
   if (t.albumId) p.set('album_id', t.albumId);
   if (t.title) p.set('title', t.title);
   if (t.artist) p.set('artist', t.artist);
   if (t.artistIds?.length) p.set('artist_ids', t.artistIds.join(','));
+  if (more) p.set('more', '1');
   return api.get<ArtworkSuggestion[]>(`/api/track-overrides/artwork?${p.toString()}`);
 }
 

@@ -92,13 +92,14 @@ async def album_suggestions(
 async def artwork_suggestions(
     track_id: str | None = Query(None, max_length=200), album_id: str | None = Query(None, max_length=200),
     title: str = Query("", max_length=300), artist: str = Query("", max_length=300),
-    artist_ids: str = Query("", max_length=1000),
+    artist_ids: str = Query("", max_length=1000), more: bool = Query(False),
 ) -> list[s.ArtworkSuggestion]:
     """Alternative artwork for a song (`track_id`, the stored original) or an album (`album_id`).
-    `title`/`artist` describe a song or album the server has not stored."""
+    `title`/`artist` describe a song or album the server has not stored. `more` widens the catalog
+    searches and returns all (up to 40 per artist) of the linked artists' releases."""
     ids = [i for i in (x.strip() for x in artist_ids.split(",")) if i][:10]
     if album_id:
-        return await _album_artwork(album_id, title, artist, ids)
+        return await _album_artwork(album_id, title, artist, ids, more)
     if not track_id:
         raise ApiError(422, "send track_id or album_id")
     stored = await run_db(_stored_raw, track_id)
@@ -119,9 +120,9 @@ async def artwork_suggestions(
         items += art.youtube_thumbs(stored)
     elif ov is not None and ov.artwork_url:
         items.append(s.ArtworkSuggestion(url=ov.artwork_url, label="Current", source="original"))
-    items += await art.spotify(title, artist, albums=False)
-    items += await art.apple(title, artist, albums=False)
-    items += await _artist_artwork(ids)
+    items += await art.spotify(title, artist, albums=False, more=more)
+    items += await art.apple(title, artist, albums=False, more=more)
+    items += await _artist_artwork(ids, more)
     return art.dedupe(items)
 
 
@@ -142,7 +143,8 @@ async def _album_original(album_id: str) -> s.AlbumPage | None:
     return catalog.album_cache.get(album_id)
 
 
-async def _album_artwork(album_id: str, title: str, artist: str, ids: list[str]) -> list[s.ArtworkSuggestion]:
+async def _album_artwork(album_id: str, title: str, artist: str, ids: list[str],
+                         more: bool = False) -> list[s.ArtworkSuggestion]:
     page = await _album_original(album_id)
     row = await run_db(_album_row, album_id)
     items: list[s.ArtworkSuggestion] = []
@@ -157,9 +159,9 @@ async def _album_artwork(album_id: str, title: str, artist: str, ids: list[str])
             src = raw.get(t.id, t)
             if src.artwork_url:
                 items.append(s.ArtworkSuggestion(url=src.artwork_url, label=src.title, source="track"))
-    items += await art.spotify(title, artist, albums=True)
-    items += await art.apple(title, artist, albums=True)
-    items += await _artist_artwork(ids)
+    items += await art.spotify(title, artist, albums=True, more=more)
+    items += await art.apple(title, artist, albums=True, more=more)
+    items += await _artist_artwork(ids, more)
     return art.dedupe(items)
 
 
@@ -168,7 +170,7 @@ def _stored_many(ids: list[str]) -> dict[str, s.Track]:
         return load_tracks(session, ids, raw=True)
 
 
-async def _artist_artwork(ids: list[str]) -> list[s.ArtworkSuggestion]:
+async def _artist_artwork(ids: list[str], more: bool = False) -> list[s.ArtworkSuggestion]:
     """Art of the linked artists' releases (cached artist pages) and their custom albums."""
     items: list[s.ArtworkSuggestion] = []
     for aid in ids:
@@ -176,7 +178,7 @@ async def _artist_artwork(ids: list[str]) -> list[s.ArtworkSuggestion]:
         if page is None:
             continue
         items += [s.ArtworkSuggestion(url=a.artwork_url, label=a.title, source="artist")
-                  for a in page.albums + page.singles if a.artwork_url][:12]
+                  for a in page.albums + page.singles if a.artwork_url][:40 if more else 12]
     return items
 
 

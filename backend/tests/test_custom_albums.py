@@ -272,3 +272,35 @@ def test_artwork_suggestions_sources(login, client, monkeypatch):
     album_id = client.get("/api/track-overrides/leak1111111").json()["track"]["albumId"]
     got = client.get("/api/track-overrides/artwork", params={"album_id": album_id}).json()
     assert got[0] == {"url": LEAK1["artworkUrl"], "label": "Original", "source": "original"}
+
+
+def test_artwork_suggestions_more(login, client, monkeypatch):
+    login()
+    seen = {"limits": [], "spotify": 0}
+
+    async def sp_search(query):
+        seen["spotify"] += 1
+        return {"tracks": [{"art": f"https://i.scdn.co/image/t{i}", "album": f"T{i}", "title": "x"} for i in range(10)],
+                "albums": [{"art": f"https://i.scdn.co/image/a{i}", "title": f"A{i}"} for i in range(10)], "artists": []}
+
+    async def apple_get(path, params=None):
+        seen["limits"].append(params["limit"])
+        n = params["limit"]
+        return {"results": [{"artworkUrl100": f"https://is1-ssl.mzstatic.com/{params['entity']}{i}/100x100bb.jpg",
+                             "collectionName": f"Ap{i}"} for i in range(n)]}
+
+    monkeypatch.setattr(spc, "enabled", lambda: True)
+    monkeypatch.setattr(spc, "search", sp_search)
+    monkeypatch.setattr(itunes, "_get", apple_get)
+    to_wayne(client, LEAK1, "Leaks")
+    wayne_page()
+    q = {"track_id": "leak1111111"}
+    base = client.get("/api/track-overrides/artwork", params=q).json()
+    more = client.get("/api/track-overrides/artwork", params={**q, "more": 1}).json()
+    count = lambda rows, src: sum(r["source"] == src for r in rows)  # noqa: E731
+    assert count(base, "spotify") == 3 and count(base, "apple") == 3
+    assert count(more, "spotify") == 12 and count(more, "apple") == 12
+    assert len(more) > len(base) and [m["url"] for m in more[:len(base) - 6]] == [b["url"] for b in base[:len(base) - 6]]
+    assert seen["limits"] == [4, 15, 15] and seen["spotify"] == 2
+    client.get("/api/track-overrides/artwork", params={**q, "more": 1})
+    assert seen["limits"] == [4, 15, 15] and seen["spotify"] == 2  # both caches hold
