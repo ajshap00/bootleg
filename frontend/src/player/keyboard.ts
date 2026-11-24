@@ -16,7 +16,10 @@ export function usePlayerKeyboard(): void {
       const onSlider = !!target?.closest('[role=slider]');
       switch (e.key) {
         case ' ':
-          if (target?.closest('button, a, [role=menuitem]') || onSlider) return;
+          // Space is always play/pause, even with a track row or button focused (a focused row would
+          // otherwise be clicked again and restart its song). Only controls whose own Space action
+          // matters keep it: menus, listboxes, switches, checkboxes and radios.
+          if (target?.closest('[role=menu], [role=menuitem], [role=listbox], [role=option], [role=switch], [role=checkbox], [role=radio], input[type=checkbox], input[type=radio]')) return;
           e.preventDefault();
           transport.toggle();
           return;
