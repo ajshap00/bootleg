@@ -104,7 +104,7 @@ function LyricsSkeleton({ compact, className }: { compact: boolean; className?: 
   );
 }
 
-type LineState = 'past' | 'active' | 'future';
+export type LineState = 'past' | 'active' | 'future';
 
 /**
  * Line looks as plain CSS transitions on opacity and transform. They start from the same style
@@ -112,7 +112,7 @@ type LineState = 'past' | 'active' | 'future';
  * version scaled every changed line from JS, one main-thread frame at a time.
  * Reduced motion drops the scale.
  */
-const LINE_LOOK: Record<LineState, string> = {
+export const LINE_LOOK: Record<LineState, string> = {
   past: 'opacity-28 motion-safe:[transform:scale(0.92)]',
   active: 'opacity-100',
   future: 'opacity-50 motion-safe:[transform:scale(0.92)]',

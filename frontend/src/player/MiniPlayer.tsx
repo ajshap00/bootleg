@@ -16,6 +16,7 @@ import {
   usePassive,
 } from "./connect";
 import { ConnectStatus } from "./ConnectUi";
+import { useSkipCarousel } from "./skipCarousel";
 
 function ProgressLine() {
   const ref = useRef<HTMLDivElement>(null);
@@ -39,9 +40,11 @@ function ProgressLine() {
   );
 }
 
-// A swipe commits past this distance (px) or this speed (px/s).
-const SWIPE_OFFSET = 60;
-const SWIPE_VELOCITY = 450;
+// An upward swipe opens Now Playing past this distance (px) or speed (px/s).
+const OPEN_OFFSET = 30;
+const OPEN_VELOCITY = 450;
+/** Gap between the carousel's rows, px. */
+const ROW_GAP = 16;
 
 /** Mobile mini player: sits above the tab bar. Tap or swipe up opens Now Playing; swipe left/right skips. */
 export function MiniPlayer() {
@@ -49,43 +52,36 @@ export function MiniPlayer() {
   const passive = usePassive();
   const tapToPlay = useConnect((c) => c.tapToPlay);
   const reduce = useIsReducedMotion();
-  const x = useMotionValue(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const carousel = useSkipCarousel(reduce, () => (strip.current?.offsetWidth ?? 0) + ROW_GAP);
   const y = useMotionValue(0);
-  // A drag ends with a click on the open button underneath; this swallows that click.
+  // A pan ends with a click on the open button underneath; this swallows that click.
   const dragged = useRef(false);
+  // Axis the current pan locked to on its first move.
+  const axis = useRef<'x' | 'y' | null>(null);
   if (!track) return null;
 
   const open = () => useNowPlayingUi.getState().setOpen(true);
-  const onDragEnd = (_: PointerEvent, info: PanInfo) => {
+  // Pan, not drag: the handlers place the strip themselves (1:1, with resistance where there is
+  // nothing to skip to) and nothing renders per frame.
+  const onPanStart = (_: PointerEvent, info: PanInfo) => {
+    dragged.current = true;
+    const sideways = Math.abs(info.offset.x) > Math.abs(info.offset.y);
+    axis.current = sideways ? (carousel.grab() ? 'x' : null) : 'y';
+    if (axis.current === 'y') y.stop();
+  };
+  const onPan = (_: PointerEvent, info: PanInfo) => {
+    if (axis.current === 'x') carousel.drag(info.offset.x);
+    else if (axis.current === 'y') y.set(info.offset.y < 0 ? info.offset.y : info.offset.y * 0.25);
+  };
+  const onPanEnd = (_: PointerEvent, info: PanInfo) => {
     window.setTimeout(() => (dragged.current = false), 0);
-    const { offset, velocity } = info;
-    animate(y, 0, springs.snappy);
-    if (Math.abs(offset.y) > Math.abs(offset.x)) {
-      animate(x, 0, springs.snappy);
-      if (offset.y < -SWIPE_OFFSET / 2 || velocity.y < -SWIPE_VELOCITY) open();
-      return;
+    if (axis.current === 'x') carousel.release(info.velocity.x);
+    else if (axis.current === 'y') {
+      animate(y, 0, reduce ? fadeFast : { ...springs.snappy, velocity: info.velocity.y });
+      if (info.offset.y < -OPEN_OFFSET || info.velocity.y < -OPEN_VELOCITY) open();
     }
-    const dir =
-      offset.x < -SWIPE_OFFSET || velocity.x < -SWIPE_VELOCITY
-        ? -1
-        : offset.x > SWIPE_OFFSET || velocity.x > SWIPE_VELOCITY
-          ? 1
-          : 0;
-    if (dir === 0) {
-      animate(x, 0, springs.snappy);
-      return;
-    }
-    if (dir < 0) transport.next();
-    else transport.prev();
-    if (reduce) {
-      x.set(0);
-      return;
-    }
-    // The old track slides off; the new one slides in from the opposite side.
-    void animate(x, dir * 360, { duration: 0.14, ease: "easeIn" }).then(() => {
-      x.set(-dir * 80);
-      animate(x, 0, springs.smooth);
-    });
+    axis.current = null;
   };
   return (
     <motion.div
@@ -109,46 +105,57 @@ export function MiniPlayer() {
         }}
       />
       <div className="relative flex h-full items-center gap-1 pr-1 pl-2">
-        <motion.div
-          className="relative flex h-full min-w-0 flex-1"
-          style={{ x, y, touchAction: "none" }}
-          drag
-          dragDirectionLock
-          dragMomentum={false}
-          onDragStart={() => (dragged.current = true)}
-          onDragEnd={onDragEnd}
-        >
-          {/* The open button fills the row behind the artwork and text; title and artist are plain text so any tap opens Now Playing (links live there). */}
-          <div className="relative flex h-full min-w-0 flex-1 items-center gap-3">
-            <Pressable
-              aria-label={`Open Now Playing: ${track.title}`}
-              pressScale={1}
-              onClick={() => {
-                if (!dragged.current) open();
-              }}
-              className="absolute inset-0 rounded-sm"
-            />
-            <Artwork
-              src={track.artworkUrl}
-              shape="sm"
-              size={40}
-              priority
-              className="pointer-events-none"
-            />
-            <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
-              <span className="block max-w-full truncate text-body font-semibold text-fg">
-                {track.title}
-              </span>
-              {passive || tapToPlay ? (
-                <ConnectStatus interactive={false} className="max-w-full" />
-              ) : (
-                <span className="block max-w-full truncate text-caption text-fg-2">
-                  {track.artist}
+        {/* Clips the carousel's neighbour rows at the buttons. */}
+        <div className="relative h-full min-w-0 flex-1 overflow-hidden">
+          <motion.div
+            ref={strip}
+            className="relative h-full will-change-transform"
+            style={{ x: carousel.x, y, touchAction: "none" }}
+            onPanStart={onPanStart}
+            onPan={onPan}
+            onPanEnd={onPanEnd}
+          >
+            {carousel.slots.map((s) => (
+              <div
+                key={s.key}
+                aria-hidden={s.pos !== 0 || undefined}
+                className="absolute inset-0 flex items-center gap-3"
+                style={s.pos === 0 ? undefined : { translate: `calc(${s.pos} * (100% + ${ROW_GAP}px)) 0` }}
+              >
+                {/* The open button fills the row behind the artwork and text; title and artist are plain text so any tap opens Now Playing (links live there). */}
+                {s.pos === 0 && (
+                  <Pressable
+                    aria-label={`Open Now Playing: ${s.track.title}`}
+                    pressScale={1}
+                    onClick={() => {
+                      if (!dragged.current) open();
+                    }}
+                    className="absolute inset-0 rounded-sm"
+                  />
+                )}
+                <Artwork
+                  src={s.track.artworkUrl}
+                  shape="sm"
+                  size={40}
+                  priority
+                  className="pointer-events-none"
+                />
+                <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
+                  <span className="block max-w-full truncate text-body font-semibold text-fg">
+                    {s.track.title}
+                  </span>
+                  {s.pos === 0 && (passive || tapToPlay) ? (
+                    <ConnectStatus interactive={false} className="max-w-full" />
+                  ) : (
+                    <span className="block max-w-full truncate text-caption text-fg-2">
+                      {s.track.artist}
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-          </div>
-        </motion.div>
+              </div>
+            ))}
+          </motion.div>
+        </div>
         <PlayPauseButton size="sm" />
         <Pressable
           aria-label="Next"

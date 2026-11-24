@@ -124,7 +124,7 @@ function shuffled<T>(list: readonly T[]): T[] {
 }
 
 /** Resolve what plays after the current entry. Pure, so `peekNext` and `next` agree. */
-function resolveNext(s: PlayerData, auto: boolean): Pick<PlayerData, 'current' | 'index' | 'fromNextUp' | 'nextUp'> | null {
+export function resolveNext(s: PlayerData, auto: boolean): Pick<PlayerData, 'current' | 'index' | 'fromNextUp' | 'nextUp'> | null {
   if (!s.current) return null;
   if (auto && s.repeat === 'one') return { current: s.current, index: s.index, fromNextUp: s.fromNextUp, nextUp: s.nextUp };
   const [head, ...rest] = s.nextUp;
@@ -132,6 +132,23 @@ function resolveNext(s: PlayerData, auto: boolean): Pick<PlayerData, 'current' |
   const queued = s.queue[s.index + 1];
   if (queued) return { current: queued, index: s.index + 1, fromNextUp: false, nextUp: s.nextUp };
   if (s.repeat === 'all' && s.queue[0]) return { current: s.queue[0], index: 0, fromNextUp: false, nextUp: s.nextUp };
+  return null;
+}
+
+/** `prev` past this many seconds into a track restarts it instead of stepping back. */
+export const PREV_RESTART_S = 3;
+
+/**
+ * Entry that `prev()` steps back to, or null when it would restart the current track instead
+ * (past PREV_RESTART_S in, or nothing before it). Pure, so the swipe carousels and `prev` agree.
+ */
+export function resolvePrev(s: PlayerData, position: number): Pick<PlayerData, 'current' | 'index'> | null {
+  if (!s.current || position > PREV_RESTART_S) return null;
+  const target = s.fromNextUp ? s.index : s.index - 1;
+  const item = s.queue[target];
+  if (item) return { current: item, index: target };
+  const last = s.queue[s.queue.length - 1];
+  if (s.repeat === 'all' && last && s.queue.length > 1) return { current: last, index: s.queue.length - 1 };
   return null;
 }
 
@@ -301,19 +318,9 @@ export const usePlayerStore = create<PlayerState>()(
         if (!s.current) return;
         const restart = () =>
           set({ seekRequest: { position: 0, id: ++seekCounter }, playing: true });
-        if (useProgress.getState().position > 3) return restart();
-        const target = s.fromNextUp ? s.index : s.index - 1;
-        const item = s.queue[target];
-        if (item) {
-          set({ current: item, index: target, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
-          return;
-        }
-        const last = s.queue[s.queue.length - 1];
-        if (s.repeat === 'all' && last && s.queue.length > 1) {
-          set({ current: last, index: s.queue.length - 1, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
-          return;
-        }
-        restart();
+        const r = resolvePrev(s, useProgress.getState().position);
+        if (!r) return restart();
+        set({ ...r, fromNextUp: false, playing: true, status: 'loading', loadToken: s.loadToken + 1 });
       },
 
       seek: (seconds) => {

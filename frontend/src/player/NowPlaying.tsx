@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue } from 'motion/react';
 import type { MotionValue, PanInfo } from 'motion/react';
@@ -26,11 +27,15 @@ import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
 import { useDisplayPlaying, useDisplayTrack } from './connect';
+import { useSkipCarousel } from './skipCarousel';
 import { ConnectStatus, DevicesButton } from './ConnectUi';
 
 const DISMISS_OFFSET = 130;
 const DISMISS_VELOCITY = 550;
 const FADE_MASK = 'linear-gradient(to bottom, transparent 0, #000 9%, #000 88%, transparent 100%)';
+/** Centre-to-centre spacing of the art carousel's slots: a neighbour sits just past the screen edge, also while the art is scaled down for pause. */
+const SLOT_OFFSET = 'calc(50% + 58vw + 8px)';
+const slotDistance = (artWidth: number) => artWidth / 2 + window.innerWidth * 0.58 + 8;
 
 const rgb = (c: readonly [number, number, number]) => `${c[0]} ${c[1]} ${c[2]}`;
 
@@ -84,11 +89,21 @@ function Overlay() {
   // Focus the sheet itself, not its Close button: Space and Enter then play/pause instead of closing.
   useModalLayer(root, useIsPresent(), () => setOpen(false), { focus: 'container' });
 
-  // No bottom constraint, so release never starts a snap-back: a dismiss hands the
-  // finger's velocity straight to the exit spring, a cancel springs home from it.
+  // No bottom constraint, so release never starts a snap-back: the finger's velocity goes straight
+  // into the spring. A dismiss slides the sheet off first and closes after, so the app's re-render
+  // on close (mini player, page underneath) never lands in the middle of the slide.
   const release = (offset: number, velocity: number) => {
-    if (offset > DISMISS_OFFSET || velocity > DISMISS_VELOCITY) setOpen(false);
-    else animate(y, 0, reduce ? fadeFast : { ...springs.sheet, velocity });
+    if (offset <= DISMISS_OFFSET && velocity <= DISMISS_VELOCITY) {
+      animate(y, 0, reduce ? fadeFast : { ...springs.sheet, velocity });
+    } else if (reduce) {
+      setOpen(false);
+    } else {
+      const off = window.innerHeight;
+      void animate(y, off, { ...springs.sheet, velocity, restDelta: 1 }).then(() => {
+        // A new grab can stop the slide part-way; the sheet then stays with the finger.
+        if (y.get() >= off - 2) setOpen(false);
+      });
+    }
   };
   const onDragEnd = (_: PointerEvent, info: PanInfo) => release(info.offset.y, info.velocity.y);
 
@@ -98,7 +113,10 @@ function Overlay() {
   useLayoutEffect(() => {
     if (view !== 'art') scroller.current?.scrollTo({ top: 0 });
   }, [view]);
-  useTouchDismiss(scroller, y, release);
+  const [artEl, setArtEl] = useState<HTMLDivElement | null>(null);
+  const swipe = useRef<ArtSwipe | null>(null);
+  useArtTouch(artEl, scroller, y, release, swipe);
+  useScrolledMask(scroller, view === 'art');
 
   if (!track) return null;
 
@@ -122,7 +140,8 @@ function Overlay() {
       aria-modal="true"
       className="fixed inset-0 z-overlay overflow-hidden outline-none"
       exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
-      style={{ y }}
+      // Its own compositing layer: drag, entrance and exit move it without repainting the page.
+      style={{ y, willChange: 'transform' }}
       drag="y"
       dragControls={controls}
       dragListener={false}
@@ -153,7 +172,7 @@ function Overlay() {
             the lyrics, artist and credits cards follow below the fold. */}
         <div
           ref={scroller}
-          className={cn('-mx-6 min-h-0 flex-1 px-6 [scrollbar-width:none]', view === 'art' ? 'overflow-y-auto overscroll-y-contain [mask-image:linear-gradient(to_bottom,transparent,black_24px)]' : 'overflow-hidden')}
+          className={cn('-mx-6 min-h-0 flex-1 px-6 [scrollbar-width:none]', view === 'art' ? 'overflow-y-auto overscroll-y-contain data-scrolled:[mask-image:linear-gradient(to_bottom,transparent,black_24px)]' : 'overflow-hidden')}
         >
         <div className="relative flex h-full flex-col">
         {/* Art and the queue/lyrics panel swap with a crossfade and a short rise (no artwork morph). */}
@@ -161,7 +180,10 @@ function Overlay() {
         {view === 'art' ? (
           <motion.div
             key="art"
-            className="flex min-h-0 flex-1 items-center justify-center py-4"
+            ref={setArtEl}
+            // Full-bleed and clipped sideways: the carousel's neighbours enter at the screen edge, and
+            // the clip keeps the moving strip from repainting the controls it would overlap.
+            className="-mx-6 flex min-h-0 flex-1 items-center justify-center overflow-x-clip px-6 py-4"
             data-np-drag=""
             onPointerDown={startMouseDrag}
             style={{ touchAction: 'pan-y' }}
@@ -169,13 +191,7 @@ function Overlay() {
             animate={{ opacity: 1, scale: 1, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ opacity: 0, scale: reduce ? 1 : 0.96, transition: fadeFast }}
           >
-            <motion.div
-              animate={{ scale: playing ? 1 : 0.86 }}
-              transition={reduce ? fadeFast : springs.smooth}
-              className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] rounded-lg lg:w-[min(100%,calc(100dvh-22rem),34rem)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
-            >
-              <Artwork src={track.artworkUrl} shape="lg" className="size-full" priority />
-            </motion.div>
+            <ArtCarousel playing={playing} reduce={reduce} swipeRef={swipe} />
           </motion.div>
         ) : (
           <motion.div
@@ -223,7 +239,13 @@ function Overlay() {
               animate={{ opacity: 1, height: 'auto', marginBottom: 8, transition: reduce ? fadeFast : springs.smooth }}
               exit={{ opacity: 0, height: 0, marginBottom: 0, transition: fadeFast }}
             >
-              <div className="flex min-w-0 flex-1 flex-col items-start">
+              {/* Keyed by track: a skip fades the new title in over the same box, so nothing reflows. */}
+              <motion.div
+                key={track.id}
+                className="flex min-w-0 flex-1 flex-col items-start"
+                initial={reduce ? false : { opacity: 0 }}
+                animate={{ opacity: 1, transition: fadeFast }}
+              >
                 <div className="flex max-w-full items-center gap-2">
                   <TrackTitleLink track={track} closeOverlay className="-my-1 min-w-0 py-1 text-title font-bold text-fg" />
                   <ExplicitBadge explicit={track.explicit} size="md" />
@@ -234,7 +256,7 @@ function Overlay() {
                     <LabelChip key={l} label={l} />
                   ))}
                 </div>
-              </div>
+              </motion.div>
               <LikeButton track={track} size={26} className="shrink-0" />
             </motion.div>
           )}
@@ -297,61 +319,138 @@ function Overlay() {
   );
 }
 
+interface ArtSwipe {
+  grab: () => boolean;
+  /** Finger offset in screen px since the swipe locked. */
+  drag: (dx: number) => void;
+  release: () => void;
+}
+
 /**
- * Touch swipe-down on the artwork dismisses, but only from the top of the page: a swipe up (or any
- * swipe once scrolled) is left to native scrolling. The direction is settled on the first move,
- * the only one whose default can still be prevented, and from then on the finger drives `y`.
+ * The artwork between its neighbours (skip carousel). The strip is its own layer and moves by
+ * transform only; slots are keyed by queue entry, so a skip moves the neighbour's element (with
+ * its decoded image) into the centre instead of swapping a src. Neighbours load eagerly, so the
+ * next and previous covers are ready before a swipe shows them.
  */
-function useTouchDismiss(
-  scroller: React.RefObject<HTMLDivElement | null>,
+function ArtCarousel({ playing, reduce, swipeRef }: { playing: boolean; reduce: boolean; swipeRef: RefObject<ArtSwipe | null> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const scale = useMotionValue(1);
+  const carousel = useSkipCarousel(reduce, () => slotDistance(box.current?.offsetWidth ?? 0));
+  useLayoutEffect(() => {
+    swipeRef.current = {
+      grab: carousel.grab,
+      // The strip sits inside the pause scale-down: divide it out so the art stays under the finger.
+      drag: (dx) => carousel.drag(dx / (scale.get() || 1)),
+      release: () => carousel.release(carousel.x.getVelocity()),
+    };
+  });
+  return (
+    <motion.div
+      ref={box}
+      style={{ scale }}
+      animate={{ scale: playing ? 1 : 0.86 }}
+      transition={reduce ? fadeFast : springs.smooth}
+      className="relative aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] lg:w-[min(100%,calc(100dvh-22rem),34rem)]"
+    >
+      <motion.div className="absolute inset-0 will-change-transform" style={{ x: carousel.x }}>
+        {carousel.slots.map((s) => (
+          <div
+            key={s.key}
+            aria-hidden={s.pos !== 0 || undefined}
+            className="absolute inset-0 rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
+            style={s.pos === 0 ? undefined : { translate: `calc(${s.pos} * ${SLOT_OFFSET}) 0` }}
+          >
+            <Artwork src={s.track.artworkUrl} shape="lg" className="size-full" priority />
+          </div>
+        ))}
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/**
+ * The top-edge fade on the art view's scroller, only once it has scrolled: a mask costs a layer
+ * on every frame, and at the top there is nothing under the edge to fade.
+ */
+function useScrolledMask(scroller: RefObject<HTMLDivElement | null>, active: boolean) {
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !active) return;
+    const sync = () => el.toggleAttribute('data-scrolled', el.scrollTop > 0);
+    sync();
+    el.addEventListener('scroll', sync, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', sync);
+      el.removeAttribute('data-scrolled');
+    };
+  }, [scroller, active]);
+}
+
+/**
+ * Touch gestures on the artwork, settled on the first move (the only one whose default can still
+ * be prevented): sideways swipes the skip carousel; down from the top of the page dismisses; any
+ * other move (up, or down once scrolled) is left to native scrolling. From the lock on the finger
+ * drives the sheet or the strip, measured from where it locked so nothing jumps by the slop.
+ * Listening on the art only keeps the non-passive touchmove off the cards' scrolling.
+ */
+function useArtTouch(
+  art: HTMLDivElement | null,
+  scroller: RefObject<HTMLDivElement | null>,
   y: MotionValue<number>,
   release: (offset: number, velocity: number) => void,
+  swipe: RefObject<ArtSwipe | null>,
 ) {
   const releaseRef = useRef(release);
   useLayoutEffect(() => {
     releaseRef.current = release;
   });
   useEffect(() => {
-    const el = scroller.current;
-    if (!el) return;
-    let start: { x: number; y: number } | null = null;
-    let dragging = false;
+    if (!art) return;
+    let start: { x: number; y: number; top: boolean } | null = null;
+    let mode: 'x' | 'y' | null = null;
+    let origin = 0;
     const onStart = (e: TouchEvent) => {
-      if (dragging) return; // a second finger mid-drag must not strand the sheet half-down
+      if (mode) return; // a second finger mid-drag must not strand the sheet or the strip
       const t = e.touches[0];
-      const onArt = e.target instanceof Element && e.target.closest('[data-np-drag]');
-      start = e.touches.length === 1 && t && onArt && el.scrollTop <= 0 ? { x: t.clientX, y: t.clientY } : null;
-      dragging = false;
+      start = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY, top: (scroller.current?.scrollTop ?? 0) <= 0 } : null;
     };
     const onMove = (e: TouchEvent) => {
       const t = e.touches[0];
       if (!start || !t) return;
-      const dy = t.clientY - start.y;
-      if (!dragging) {
+      if (!mode) {
         const dx = t.clientX - start.x;
-        if (dy <= 0 || Math.abs(dx) > dy || !e.cancelable) {
+        const dy = t.clientY - start.y;
+        if (e.cancelable && Math.abs(dx) > Math.abs(dy) && swipe.current?.grab()) {
+          mode = 'x';
+          origin = t.clientX;
+        } else if (e.cancelable && dy > 0 && Math.abs(dx) <= dy && start.top) {
+          mode = 'y';
+          origin = t.clientY;
+          y.stop();
+        } else {
           start = null;
           return;
         }
-        dragging = true;
       }
       e.preventDefault();
-      y.set(Math.max(0, dy));
+      if (mode === 'y') y.set(Math.max(0, t.clientY - origin));
+      else swipe.current?.drag(t.clientX - origin);
     };
     const onEnd = () => {
-      if (dragging) releaseRef.current(y.get(), y.getVelocity());
+      if (mode === 'y') releaseRef.current(y.get(), y.getVelocity());
+      else if (mode === 'x') swipe.current?.release();
       start = null;
-      dragging = false;
+      mode = null;
     };
-    el.addEventListener('touchstart', onStart, { passive: true });
-    el.addEventListener('touchmove', onMove, { passive: false });
-    el.addEventListener('touchend', onEnd);
-    el.addEventListener('touchcancel', onEnd);
+    art.addEventListener('touchstart', onStart, { passive: true });
+    art.addEventListener('touchmove', onMove, { passive: false });
+    art.addEventListener('touchend', onEnd);
+    art.addEventListener('touchcancel', onEnd);
     return () => {
-      el.removeEventListener('touchstart', onStart);
-      el.removeEventListener('touchmove', onMove);
-      el.removeEventListener('touchend', onEnd);
-      el.removeEventListener('touchcancel', onEnd);
+      art.removeEventListener('touchstart', onStart);
+      art.removeEventListener('touchmove', onMove);
+      art.removeEventListener('touchend', onEnd);
+      art.removeEventListener('touchcancel', onEnd);
     };
-  }, [scroller, y]);
+  }, [art, scroller, y, swipe]);
 }

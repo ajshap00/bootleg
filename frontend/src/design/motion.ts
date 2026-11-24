@@ -12,6 +12,8 @@ export const springs = {
   sheet: { type: 'spring', stiffness: 380, damping: 36, mass: 1 },
   /** Gentle overshoot for commits (swipe actions, toasts). */
   bouncy: { type: 'spring', stiffness: 520, damping: 28, mass: 0.8 },
+  /** Swipe carousels: critically damped, so a fling never overshoots past the next slot. */
+  swipe: { type: 'spring', stiffness: 400, damping: 42, mass: 1 },
 } as const satisfies Record<string, Transition>;
 
 export const fade = {

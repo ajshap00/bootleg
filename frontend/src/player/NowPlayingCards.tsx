@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import { useArtistForCard, useCredits, useLyrics } from '../api/queries';
 import type { Credit, LyricLine, Track } from '../api/types';
 import { lyricsParams } from '../features/lyrics/params';
+import { LINE_LOOK } from '../features/lyrics/LyricsView';
 import { useActiveLine, useLyricsDelay } from '../features/lyrics/sync';
 import { Artwork } from '../ui/Artwork';
 import { cn } from '../ui/cn';
@@ -28,7 +29,7 @@ export interface NowPlayingCardsProps {
  */
 export function NowPlayingCards({ track, onOpenLyrics, inOverlay = false, className }: NowPlayingCardsProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const near = useNearScreen(ref, track.id);
+  const near = useNearScreen(ref);
   return (
     <div ref={ref} className={cn('flex min-h-px flex-col gap-3', className)}>
       <LyricsCard track={track} onOpen={onOpenLyrics} />
@@ -38,25 +39,21 @@ export function NowPlayingCards({ track, onOpenLyrics, inOverlay = false, classN
   );
 }
 
-/** True once `ref` has come within a screen of the viewport (inside any scroller); resets per `key`. */
-function useNearScreen(ref: RefObject<Element | null>, key: string): boolean {
-  const [nearKey, setNearKey] = useState<string | null>(null);
+/**
+ * True while `ref` is within a screen of the viewport (inside any scroller). Live rather than
+ * per track, so a skip with the cards in view fetches the new artist and credits at once instead
+ * of hiding the cards until the observer reports again.
+ */
+function useNearScreen(ref: RefObject<Element | null>): boolean {
+  const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          io.disconnect();
-          setNearKey(key);
-        }
-      },
-      { rootMargin: '100% 0px' },
-    );
+    const io = new IntersectionObserver((entries) => setNear(entries.some((e) => e.isIntersecting)), { rootMargin: '100% 0px' });
     io.observe(el);
     return () => io.disconnect();
-  }, [ref, key]);
-  return nearKey === key || typeof IntersectionObserver === 'undefined';
+  }, [ref]);
+  return near;
 }
 
 function Card({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
@@ -77,11 +74,13 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
 function LyricsCard({ track, onOpen }: { track: Track; onOpen: () => void }) {
   const params = lyricsParams(track);
   const q = useLyrics(params);
-  // Placeholder data is the previous song's lyrics: never preview those under this song.
-  if (!params || q.isPlaceholderData || !q.data) return null;
+  if (!params || !q.data) return null;
   const { synced, plain } = q.data;
   let body: ReactNode;
-  if (synced && synced.length > 0) body = <SyncedPreview key={params.videoId} trackKey={params.videoId} lines={synced} />;
+  // Placeholder data is the previous song's lyrics: never preview those under this song. While the
+  // new ones load the card keeps its size, so a skip does not reflow the cards below.
+  if (q.isPlaceholderData) body = <span className="block" style={{ height: WINDOW_PX }} />;
+  else if (synced && synced.length > 0) body = <SyncedPreview key={params.videoId} trackKey={params.videoId} lines={synced} />;
   else if (plain?.trim()) body = <PlainPreview text={plain} />;
   else return null;
   return (
@@ -98,29 +97,49 @@ function LyricsCard({ track, onOpen }: { track: Track; onOpen: () => void }) {
   );
 }
 
-/** The line being sung and the next few, following playback (same timing as the full view). */
+/** The preview window: PREVIEW_LINES lines of text-sub (22px line height). Rows are whole lines, so it always clips between lines. */
+const WINDOW_PX = PREVIEW_LINES * 22;
+
+/**
+ * The line being sung and the next few, following playback (same timing and line looks as the
+ * full view). Every line is laid out once in a clipped window; a line change slides the list up
+ * by transform (a CSS transition, off the main thread) instead of re-rendering a new set of lines.
+ */
 function SyncedPreview({ trackKey, lines }: { trackKey: string; lines: LyricLine[] }) {
   const [delay] = useLyricsDelay(trackKey);
   const active = useActiveLine(lines, delay);
-  // Blank and "♪" (instrumental) lines are skipped; before the first line, preview from the top.
-  const texts = lines.map((l) => (/[\p{L}\p{N}]/u.test(l.text) ? l.text.trim() : ''));
-  const shown: { i: number; text: string }[] = [];
-  for (let i = Math.max(0, active); i < lines.length && shown.length < PREVIEW_LINES; i++) {
-    if (texts[i]) shown.push({ i, text: texts[i] ?? '' });
-  }
+  // Blank and "♪" (instrumental) lines are skipped.
+  const rows = useMemo(
+    () => lines.flatMap((l, i) => (/[\p{L}\p{N}]/u.test(l.text) ? [{ i, text: l.text.trim() }] : [])),
+    [lines],
+  );
+  // The top row: the line being sung, else the next one to come (before the first line, the top).
+  const found = rows.findIndex((r) => r.i >= active);
+  const top = found < 0 ? Math.max(0, rows.length - 1) : found;
+  const list = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = list.current;
+    const row = el?.children[top];
+    if (el && row instanceof HTMLElement) el.style.transform = `translateY(${-row.offsetTop}px)`;
+  }, [top, rows]);
   return (
-    <span className="block" aria-live="off">
-      {shown.map(({ i, text }) => (
-        <span
-          key={i}
-          className={cn(
-            'block line-clamp-2 text-sub font-bold transition-opacity duration-150 motion-reduce:transition-none',
-            i === active ? 'text-fg' : 'text-fg/45',
-          )}
-        >
-          {text}
-        </span>
-      ))}
+    <span className="block overflow-hidden" style={{ height: WINDOW_PX }} aria-hidden="true">
+      <span
+        ref={list}
+        className="relative block will-change-transform motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-[var(--ease-out)]"
+      >
+        {rows.map(({ i, text }) => (
+          <span
+            key={i}
+            className={cn(
+              'block origin-left line-clamp-2 text-sub font-bold text-fg transition-[opacity,transform] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+              LINE_LOOK[i === active ? 'active' : i < active ? 'past' : 'future'],
+            )}
+          >
+            {text}
+          </span>
+        ))}
+      </span>
     </span>
   );
 }

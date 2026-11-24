@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { usePlayerStore } from './store';
+import { resolveNext, usePlayerStore } from './store';
 import { isPassive, useConnect } from './connect';
 
 export type Rgb = readonly [number, number, number];
@@ -199,6 +199,11 @@ function applyColors(colors: ArtworkColors): void {
 }
 
 let started = false;
+let warmTimer: number | undefined;
+/** Wait before warming the next track's colours, so the image does not compete with the stream start. */
+const WARM_DELAY_MS = 2000;
+/** About the length of the skip carousel's slide (springs.swipe). */
+const APPLY_DELAY_MS = 400;
 
 /** Follow the current track's artwork and publish its colors as CSS variables on :root. */
 export function startColorWatcher(): void {
@@ -212,8 +217,18 @@ export function startColorWatcher(): void {
     lastUrl = url;
     if (!url) return applyColors(FALLBACK);
     void extractColors(url).then((c) => {
-      if (lastUrl === url) applyColors(c);
+      // Once the skip slide has settled: the :root variables restyle the whole page, and that work
+      // must not land in the slide's frames. The backdrop crossfade that follows hides the delay.
+      window.setTimeout(() => {
+        if (lastUrl === url) applyColors(c);
+      }, APPLY_DELAY_MS);
     });
+    // Warm the next track's colours once this one has started, so its change has them ready.
+    window.clearTimeout(warmTimer);
+    warmTimer = window.setTimeout(() => {
+      const next = resolveNext(usePlayerStore.getState(), false)?.current?.track.artworkUrl;
+      if (next) void extractColors(next);
+    }, WARM_DELAY_MS);
   };
   usePlayerStore.subscribe(sync);
   useConnect.subscribe(sync);
