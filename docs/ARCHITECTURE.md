@@ -25,7 +25,7 @@ parallel builders never edit the same file.
 | `schemas.py` | Pydantic response/request models (camelCase aliases) matching `types.ts` | single owner of the wire shapes |
 | `auth.py` | password hashing (argon2), sessions, `current_user` / `admin_user` deps, `/api/auth/*`, `/api/users`, `/api/admin/*` router | |
 | `youtube_service.py` | **only** module importing `ytmusicapi` / `yt_dlp`. search, artist, album, playlist, track, related, lyrics(ytmusic), stream URL resolve, video info (chapters, description), playlist import fetch | returns `schemas` objects; raises `ExtractionError` |
-| `musicbrainz.py` | **only** module calling MusicBrainz: 1 req/1.1 s gate, 503 backoff, `ExternalCache` (SQLite, 7 days) | artist mapping, mixtape release groups with release status, Wikidata id, tracklists |
+| `musicbrainz.py` | **only** module calling MusicBrainz: 1 req/1.1 s gate (user calls before background ones), 503 backoff, `ExternalCache` (SQLite, 7 days) | artist mapping, mixtape release groups with release status, Wikidata id, tracklists |
 | `spotify_catalog.py` | **only** module calling the Spotify Web API (client credentials, `market=US`, 429 backoff, `ExternalCache`) | official albums/tracks, ISRCs; skipped without credentials |
 | `itunes.py` | **only** module calling the Apple iTunes Search/Lookup API (token bucket, `ExternalCache`) | catalog fallback |
 | `catalog_merge.py` | catalog rows merged into YT album/artist pages; catalog-only album pages | rules unit tested |
@@ -33,6 +33,7 @@ parallel builders never edit the same file.
 | `wikipedia.py` | **only** module calling Wikipedia/Wikidata; runs only when `BOOTLEG_WIKI_CONTACT` is set; `ExternalCache` 7 days | mixtape titles from the artist's discography article (cross-reference for unofficial releases) |
 | `unofficial_match.py` | pure matching rules for unofficial tapes (full video, per track, official-title filter) | unit tested |
 | `unofficial.py` | list + lazy resolve of unofficial tapes (streaming → full video with tracklist → assembled) | routers/unofficial.py |
+| `unofficial_warm.py` | daily background warm-up of the unofficial shelf's sources for the top 50 saved / played / liked artists | main.py (lifespan) |
 | `overrides.py` | track overrides (corrected details, global): in-memory table, `apply_overrides` for any response model, stored-JSON patch for stats plus album artwork overrides and derived `custom:` album ids | `routers/track_overrides.py` serves GET/PUT/PATCH/DELETE, album/artwork suggestions, artwork upload |
 | `custom_albums.py` | custom albums: songs grouped by (primary artist, album name) from overrides; album page and artist shelf | `routers/catalog.py` (`/api/album/custom:…`, `ArtistPage.customAlbums`) |
 | `album_suggest.py`, `artwork_suggest.py` | Edit Details suggestions: album ranking + library query; artwork sources (cached catalogs, YT thumbnail URLs) and artwork URL validation | `routers/track_overrides.py` |

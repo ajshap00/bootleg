@@ -241,6 +241,20 @@ export interface Lyrics {
   source: 'lrclib' | 'lrcmux' | 'netease' | 'ytmusic' | 'genius' | 'azlyrics';
 }
 
+/** One person in a credits group, with what they did ("Main artist", "Additional Vocals"). */
+export interface Credit {
+  name: string;
+  roles: string[];
+}
+
+/** GET /api/credits: all lists empty when Genius has no confident match. */
+export interface SongCredits {
+  performers: Credit[];
+  writers: Credit[];
+  producers: Credit[];
+  url: string | null;
+}
+
 export interface MixtapeEntry {
   title: string;
   artist?: string | null;

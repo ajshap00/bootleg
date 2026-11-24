@@ -423,16 +423,30 @@ desktop browser User-Agent, 1 request / 0.5 s, 10 s per call, cached 7 days) and
 `BOOTLEG_WIKI_CONTACT` is set, Wikipedia/Wikidata (`backend/app/wikipedia.py`, the only module
 that calls them).
 - Process-wide gate at 1 request / 1.1 s, retry 503 with backoff, generic User-Agent
-  `Bootleg/1.0 ( self-hosted )` with no personal data.
+  `Bootleg/1.0 ( self-hosted )` with no personal data. Background work (warm-up, refreshes,
+  genres) waits until no user call is queued or was made in the last 3 s.
 - Persistent cache in SQLite table `ExternalCache(key, value_json, fetched_at)`. TTL 7 days,
   empty results included.
 - Artist mapping: MusicBrainz artist search by name or alias (`artist:"X" OR alias:"X"`, cache key
   `mb:artist:v2:`). Accept only an exact normalized name match with score >= 90, and only when no
   other candidate also matches exactly at >= 90; with no name match, one exact alias match at >= 90
   ("Kanye West" is an alias of "Ye"). Ambiguous names return `[]`.
-- List: browse `release?artist=<mbid>&type=mixtape/street&inc=release-groups` (paged) and
-  group the releases by release group, keeping each release's status (Official, Promotion,
+- Artist lookup `artist/<mbid>?inc=url-rels+release-groups&type=mixtape/street` (cache
+  `mb:lookup:v1:<mbid>`): the Wikidata link and the artist's Mixtape/Street groups in one call.
+  MusicBrainz lists at most 25 groups there, so with 25 the groups come from the paged browse
+  `release-group?artist=<mbid>&type=mixtape/street` instead.
+- List: those groups, with statuses from browsing `release?artist=<mbid>&type=mixtape/street&inc=release-groups`
+  (paged), grouped by release group, keeping each release's status (Official, Promotion,
   Withdrawn, Bootleg, or none). Cache key `mb:mixtapes:v2:<mbid>`.
+- Sources row `unofficial:sources:v1:<artist>` (MusicBrainz groups, Genius projects, Wikipedia
+  lists; stored only when no source failed): served for 7 days, then served stale while a
+  background refresh (every source fetched again) runs; a failed refresh is retried after 10 min.
+  The artist page (`GET /api/artist/{id}` without `prefetch`) starts the shelf's build, which
+  starts from the artist's name before the page is built; the shelf's request joins it.
+  `unofficial_warm.py` rebuilds the sources of the top 50 saved / most played / liked artists
+  once a day (first run 10 min after start) when missing or within a day of expiry.
+  Cold cost: 4 MusicBrainz calls (search, lookup, two release browses), 3 when no second source
+  lists any title, 5 when a corroborated promo EP is part of a numbered series.
 - Which groups are real (pure rules in `unofficial_match.py`):
   - With a Wikipedia mixtape list: keep a group only when its title matches a listed title
     and it is not Bootleg-only. Groups with no status are allowed (old tapes often lack one).
@@ -465,7 +479,9 @@ that calls them).
   Genius projects (#1, #2, #5). MusicBrainz's 13-track "Any Given Sunday" compilation is
   Bootleg-only and stays out.
   - MusicBrainz: `release?artist=<mbid>&type=ep|album&status=promotion|withdrawn&inc=release-groups`
-    plus `release-group?artist=<mbid>&type=ep` (cache `mb:extra:v1:<mbid>`). A group with a
+    (cache `mb:promo:v2:<mbid>`; skipped when the artist's Genius projects and Wikipedia list name
+    nothing) plus `release-group?artist=<mbid>&type=ep` (cache `mb:eps:v2:<mbid>`; only when a
+    promo group a second source names ends in a series number). A group with a
     Promotion/Withdrawn release is listed when a second source names the same title (strict match,
     no "(subtitle)" allowance): one of the artist's own Genius projects or the Wikipedia list.
     Promotion alone is not enough (Drake's fan-made `Drake "Drizzy" Rogers.` is a Promotion

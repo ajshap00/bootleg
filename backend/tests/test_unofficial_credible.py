@@ -253,9 +253,14 @@ def test_list_mixtapes_groups_from_group_browse_statuses_from_releases(cache_db)
     g2 = {"id": "g2", "title": "Fan Comp", "primary-type": "Album"}
     other = {"id": "g3", "title": "Someone Else's Remix Album", "primary-type": "Album"}
 
+    paths = []
+
     def handler(request):
-        if request.url.path == "/ws/2/release-group":
-            return httpx.Response(200, json={"release-group-count": 2, "release-groups": [g1, g2]})
+        paths.append(request.url.path)
+        if request.url.path == "/ws/2/artist/artist-1":  # the lookup lists the groups (fewer than 25)
+            assert request.url.params["inc"] == "url-rels+release-groups"
+            assert request.url.params["type"] == "mixtape/street"
+            return httpx.Response(200, json={"relations": [], "release-groups": [g1, g2]})
         assert request.url.path == "/ws/2/release"
         assert request.url.params["inc"] == "release-groups"
         return httpx.Response(200, json={"release-count": 4, "releases": [
@@ -268,6 +273,27 @@ def test_list_mixtapes_groups_from_group_browse_statuses_from_releases(cache_db)
          "statuses": ["Official", ""]},
         {"id": "g2", "title": "Fan Comp", "primary-type": "Album", "first-release-date": "", "statuses": ["Bootleg"]},
     ]
+    assert paths == ["/ws/2/artist/artist-1", "/ws/2/release"]  # no release-group browse
+    assert _run(handler, lambda c: mb.wikidata_id(c, "artist-1")) is None
+    assert len(paths) == 2  # the wikidata link came with the same (cached) lookup
+
+
+def test_list_mixtapes_browses_groups_when_the_lookup_may_be_cut(cache_db):
+    many = [{"id": f"g{i}", "title": f"Tape {i}", "primary-type": "Album"} for i in range(mb.LOOKUP_GROUPS_MAX)]
+    browsed = many + [{"id": "g99", "title": "Tape 99", "primary-type": "Album"}]
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        if request.url.path.startswith("/ws/2/artist/"):
+            return httpx.Response(200, json={"relations": [], "release-groups": many})
+        if request.url.path == "/ws/2/release-group":
+            return httpx.Response(200, json={"release-group-count": len(browsed), "release-groups": browsed})
+        return httpx.Response(200, json={"release-count": 0, "releases": []})
+
+    got = _run(handler, lambda c: mb.list_mixtapes(c, "artist-2"))
+    assert [g["id"] for g in got] == [g["id"] for g in browsed]
+    assert paths == ["/ws/2/artist/artist-2", "/ws/2/release-group", "/ws/2/release"]
 
 
 def test_wikidata_id_from_url_rels(cache_db):

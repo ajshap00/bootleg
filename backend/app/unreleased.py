@@ -405,7 +405,9 @@ async def fetch_artist_raw(browse_id: str) -> tuple[dict[str, Any], bool]:
     return await asyncio.shield(_raw_job(browse_id))
 
 
-async def _artist_raw(browse_id: str, seconds: float) -> tuple[dict[str, Any], bool]:
+async def artist_raw(browse_id: str, seconds: float) -> tuple[dict[str, Any], bool]:
+    """`(raw artist page, is_channel)` from the last lookup while fresh, else joining or starting
+    one (shared with the artist page build). Raises ExtractionError, also after `seconds`."""
     hit = _raw_cache.get(browse_id)
     if hit and hit[0] > time.monotonic():
         return hit[1]
@@ -428,10 +430,10 @@ async def artist_unreleased(browse_id: str) -> tuple[list[s.Track], bool]:
 async def _artist_unreleased(browse_id: str) -> tuple[list[s.Track], bool]:
     started = time.monotonic()
     try:
-        raw, is_channel = await _artist_raw(browse_id, ARTIST_SECONDS)
+        raw, is_channel = await artist_raw(browse_id, ARTIST_SECONDS)
     except yt.ExtractionError:  # YT Music hiccups now and then: one retry within the budget
         try:
-            raw, is_channel = await _artist_raw(browse_id, max(1.0, ARTIST_SECONDS - (time.monotonic() - started)))
+            raw, is_channel = await artist_raw(browse_id, max(1.0, ARTIST_SECONDS - (time.monotonic() - started)))
         except yt.ExtractionError as exc:
             log.info("unreleased: artist %s lookup failed: %s", browse_id, exc.message)
             return [], True

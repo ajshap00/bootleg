@@ -50,6 +50,8 @@ lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
 LYRICS_MISS_TTL = 600  # a miss may be a provider hiccup, so retry sooner
 # The artist page starts the Unreleased shelf's lookup in the background (tests turn this off).
 PREWARM_UNRELEASED = True
+# ... and the unofficial (mixtapes) shelf's build, shared with the shelf's own request.
+PREWARM_UNOFFICIAL = True
 # Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
 # slower lookup keeps running in the background (filling its caches) and the page is cached briefly.
 # A complete-looking album (YT lists every track it counts) waits only ALBUM_CATALOG_WAIT.
@@ -244,9 +246,10 @@ async def _build_artist_page(browse_id: str) -> s.ArtistPage:
 
 
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
-async def artist(browse_id: str, prefetch: bool = False) -> s.ArtistPage:
+async def artist(browse_id: str, request: Request, prefetch: bool = False) -> s.ArtistPage:
     """`prefetch`: a card scrolled into view or was hovered; the page is built and cached, but the
-    Unreleased shelf (five searches) is only started for a page someone opens."""
+    Unreleased shelf (five searches) and the unofficial shelf are only started for a page someone
+    opens."""
     if browse_id.startswith(spc.PREFIX):
         # A Spotify artist from search: the YT artist page of that name (never a Spotify-only page).
         yt_id = await ss.youtube_artist_id(browse_id) if spc.parse_id(browse_id) else None
@@ -255,6 +258,7 @@ async def artist(browse_id: str, prefetch: bool = False) -> s.ArtistPage:
         browse_id = yt_id
     if not prefetch:
         _prewarm_unreleased(browse_id)
+        _prewarm_unofficial(browse_id, request)
     return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id)))
 
 
@@ -263,6 +267,14 @@ def _prewarm_unreleased(browse_id: str) -> None:
     Its artist lookup joins the page's (one YT call) and its run is shared with the shelf's request."""
     if PREWARM_UNRELEASED and unreleased_cache.get(browse_id) is None:
         _in_background(_task(_unreleased_results(browse_id)))
+
+
+def _prewarm_unofficial(browse_id: str, request: Request) -> None:
+    """Start the unofficial shelf's build alongside the artist page; the shelf's request joins it."""
+    if PREWARM_UNOFFICIAL:
+        from . import unofficial as unofficial_router  # it imports this module
+
+        _in_background(_task(unofficial_router.shelf(request.app.state.http, browse_id)))
 
 
 async def _with_custom_albums(page: s.ArtistPage) -> s.ArtistPage:

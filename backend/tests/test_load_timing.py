@@ -50,7 +50,7 @@ def test_unreleased_lookup_joins_the_artist_page_lookup(monkeypatch):
     async def run():
         page = asyncio.ensure_future(catalog.artist_page("UCjoin"))
         await asyncio.sleep(0.05)  # the artist page's lookup is running
-        raw = await unreleased._artist_raw("UCjoin", 2.0)
+        raw = await unreleased.artist_raw("UCjoin", 2.0)
         await page
         return raw
 
@@ -71,9 +71,9 @@ def test_artist_page_prewarms_the_unreleased_shelf(client, monkeypatch):
     monkeypatch.setattr(unreleased, "artist_unreleased", shelf)
 
     async def run():
-        await catalog.artist("UCwarm", prefetch=True)
+        await catalog.artist("UCwarm", None, prefetch=True)
         assert runs == []  # a prefetch builds the page only
-        await catalog.artist("UCwarm")
+        await catalog.artist("UCwarm", None)
         for _ in range(20):
             await asyncio.sleep(0.01)
             if catalog.unreleased_cache.get("UCwarm") is not None:

@@ -184,6 +184,19 @@ class Lyrics(Camel):
     source: Literal["lrclib", "lrcmux", "netease", "ytmusic", "genius", "azlyrics"]
 
 
+class Credit(Camel):
+    name: str
+    roles: list[str] = []
+
+
+class SongCredits(Camel):
+    """GET /api/credits: empty lists when no confident Genius match exists."""
+    performers: list[Credit] = []
+    writers: list[Credit] = []
+    producers: list[Credit] = []
+    url: str | None = None  # the Genius song page the credits came from
+
+
 class MixtapeEntry(Camel):
     title: str
     artist: str | None = None

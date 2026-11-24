@@ -281,6 +281,14 @@ def _series_stem(title: str | None) -> str | None:
     return stem if stem != key and len(stem) >= 4 else None
 
 
+def needs_eps(promo: list[dict[str, Any]], corroborating_titles: list[str]) -> bool:
+    """Whether `extra_releases` could keep a series sibling: some promo group a second source lists
+    has a series stem. Decided without the official titles (a superset), so skipping the EP browse
+    when False never changes the result."""
+    return any(_series_stem(g.get("title")) and any(same_title(g.get("title"), c) for c in corroborating_titles)
+               for g in promo)
+
+
 def extra_releases(
     extra: list[dict[str, Any]],
     corroborating_titles: list[str],

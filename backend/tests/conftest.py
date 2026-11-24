@@ -161,8 +161,10 @@ def _no_background_prewarms(monkeypatch):
     from app.routers import catalog, imports
 
     monkeypatch.setattr(catalog, "PREWARM_UNRELEASED", False)
+    monkeypatch.setattr(catalog, "PREWARM_UNOFFICIAL", False)
     monkeypatch.setattr(imports, "PREPARE_ON_RESOLVE", False)
     catalog.track_cache.clear()
     catalog.related_cache.clear()
     unofficial._mb_failed.clear()
+    unofficial._refresh_after.clear()
     unreleased._raw_jobs.clear()

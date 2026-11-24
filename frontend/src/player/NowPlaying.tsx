@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue } from 'motion/react';
-import type { PanInfo } from 'motion/react';
+import type { MotionValue, PanInfo } from 'motion/react';
 import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { durations, easings } from '../design/tokens';
 import { Artwork } from '../ui/Artwork';
@@ -10,6 +10,7 @@ import { LabelChip } from '../ui/LabelChip';
 import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { Sheet } from '../ui/Sheet';
+import { cn } from '../ui/cn';
 import { useModalLayer } from '../ui/useModalLayer';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
@@ -18,6 +19,7 @@ import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
 import { NextButton, PlayPauseButton, PlayerToggle, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
+import { NowPlayingCards } from './NowPlayingCards';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
 import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
@@ -82,16 +84,34 @@ function Overlay() {
   // Focus the sheet itself, not its Close button: Space and Enter then play/pause instead of closing.
   useModalLayer(root, useIsPresent(), () => setOpen(false), { focus: 'container' });
 
+  // No bottom constraint, so release never starts a snap-back: a dismiss hands the
+  // finger's velocity straight to the exit spring, a cancel springs home from it.
+  const release = (offset: number, velocity: number) => {
+    if (offset > DISMISS_OFFSET || velocity > DISMISS_VELOCITY) setOpen(false);
+    else animate(y, 0, reduce ? fadeFast : { ...springs.sheet, velocity });
+  };
+  const onDragEnd = (_: PointerEvent, info: PanInfo) => release(info.offset.y, info.velocity.y);
+
+  // The art view scrolls down to the cards; the queue and lyrics views own their scrolling, so the
+  // page goes back to the top (before paint) whenever the view changes.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (view !== 'art') scroller.current?.scrollTo({ top: 0 });
+  }, [view]);
+  useTouchDismiss(scroller, y, release);
+
   if (!track) return null;
 
   const close = () => setOpen(false);
-  // No bottom constraint, so release never starts a snap-back: a dismiss hands the
-  // finger's velocity straight to the exit spring, a cancel springs home from it.
-  const onDragEnd = (_: PointerEvent, info: PanInfo) => {
-    if (info.offset.y > DISMISS_OFFSET || info.velocity.y > DISMISS_VELOCITY) close();
-    else animate(y, 0, reduce ? fadeFast : { ...springs.sheet, velocity: info.velocity.y });
-  };
   const startDrag = (e: React.PointerEvent) => controls.start(e);
+  // Touch on the artwork goes through useTouchDismiss instead: there a swipe up scrolls to the cards.
+  const startMouseDrag = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch' && (scroller.current?.scrollTop ?? 0) <= 0) controls.start(e);
+  };
+  const openLyrics = () => {
+    scroller.current?.scrollTo({ top: 0 });
+    toggleView('lyrics');
+  };
 
 
   return (
@@ -129,14 +149,22 @@ function Overlay() {
           <span className="size-11" />
         </div>
 
+        {/* The first screen is exactly what fits (art or panel, then the controls); in the art view
+            the lyrics, artist and credits cards follow below the fold. */}
+        <div
+          ref={scroller}
+          className={cn('-mx-6 min-h-0 flex-1 px-6 [scrollbar-width:none]', view === 'art' ? 'overflow-y-auto overscroll-y-contain [mask-image:linear-gradient(to_bottom,transparent,black_24px)]' : 'overflow-hidden')}
+        >
+        <div className="relative flex h-full flex-col">
         {/* Art and the queue/lyrics panel swap with a crossfade and a short rise (no artwork morph). */}
         <AnimatePresence mode="popLayout" initial={false}>
         {view === 'art' ? (
           <motion.div
             key="art"
             className="flex min-h-0 flex-1 items-center justify-center py-4"
-            onPointerDown={startDrag}
-            style={{ touchAction: 'none' }}
+            data-np-drag=""
+            onPointerDown={startMouseDrag}
+            style={{ touchAction: 'pan-y' }}
             initial={{ opacity: 0, scale: reduce ? 1 : 0.94 }}
             animate={{ opacity: 1, scale: 1, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ opacity: 0, scale: reduce ? 1 : 0.96, transition: fadeFast }}
@@ -233,6 +261,9 @@ function Overlay() {
             </div>
           </div>
         </motion.div>
+        </div>
+        {view === 'art' && <NowPlayingCards track={track} onOpenLyrics={openLyrics} inOverlay className="pb-6" />}
+        </div>
       </div>
       <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title={track.title}>
         <ul className="px-2 pb-4">
@@ -264,4 +295,63 @@ function Overlay() {
       </Sheet>
     </motion.div>
   );
+}
+
+/**
+ * Touch swipe-down on the artwork dismisses, but only from the top of the page: a swipe up (or any
+ * swipe once scrolled) is left to native scrolling. The direction is settled on the first move,
+ * the only one whose default can still be prevented, and from then on the finger drives `y`.
+ */
+function useTouchDismiss(
+  scroller: React.RefObject<HTMLDivElement | null>,
+  y: MotionValue<number>,
+  release: (offset: number, velocity: number) => void,
+) {
+  const releaseRef = useRef(release);
+  useLayoutEffect(() => {
+    releaseRef.current = release;
+  });
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let start: { x: number; y: number } | null = null;
+    let dragging = false;
+    const onStart = (e: TouchEvent) => {
+      if (dragging) return; // a second finger mid-drag must not strand the sheet half-down
+      const t = e.touches[0];
+      const onArt = e.target instanceof Element && e.target.closest('[data-np-drag]');
+      start = e.touches.length === 1 && t && onArt && el.scrollTop <= 0 ? { x: t.clientX, y: t.clientY } : null;
+      dragging = false;
+    };
+    const onMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!start || !t) return;
+      const dy = t.clientY - start.y;
+      if (!dragging) {
+        const dx = t.clientX - start.x;
+        if (dy <= 0 || Math.abs(dx) > dy || !e.cancelable) {
+          start = null;
+          return;
+        }
+        dragging = true;
+      }
+      e.preventDefault();
+      y.set(Math.max(0, dy));
+    };
+    const onEnd = () => {
+      if (dragging) releaseRef.current(y.get(), y.getVelocity());
+      start = null;
+      dragging = false;
+    };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [scroller, y]);
 }

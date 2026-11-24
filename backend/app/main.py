@@ -14,12 +14,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import attribution, auth, explicit_backfill, genres, overrides, spotify_enrich, spotify_history, stream
+from . import attribution, auth, explicit_backfill, genres, overrides, spotify_enrich, spotify_history, stream, unofficial_warm
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import artist_images, catalog, connect, history, home, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
+from .routers import artist_images, catalog, connect, credits, history, home, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -122,12 +122,15 @@ async def lifespan(app: FastAPI):
     # Tracks saved before the explicit flag existed read back as not explicit; low priority.
     explicit = asyncio.create_task(explicit_backfill.backfill())
     reaper = asyncio.create_task(track_overrides.reap_uploads_forever())  # unsaved artwork uploads
+    # The mixtapes shelf's sources for the most played / liked / saved artists; daily, low priority.
+    unofficial_warmup = asyncio.create_task(unofficial_warm.run_forever(app.state.http))
     try:
         yield
     finally:
         backfill.cancel()
         explicit.cancel()
         reaper.cancel()
+        unofficial_warmup.cancel()
         spotify_history.cancel_credits()
         spotify_enrich.cancel_enrich()
         genres.cancel()
@@ -178,7 +181,7 @@ def create_app() -> FastAPI:
     app.add_middleware(BodyLimit)  # outermost: refuses before anything reads the body
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, home.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
-              track_overrides.router, artist_images.router,
+              track_overrides.router, artist_images.router, credits.router,
               connect.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():

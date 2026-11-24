@@ -94,23 +94,24 @@ def _queue() -> asyncio.Queue[str]:
 
 async def _work(queue: asyncio.Queue[str], names: dict[str, str]) -> None:
     global _lookups
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
-        while not queue.empty():
-            key = queue.get_nowait()
-            name = names.pop(key, key)
-            try:
-                if _lookups >= MAX_LOOKUPS:
-                    continue
-                _lookups += 1
-                genres = await _lookup(client, name)
-                await run_db(write_cache, cache_key(name), {"v": genres})
-            except mb.MusicBrainzError as exc:
-                log.warning("genre lookup for %r failed: %s", name, exc)
-                await asyncio.sleep(ERROR_PAUSE)
-            except Exception as exc:  # noqa: BLE001 - best effort, never kill the worker
-                log.warning("genre lookup for %r failed: %s", name, exc)
-            finally:
-                _pending.discard(key)
+    with mb.background():  # user requests (artist pages) go first
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
+            while not queue.empty():
+                key = queue.get_nowait()
+                name = names.pop(key, key)
+                try:
+                    if _lookups >= MAX_LOOKUPS:
+                        continue
+                    _lookups += 1
+                    genres = await _lookup(client, name)
+                    await run_db(write_cache, cache_key(name), {"v": genres})
+                except mb.MusicBrainzError as exc:
+                    log.warning("genre lookup for %r failed: %s", name, exc)
+                    await asyncio.sleep(ERROR_PAUSE)
+                except Exception as exc:  # noqa: BLE001 - best effort, never kill the worker
+                    log.warning("genre lookup for %r failed: %s", name, exc)
+                finally:
+                    _pending.discard(key)
 
 
 def schedule(names: list[str]) -> set[str]:

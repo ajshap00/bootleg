@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session
 
-from .db import get_engine
+from .db import get_engine, run_db
 from .models import ExternalCache, utcnow
+
+# Keys rewritten in the current refresh (`refreshing`); None outside one.
+_refreshed: ContextVar[set[str] | None] = ContextVar("external_cache_refreshed", default=None)
 
 
 def read_cache(key: str, ttl: timedelta) -> Any | None:
@@ -22,6 +28,42 @@ def read_cache(key: str, ttl: timedelta) -> Any | None:
         if datetime.now(timezone.utc) - fetched > ttl:
             return None
         return json.loads(row.value_json)
+
+
+def read_with_age(key: str) -> tuple[Any, timedelta] | None:
+    """(stored value, its age) whatever the age, or None when missing."""
+    with Session(get_engine()) as session:
+        row = session.get(ExternalCache, key)
+        if row is None:
+            return None
+        fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+        return json.loads(row.value_json), datetime.now(timezone.utc) - fetched
+
+
+@contextmanager
+def refreshing() -> Iterator[None]:
+    """Inside (and in tasks started inside), `aread` misses every key not yet rewritten here, so a
+    rebuild fetches each source once again instead of re-reading rows that are about to expire."""
+    token = _refreshed.set(set())
+    try:
+        yield
+    finally:
+        _refreshed.reset(token)
+
+
+async def aread(key: str, ttl: timedelta) -> Any | None:
+    """`read_cache` from async code, honouring `refreshing`."""
+    done = _refreshed.get()
+    if done is not None and key not in done:
+        return None
+    return await run_db(read_cache, key, ttl)
+
+
+async def awrite(key: str, value: Any) -> None:
+    """`write_cache` from async code; inside `refreshing` the key reads normally again."""
+    await run_db(write_cache, key, value)
+    if (done := _refreshed.get()) is not None:
+        done.add(key)
 
 
 def _upsert(session: Session, rows: list[dict[str, Any]]) -> None:

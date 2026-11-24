@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from urllib.parse import quote
 
 import httpx
 
 from . import attribution
+from . import external_cache
 from . import genius
 from . import musicbrainz as mb
 from . import schemas as s
@@ -39,42 +43,52 @@ def artwork(rgid: str) -> str:
 MB_FAILURE_TTL = 60.0  # a failed MusicBrainz list is not retried (~10 s of backoff) for a minute
 _mb_failed: BoundedDict[str, float] = BoundedDict(256)  # artist key -> retry after (monotonic)
 
+# An artist's sources (MusicBrainz groups, Genius projects, Wikipedia lists) are stored as one row,
+# served while fresh, served stale while a background refresh runs, and rebuilt by the warm-up
+# shortly before they expire. Only the per-page parts (official titles, the streaming check) run
+# per request.
+SOURCES_CACHE_VERSION = 1
+SOURCES_TTL = mb.TTL
+WARM_REFRESH_AGE = SOURCES_TTL - timedelta(days=1)
+REFRESH_RETRY = 600.0  # a stale row whose refresh failed (or came back partial) is served this long first
+_sources_jobs: dict[str, asyncio.Task[dict | None]] = {}
+_refresh_after: BoundedDict[str, float] = BoundedDict(256)  # artist key -> next refresh try (monotonic)
+
 
 async def list_releases(
-    client: httpx.AsyncClient, artist_name: str, official_titles: list[str]
+    client: httpx.AsyncClient, artist_name: str, official_titles: list[str] | Awaitable[list[str]]
 ) -> list[s.UnofficialRelease]:
-    """MusicBrainz calls stay serialized (its rate gate); Genius starts at once and Wikipedia as
-    soon as the MusicBrainz artist is known, alongside the remaining MusicBrainz browses."""
+    """`official_titles` may be awaitable: the sources lookup starts at once and the titles are only
+    needed after it. MusicBrainz calls stay serialized (its rate gate); Genius starts at once and
+    Wikipedia as soon as the MusicBrainz artist is known, alongside the remaining browses."""
     failed_key = _key(artist_name)
-    if _mb_failed.get(failed_key, 0.0) > time.monotonic():
-        return []
-    side: list[asyncio.Future] = []
-    projects_task = asyncio.ensure_future(_genius_projects(client, artist_name))
-    side.append(projects_task)
+    official_later = official_titles if inspect.isawaitable(official_titles) else None
+    official: list[str] = [] if official_later is not None else list(official_titles)  # type: ignore[arg-type]
     try:
+        if _mb_failed.get(failed_key, 0.0) > time.monotonic():
+            return []
         try:
-            mbid = await mb.find_artist(client, artist_name)
-            if not mbid:
-                return []
-            wiki_task = asyncio.ensure_future(_wiki_titles(client, artist_name, mbid))
-            extra_task = asyncio.ensure_future(_extra_groups(client, mbid))
-            side += [wiki_task, extra_task]
-            groups = await mb.list_mixtapes(client, mbid)
+            src = await sources(client, artist_name)
         except mb.MusicBrainzError as exc:
             log.warning("unofficial list for %r failed: %s", artist_name, exc)
             _mb_failed[failed_key] = time.monotonic() + MB_FAILURE_TTL
             return []
-        wiki_titles, free_titles = await wiki_task
-        kept = um.filter_release_groups(groups, official_titles, wiki_titles)
-        extra, projects = await asyncio.gather(extra_task, projects_task)
+        if src is None:
+            return []
+        if official_later is not None:
+            later, official_later = official_later, None
+            official = await later
     finally:
-        for task in side:
-            task.cancel()  # no-op for finished ones; an early return drops the rest
+        if official_later is not None:
+            _drop(official_later)
+    groups, extra, projects = src["groups"], src["extra"], src["projects"]
+    wiki_titles, free_titles = src["wiki"], src["free"]
+    kept = um.filter_release_groups(groups, official, wiki_titles)
     own_projects = [p["title"] for p in projects if um.norm(p.get("artist")) == um.norm(artist_name)]
-    extras = um.extra_releases(extra, own_projects + (wiki_titles or []), official_titles, [g["title"] for g in kept])
+    extras = um.extra_releases(extra, own_projects + (wiki_titles or []), official, [g["title"] for g in kept])
     # Any MusicBrainz group title (even a dropped one) is not offered again from Genius.
     listed = [g["title"] for g in kept + extras] + [g["title"] for g in groups]
-    genius_extras = um.genius_only(projects, artist_name, free_titles, official_titles, listed)
+    genius_extras = um.genius_only(projects, artist_name, free_titles, official, listed)
     # The artist page's album list is sometimes cut short (YT Music errors), so the new kinds of
     # projects are also checked against a YT Music album search before they are listed.
     on_streaming = await _on_streaming(artist_name, [g["title"] for g in extras] + [p["title"] for p in genius_extras])
@@ -92,7 +106,103 @@ async def list_releases(
     return sorted(out, key=lambda r: not r.year)
 
 
+def _drop(awaitable: Awaitable) -> None:
+    """An awaitable nobody will await: a coroutine is closed, a task's outcome is retrieved."""
+    if inspect.iscoroutine(awaitable):
+        awaitable.close()
+    elif isinstance(awaitable, asyncio.Future):
+        awaitable.add_done_callback(lambda f: f.cancelled() or f.exception())
+
+
+def _sources_key(artist_name: str) -> str:
+    return f"unofficial:sources:v{SOURCES_CACHE_VERSION}:{_key(artist_name)}"
+
+
+async def sources(client: httpx.AsyncClient, artist_name: str) -> dict | None:
+    """The artist's sources ({mbid, groups, extra, wiki, free, projects}; None when MusicBrainz
+    has no such artist). A stored row past SOURCES_TTL is served as is while a background refresh
+    runs. Raises MusicBrainzError when there is no row and MusicBrainz fails."""
+    hit = await run_db(external_cache.read_with_age, _sources_key(artist_name))
+    if hit is not None:
+        value, age = hit
+        if age > SOURCES_TTL and _refresh_after.get(_key(artist_name), 0.0) <= time.monotonic():
+            _refresh_after[_key(artist_name)] = time.monotonic() + REFRESH_RETRY
+            _sources_job(client, artist_name, background=True, bypass=True)
+        return value["v"]
+    return await asyncio.shield(_sources_job(client, artist_name, background=False, bypass=False))
+
+
+async def warm(client: httpx.AsyncClient, artist_name: str) -> bool:
+    """Rebuild the artist's sources when missing or due to expire within a day, at background
+    priority; True when it did. Raises MusicBrainzError."""
+    hit = await run_db(external_cache.read_with_age, _sources_key(artist_name))
+    if hit is not None and hit[1] <= WARM_REFRESH_AGE:
+        return False
+    # A missing row is built from whatever component rows are still fresh.
+    await asyncio.shield(_sources_job(client, artist_name, background=True, bypass=hit is not None))
+    return True
+
+
+def _sources_job(
+    client: httpx.AsyncClient, artist_name: str, *, background: bool, bypass: bool
+) -> asyncio.Task[dict | None]:
+    """The running sources build for this artist, started when none is (one per artist)."""
+    key = _key(artist_name)
+    task = _sources_jobs.get(key)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():  # tests run several loops
+        task = asyncio.create_task(_build_sources(client, artist_name, background, bypass))
+        _sources_jobs[key] = task
+        task.add_done_callback(lambda t: _sources_jobs.pop(key) if _sources_jobs.get(key) is t else None)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # waiters still get the error
+    return task
+
+
+async def _build_sources(client: httpx.AsyncClient, artist_name: str, background: bool, bypass: bool) -> dict | None:
+    """`background`: at background MusicBrainz priority (nobody waits on it). `bypass`: every
+    source is fetched again (replacing a row: its component rows are about as old)."""
+    with contextlib.ExitStack() as stack:
+        if background:
+            stack.enter_context(mb.background())
+        if bypass:
+            stack.enter_context(external_cache.refreshing())
+        try:
+            return await _fetch_sources(client, artist_name)
+        except mb.MusicBrainzError as exc:
+            if background:  # a request logs its own failure
+                log.warning("unofficial sources refresh for %r failed: %s", artist_name, exc)
+            raise
+
+
+async def _fetch_sources(client: httpx.AsyncClient, artist_name: str) -> dict | None:
+    projects_task = asyncio.ensure_future(_genius_projects(client, artist_name))
+    wiki_task: asyncio.Future | None = None
+    try:
+        mbid = await mb.find_artist(client, artist_name)
+        if mbid:
+            await mb.artist_lookup(client, mbid)  # Wikipedia needs its wikidata link; the groups come with it
+            wiki_task = asyncio.ensure_future(_wiki_titles(client, artist_name, mbid))
+            groups = await mb.list_mixtapes(client, mbid)
+            (wiki_titles, free_titles), wiki_ok = await wiki_task
+            projects, genius_ok = await projects_task
+            own = [p["title"] for p in projects if um.norm(p.get("artist")) == um.norm(artist_name)]
+            extra, extra_ok = await _extra_groups(client, mbid, own + (wiki_titles or []))
+    finally:
+        for task in (projects_task, wiki_task):
+            if task is not None:
+                task.cancel()  # no-op for finished ones; a failure or early return drops the rest
+    if not mbid:
+        found = None
+    else:
+        found = {"mbid": mbid, "groups": groups, "extra": extra, "wiki": wiki_titles, "free": free_titles,
+                 "projects": projects}
+        if not (wiki_ok and genius_ok and extra_ok):  # a hiccup must not pin a partial list for 7 days
+            return found
+    await external_cache.awrite(_sources_key(artist_name), {"v": found})
+    return found
+
+
 STREAMING_CHECK_SECONDS = 6.0
+_streaming_refresh: set[str] = set()  # stale streaming-check keys being searched again
 
 
 def _key(text: str) -> str:
@@ -102,12 +212,20 @@ def _key(text: str) -> str:
 
 
 async def _on_streaming(artist: str, titles: list[str]) -> set[str]:
-    """Titles a YT Music album search finds as the artist's album. Answers cached 7 days; a failed
-    or slow search keeps the title (resolving it still finds the album) and is not cached."""
+    """Titles a YT Music album search finds as the artist's album. Answers cached 7 days (an older
+    answer is served while it is checked again); a failed or slow search keeps the title (resolving
+    it still finds the album) and is not cached."""
     async def one(title: str) -> bool:
         key = f"unofficial:streaming:v1:{_key(artist)}:{_key(title)}"
-        if (hit := await run_db(mb.read_cache, key)) is not None:
-            return bool(hit["v"])
+        if (hit := await run_db(external_cache.read_with_age, key)) is not None:
+            if hit[1] > mb.TTL and key not in _streaming_refresh:  # stale: served, checked again behind it
+                _streaming_refresh.add(key)
+                task = asyncio.create_task(search(title, key))
+                task.add_done_callback(lambda t: (_streaming_refresh.discard(key), t.cancelled() or t.exception()))
+            return bool(hit[0]["v"])
+        return await search(title, key)
+
+    async def search(title: str, key: str) -> bool:
         try:
             albums = await asyncio.wait_for(yt.search_albums(f"{artist} {title}"), STREAMING_CHECK_SECONDS)
         except (yt.ExtractionError, TimeoutError) as exc:
@@ -121,32 +239,43 @@ async def _on_streaming(artist: str, titles: list[str]) -> set[str]:
     return {t for t, f in zip(titles, flags) if f}
 
 
-async def _extra_groups(client: httpx.AsyncClient, mbid: str) -> list[dict]:
+async def _extra_groups(client: httpx.AsyncClient, mbid: str, corroborating: list[str]) -> tuple[list[dict], bool]:
+    """(EP/album groups outside Mixtape/Street for `um.extra_releases`, ok). A promo group counts
+    only when a second source lists its title, so with none the browses are skipped; the EP browse
+    only serves a corroborated promo part of a numbered series."""
+    if not corroborating:
+        return [], True
     try:
-        return await mb.list_extra_groups(client, mbid)
+        promo = await mb.list_promo_groups(client, mbid)
+        if not um.needs_eps(promo, corroborating):
+            return promo, True
+        ids = {g["id"] for g in promo}
+        return [*promo, *(g for g in await mb.list_ep_groups(client, mbid) if g["id"] not in ids)], True
     except mb.MusicBrainzError as exc:
         log.warning("MusicBrainz EP/promo groups for %s failed: %s", mbid, exc)
-        return []
+        return [], False
 
 
-async def _genius_projects(client: httpx.AsyncClient, artist_name: str) -> list[dict]:
+async def _genius_projects(client: httpx.AsyncClient, artist_name: str) -> tuple[list[dict], bool]:
     try:
-        return await genius.artist_projects(client, artist_name)
+        return await genius.artist_projects(client, artist_name), True
     except genius.GeniusError as exc:
         log.warning("Genius projects for %r failed: %s", artist_name, exc)
-        return []
+        return [], False
 
 
-async def _wiki_titles(client: httpx.AsyncClient, artist_name: str, mbid: str) -> tuple[list[str] | None, list[str]]:
-    """(Wikipedia mixtape titles or None, free/promo titles); (None, []) when off or failing."""
+async def _wiki_titles(
+    client: httpx.AsyncClient, artist_name: str, mbid: str
+) -> tuple[tuple[list[str] | None, list[str]], bool]:
+    """((Wikipedia mixtape titles or None, free/promo titles), ok); (None, []) when off or failing."""
     if not wikipedia.enabled():
-        return None, []
+        return (None, []), True
     try:
         qid = await mb.wikidata_id(client, mbid)
-        return await wikipedia.mixtape_list(client, qid), await wikipedia.free_list(client, qid)
+        return (await wikipedia.mixtape_list(client, qid), await wikipedia.free_list(client, qid)), True
     except (mb.MusicBrainzError, wikipedia.WikipediaError) as exc:  # fall back to MusicBrainz status alone
         log.warning("Wikipedia mixtape list for %r failed: %s", artist_name, exc)
-        return None, []
+        return (None, []), False
 
 
 class ReleaseNotFound(Exception):

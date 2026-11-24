@@ -14,6 +14,7 @@ import type {
   PlaylistSummary,
   SearchResults,
   Share,
+  SongCredits,
   SoundCloudResults,
   Track,
   UnofficialRelease,
@@ -47,6 +48,7 @@ export const qk = {
   track: (videoId: string) => ['track', videoId] as const,
   related: (videoId: string) => ['related', videoId] as const,
   lyrics: (p: LyricsParams) => ['lyrics', p.videoId, p.title, p.artist, Math.round(p.duration)] as const,
+  credits: (title: string, artist: string) => ['credits', title, artist] as const,
   likeIds: ['library', 'like-ids'] as const,
   likes: ['library', 'likes'] as const,
   savedAlbums: ['library', 'albums'] as const,
@@ -177,11 +179,6 @@ export function useArtistImages(ids: readonly string[]) {
   });
 }
 
-/** The artist page only if it is already cached (never fetches); follows the cache as it fills. */
-export function useCachedArtist(id: string | null | undefined) {
-  return useQuery({ queryKey: qk.artist(id ?? ''), queryFn: () => fetchers.artist(id as string), enabled: false });
-}
-
 export function useArtist(id: string | undefined) {
   return useQuery({
     queryKey: qk.artist(id ?? ''),
@@ -288,6 +285,36 @@ export function useLyrics(params: LyricsParams | null) {
     retry: false,
     placeholderData: keepPreviousData,
     staleTime: TEN_MIN,
+  });
+}
+
+/**
+ * The artist page for a card that is on screen (Now Playing). Fetched the way a prefetch is, so
+ * the server never starts the Unreleased shelf's searches just because a song is playing.
+ */
+export function useArtistForCard(id: string | null | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.artist(id ?? ''),
+    queryFn: () => api.get<ArtistPage>(`/api/artist/${enc(id as string)}`, { query: { prefetch: true } }),
+    enabled: !!id && enabled,
+    staleTime: TEN_MIN,
+  });
+}
+
+/** Song credits from Genius; empty lists when there is no confident match. Kept an hour. */
+export function useCredits(track: { title: string; artist: string; duration: number } | null, enabled: boolean) {
+  return useQuery({
+    queryKey: qk.credits(track?.title ?? '', track?.artist ?? ''),
+    queryFn: ({ signal }) => {
+      const t = track as NonNullable<typeof track>;
+      return api.get<SongCredits>('/api/credits', {
+        query: { title: t.title, artist: t.artist, duration: Math.round(t.duration) },
+        signal,
+      });
+    },
+    enabled: !!track?.title && !!track.artist && enabled,
+    retry: false,
+    staleTime: 60 * 60_000,
   });
 }
 

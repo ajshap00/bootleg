@@ -152,8 +152,14 @@ def _cole_sources(monkeypatch, *, genius_fails=False, free=(), streaming=()):
     async def mixtapes(client, mbid):
         return COLE_MIXTAPES
 
-    async def extra(client, mbid):
-        return COLE_EXTRA
+    async def lookup(client, mbid):
+        return {"wikidata": "Q204018", "groups": None}
+
+    async def promo(client, mbid):
+        return [g for g in COLE_EXTRA if g["promo"]]
+
+    async def eps(client, mbid):
+        return [g for g in COLE_EXTRA if not g["promo"]]
 
     async def qid(client, mbid):
         return "Q204018"
@@ -175,7 +181,9 @@ def _cole_sources(monkeypatch, *, genius_fails=False, free=(), streaming=()):
     monkeypatch.setattr(yt, "search_albums", albums)
     monkeypatch.setattr(mb, "find_artist", find_artist)
     monkeypatch.setattr(mb, "list_mixtapes", mixtapes)
-    monkeypatch.setattr(mb, "list_extra_groups", extra)
+    monkeypatch.setattr(mb, "artist_lookup", lookup)
+    monkeypatch.setattr(mb, "list_promo_groups", promo)
+    monkeypatch.setattr(mb, "list_ep_groups", eps)
     monkeypatch.setattr(mb, "wikidata_id", qid)
     monkeypatch.setattr(wp, "enabled", lambda: True)
     monkeypatch.setattr(wp, "mixtape_list", wiki)

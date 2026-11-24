@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 
 from . import external_cache
-from .db import run_db
 from .config import settings
 
 log = logging.getLogger("bootleg.wikipedia")
@@ -180,11 +179,11 @@ async def _cached_lists(client: httpx.AsyncClient, wikidata_id: str | None) -> d
     if not wikidata_id or not enabled():
         return {"v": None, "free": []}
     key = f"wiki:mixtapes:v{CACHE_VERSION}:{wikidata_id}"
-    hit = await run_db(external_cache.read_cache, key, TTL)
+    hit = await external_cache.aread(key, TTL)
     if hit is not None:
         return hit
     found = await _find_lists(client, wikidata_id)
-    await run_db(external_cache.write_cache, key, found)
+    await external_cache.awrite(key, found)
     return found
 
 

@@ -1,6 +1,4 @@
 import type { CSSProperties } from 'react';
-import { Link } from 'react-router';
-import { useCachedArtist } from '../api/queries';
 import type { Track } from '../api/types';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { TrackMenu } from '../features/tracks/TrackMenu';
@@ -17,6 +15,7 @@ import { queueActions, useDisplayTrack } from './connect';
 import { useQueueView } from './queueView';
 import { TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { useContextPlaylistRemoval } from './useContextPlaylistRemoval';
+import { NowPlayingCards } from './NowPlayingCards';
 
 const NEXT_UP_COUNT = 3;
 
@@ -38,7 +37,7 @@ export function NowPlayingWash() {
   );
 }
 
-/** Desktop right panel home view: the shown track (remote one while passive), what plays next, the artist. */
+/** Desktop right panel home view: the shown track (remote one while passive), what plays next, then the lyrics, artist and credits cards. */
 export function NowPlayingPanel() {
   const track = useDisplayTrack();
   return (
@@ -67,7 +66,7 @@ function NowPlayingBody({ track }: { track: Track }) {
         </div>
       </TrackMenu>
       <NextUpCard />
-      <ArtistCard track={track} />
+      <NowPlayingCards track={track} onOpenLyrics={() => useUiStore.getState().openRightPanel('lyrics')} />
     </div>
   );
 }
@@ -113,26 +112,5 @@ function NextUpCard() {
         </ul>
       )}
     </section>
-  );
-}
-
-/** Shown only when the artist page is already cached: no upstream fetch just for this card. */
-function ArtistCard({ track }: { track: Track }) {
-  const artist = useCachedArtist(track.artistId).data;
-  if (!artist || !track.artistId) return null;
-  const photo = artist.headerUrl ?? artist.artworkUrl;
-  return (
-    <Link
-      to={`/artist/${track.artistId}`}
-      aria-label={`Go to artist ${artist.name}`}
-      className="group overflow-hidden rounded-lg bg-white/[0.06] transition-colors hover:bg-white/10"
-    >
-      {photo && <Artwork src={photo} shape="none" aspect={16 / 9} className="w-full" />}
-      <div className="p-3">
-        <p className="text-micro font-semibold tracking-wide text-fg-2 uppercase">About the artist</p>
-        <p className="mt-0.5 truncate text-sub font-bold text-fg group-hover:underline">{artist.name}</p>
-        {artist.subscribers && <p className="text-caption text-fg-2">{artist.subscribers} subscribers</p>}
-      </div>
-    </Link>
   );
 }
