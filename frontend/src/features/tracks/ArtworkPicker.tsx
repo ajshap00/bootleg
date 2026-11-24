@@ -5,8 +5,10 @@ import { Artwork } from '../../ui/Artwork';
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icons';
 import { Skeleton } from '../../ui/Skeleton';
+import { Pressable } from '../../ui/Pressable';
 import { toast } from '../../ui/toast';
-import { artworkKey, fetchArtworkSuggestions, uploadArtwork } from './editDetails';
+import { useDebounced } from '../search/useDebounced';
+import { artworkKey, fetchArtworkSearch, fetchArtworkSuggestions, uploadArtwork } from './editDetails';
 import type { ArtworkTarget } from './editDetails';
 
 const SOURCE_LABEL: Record<ArtworkSuggestion['source'], string> = {
@@ -35,13 +37,22 @@ export function ArtworkPicker({
     staleTime: 5 * 60_000,
     enabled: expanded,
   });
+  const [text, setText] = useState('');
+  const term = useDebounced(text.trim(), 350);
+  const searching = term.length >= 2 && text.trim().length >= 2;
+  const found = useQuery({
+    queryKey: ['artwork-search', term],
+    queryFn: () => fetchArtworkSearch(term),
+    staleTime: 5 * 60_000,
+    enabled: searching,
+  });
   const [uploaded, setUploaded] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const base = q.data ?? [];
   const seen = new Set(base.map((i) => i.url));
-  const items = [...base, ...(more.data ?? []).filter((i) => !seen.has(i.url) && seen.add(i.url))];
-  const addedNothing = expanded && more.isSuccess && items.length === base.length;
+  const items = searching ? (found.data ?? []) : [...base, ...(more.data ?? []).filter((i) => !seen.has(i.url) && seen.add(i.url))];
+  const addedNothing = !searching && expanded && more.isSuccess && items.length === base.length;
   const original = items.find((i) => i.source === 'original');
   const tiles: ArtworkSuggestion[] = [
     ...uploaded.map((url) => ({ url, label: 'Uploaded', source: 'original' as const })),
@@ -64,6 +75,27 @@ export function ArtworkPicker({
 
   return (
     <div className="flex flex-col gap-2">
+      <div className="fill-glass flex h-11 min-w-0 items-center gap-2 rounded-full pl-3 ring-1 ring-white/10 focus-within:ring-accent">
+        <Icon name="search" size={18} className="shrink-0 text-fg-2" />
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          type="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={200}
+          placeholder="Search artwork"
+          aria-label="Search artwork"
+          className="min-w-0 flex-1 bg-transparent text-body text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
+        />
+        {text && (
+          <Pressable aria-label="Clear artwork search" onClick={() => setText('')} className="tap flex shrink-0 items-center justify-center text-fg-2 hover:text-fg">
+            <Icon name="close" size={18} />
+          </Pressable>
+        )}
+      </div>
       <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Artwork suggestions">
         <li>
           <button
@@ -87,7 +119,7 @@ export function ArtworkPicker({
             }}
           />
         </li>
-        {(q.isPending || (expanded && more.isPending)) &&
+        {(searching ? found.isPending || term !== text.trim() : q.isPending || (expanded && more.isPending)) &&
           [0, 1, 2, 3, 4].map((i) => (
             <li key={`sk${i}`}>
               <Skeleton className="aspect-square w-full rounded-md" />
@@ -120,14 +152,16 @@ export function ArtworkPicker({
           );
         })}
       </ul>
-      {q.isSuccess && !expanded && (
+      {searching && found.isSuccess && term === text.trim() && items.length === 0 && <p className="text-center text-caption text-fg-3">No results</p>}
+      {searching && found.isError && <p className="text-caption text-fg-2">Could not search artwork.</p>}
+      {!searching && q.isSuccess && !expanded && (
         <Button variant="secondary" size="sm" className="self-center" onClick={() => setExpanded(true)}>
           Show more
         </Button>
       )}
       {addedNothing && <p className="text-center text-caption text-fg-3">No more suggestions</p>}
-      {more.isError && <p className="text-caption text-fg-2">Could not load more suggestions.</p>}
-      {q.isError && <p className="text-caption text-fg-2">Could not load suggestions. You can still upload an image.</p>}
+      {!searching && more.isError && <p className="text-caption text-fg-2">Could not load more suggestions.</p>}
+      {!searching && q.isError && <p className="text-caption text-fg-2">Could not load suggestions. You can still upload an image.</p>}
     </div>
   );
 }

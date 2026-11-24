@@ -72,6 +72,9 @@ export function fetchArtworkSuggestions(t: ArtworkTarget, more = false) {
   return api.get<ArtworkSuggestion[]>(`/api/track-overrides/artwork?${p.toString()}`);
 }
 
+export const fetchArtworkSearch = (q: string) =>
+  api.get<ArtworkSuggestion[]>(`/api/track-overrides/artwork/search?q=${encodeURIComponent(q)}`);
+
 /** Stores an image (jpg/png/webp, 5 MB max); returns the URL to send as an artworkUrl. */
 export async function uploadArtwork(file: File) {
   const body = new FormData();

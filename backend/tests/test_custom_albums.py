@@ -304,3 +304,42 @@ def test_artwork_suggestions_more(login, client, monkeypatch):
     assert seen["limits"] == [4, 15, 15] and seen["spotify"] == 2
     client.get("/api/track-overrides/artwork", params={**q, "more": 1})
     assert seen["limits"] == [4, 15, 15] and seen["spotify"] == 2  # both caches hold
+
+
+def test_artwork_free_search(login, client, monkeypatch):
+    login()
+    seen = {"spotify": 0, "apple": []}
+
+    async def sp_search(query):
+        seen["spotify"] += 1
+        return {"tracks": [{"art": "https://i.scdn.co/image/a0", "album": "Yandhi", "title": "x", "artist": "Ye"}],
+                "albums": [{"art": "https://i.scdn.co/image/a0", "title": "Yandhi", "artist": "Ye"},
+                           {"art": "https://i.scdn.co/image/a1", "title": "Other", "artist": ""}], "artists": []}
+
+    async def apple_get(path, params=None):
+        seen["apple"].append((params["entity"], params["limit"]))
+        return {"results": [{"artworkUrl100": f"https://is1-ssl.mzstatic.com/{params['entity']}{i}/100x100bb.jpg",
+                             "collectionName": f"Ap{i}", "artistName": "Ye"} for i in range(params["limit"])]}
+
+    monkeypatch.setattr(spc, "enabled", lambda: True)
+    monkeypatch.setattr(spc, "search", sp_search)
+    monkeypatch.setattr(itunes, "_get", apple_get)
+    url = "/api/track-overrides/artwork/search"
+    assert client.get(url, params={"q": "y"}).status_code == 422
+    assert client.get(url, params={"q": "x" * 201}).status_code == 422
+    got = client.get(url, params={"q": "Yandhi  cover"}).json()
+    urls = [g["url"] for g in got]
+    assert len(urls) == len(set(urls)) and len(got) == 27
+    sp = [g for g in got if g["source"] == "spotify"]
+    assert [g["label"] for g in sp] == ["Yandhi \u00b7 Ye", "Other"]
+    assert any(g["source"] == "apple" and g["label"] == "Ap0 \u00b7 Ye" for g in got)
+    assert seen["apple"] == [("album", 15), ("song", 10)]
+    client.get(url, params={"q": "yandhi cover"})
+    assert seen["spotify"] == 1 and len(seen["apple"]) == 2  # cached by normalized text
+
+    async def boom(query):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(spc, "search", boom)
+    got = client.get(url, params={"q": "Another thing"}).json()
+    assert got and all(g["source"] == "apple" for g in got)

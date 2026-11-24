@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import timedelta
+from itertools import zip_longest
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -127,6 +128,50 @@ async def apple(title: str, artist: str, albums: bool, more: bool = False) -> li
             log.info("apple artwork search failed: %s", exc)
     return [s.ArtworkSuggestion(url=s.proxy_url(r["art"]) or "", label=r["label"] or "Apple Music", source="apple")
             for r in rows if r.get("art")][:12 if more else 3]
+
+
+def _join(name: str | None, artist: str | None, fallback: str) -> str:
+    return " · ".join(x for x in (name, artist) if x) or fallback
+
+
+async def free_search(text: str) -> list[s.ArtworkSuggestion]:
+    """Free-text artwork search: one Spotify search (albums, then songs' album art) plus Apple albums
+    (15) and songs (10), cached 30 days per normalized text. A failed catalog only drops its results."""
+    norm = album_suggest.norm(text)
+    rows: dict[str, list[s.ArtworkSuggestion]] = {"spotify": [], "apple": []}
+
+    if spc.enabled():
+        async def make_sp() -> dict[str, list[dict[str, Any]]]:
+            d = await spc.search(text)
+            return {"albums": [{"art": a.get("art"), "label": _join(a.get("title"), a.get("artist"), "Spotify")}
+                               for a in d["albums"][:10]],
+                    "tracks": [{"art": t.get("art"), "label": _join(t.get("album") or t.get("title"), t.get("artist"), "Spotify")}
+                               for t in d["tracks"][:10]]}
+
+        try:
+            found = await spc._cached(f"artsearch:sp:{norm}", SEARCH_TTL, make_sp)  # noqa: SLF001
+            rows["spotify"] = [s.ArtworkSuggestion(url=s.proxy_url(r["art"]) or "", label=r["label"], source="spotify")
+                               for r in found["albums"] + found["tracks"] if r.get("art")]
+        except Exception as exc:  # noqa: BLE001
+            log.info("spotify artwork free search failed: %s", exc)
+
+    for entity, limit in (("album", 15), ("song", 10)):
+        async def make_it(entity: str = entity, limit: int = limit) -> list[dict[str, Any]]:
+            d = await itunes._get("search", {"term": text, "entity": entity, "limit": limit})  # noqa: SLF001
+            return [{"art": itunes.artwork(r.get("artworkUrl100"), 1000),
+                     "label": _join(r.get("collectionName"), r.get("artistName"), "Apple Music")}
+                    for r in d.get("results") or [] if r.get("artworkUrl100")]
+
+        try:
+            found_it = await itunes._cached(f"artsearch:it:{entity}:{norm}", SEARCH_TTL, make_it)  # noqa: SLF001
+            rows["apple"] += [s.ArtworkSuggestion(url=s.proxy_url(r["art"]) or "", label=r["label"], source="apple")
+                              for r in found_it if r.get("art")]
+        except Exception as exc:  # noqa: BLE001
+            log.info("apple artwork free search failed: %s", exc)
+
+    # interleave so neither catalog crowds the other out of the cap
+    mixed = [x for pair in zip_longest(rows["spotify"], rows["apple"]) for x in pair if x]
+    return dedupe(mixed)[:30]
 
 
 def dedupe(items: list[s.ArtworkSuggestion]) -> list[s.ArtworkSuggestion]:

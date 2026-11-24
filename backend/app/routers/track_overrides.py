@@ -88,6 +88,15 @@ async def album_suggestions(
     return await overrides.apply_overrides(album_suggest.rank(q, found))
 
 
+@router.get("/artwork/search", response_model=list[s.ArtworkSuggestion])
+async def artwork_search(q: str = Query(..., min_length=2, max_length=200)) -> list[s.ArtworkSuggestion]:
+    """Free-text artwork search over Spotify and Apple (up to 30 deduped results)."""
+    text = " ".join(q.split())
+    if len(text) < 2:
+        raise ApiError(422, "search text is too short")
+    return await art.free_search(text)
+
+
 @router.get("/artwork", response_model=list[s.ArtworkSuggestion])
 async def artwork_suggestions(
     track_id: str | None = Query(None, max_length=200), album_id: str | None = Query(None, max_length=200),
