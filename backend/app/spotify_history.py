@@ -186,6 +186,26 @@ def parse_blobs(blobs: Iterable[tuple[str, bytes]]) -> Parsed:
 # ---------------------------------------------------------------- storing
 
 
+def estimate_duration(seconds: list[float]) -> float:
+    """A song's length estimated from its plays.
+
+    Spotify's `ms_played` overshoots the song when playback was paused or scrubbed, so the longest
+    play is not the length. Plays that ran to the end pile up within a second of the true length:
+    the longest whole-second value (counting its ±1 s neighbours) that several plays agree on wins.
+    With nothing to agree on, fall back to the longest play.
+    """
+    counts = Counter(round(x) for x in seconds)
+    support = {k: counts[k] + counts.get(k - 1, 0) + counts.get(k + 1, 0) for k in counts}
+    top = max(support.values())
+    if top < 2:
+        return max(seconds)
+    # Repeated partial plays (always skipping at the same spot) can also agree: of the well-supported
+    # values, the longest is the full song.
+    best = max(k for k, n in support.items() if n >= max(2, top / 4))
+    near = [x for x in seconds if abs(x - best) <= 1.5]
+    return max(near)
+
+
 def _extended_span(session: Session, user_id: int) -> tuple[datetime, datetime] | None:
     lo, hi = session.execute(
         select(func.min(HistoryRow.played_at), func.max(HistoryRow.played_at))
@@ -233,13 +253,14 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
             duplicates += len(unique) - len(keep)
             unique = keep
 
-        # Tracks: one per song, longest play as the duration estimate; existing rows are kept
+        # Tracks: one per song, length estimated from its plays; existing rows are kept
         # (they may already carry an artist credit).
         info: dict[str, Play] = {}
-        longest: Counter[str] = Counter()
+        lengths: dict[str, list[float]] = {}
         for p in unique:
             info.setdefault(p.track_id, p)
-            longest[p.track_id] = max(longest[p.track_id], p.seconds)
+            lengths.setdefault(p.track_id, []).append(p.seconds)
+        estimates = {tid: estimate_duration(v) for tid, v in lengths.items()}
         known = attribution.resolve_names([p.artist for p in info.values()])
         now = utcnow()
         track_rows = []
@@ -247,7 +268,7 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
             match = known.get(norm(p.artist))
             track = s.Track(
                 id=tid, video_id=tid, source="spotify", title=p.title, original_title=p.title, artist=p.artist,
-                artist_id=match[1] if match else None, album=p.album, duration=longest[tid],
+                artist_id=match[1] if match else None, album=p.album, duration=estimates[tid],
             )
             track_rows.append({"id": tid, "data": track.model_dump_json(by_alias=True), "updated_at": now})
         for i in range(0, len(track_rows), CHUNK):

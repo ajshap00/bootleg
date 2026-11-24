@@ -327,3 +327,12 @@ def test_non_latin_names_get_distinct_ids_and_no_lookup(login, client, monkeypat
     assert asyncio.run(sh.credit_artists(pause=0)) == 0 and looked == []
     top = client.get("/api/stats/overview?days=0").json()["artists"]
     assert sorted(a["name"] for a in top) == ["Кино", "宇多田ヒカル"]
+
+
+def test_estimate_duration_ignores_overshooting_plays():
+    # Five full plays near 241 s, one paused play that ran long, one partial play.
+    assert 240 <= sh.estimate_duration([241.2, 241.7, 240.9, 241.5, 446.1, 241.3, 95.0]) <= 242.5
+    assert sh.estimate_duration([180.0]) == 180.0
+    assert sh.estimate_duration([60.0, 200.0]) == 200.0
+    # Repeated skips at the same spot don't shorten the song.
+    assert 180 <= sh.estimate_duration([45.0, 45.2, 45.1, 180.0, 180.3]) <= 181
