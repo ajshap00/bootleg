@@ -6,7 +6,7 @@
  * Ported in spirit from backend/app/spotify_match.py and titles.py. Regexes avoid lookbehind
  * (older iOS Safari throws on it at module load) and run on `normalize`d text, where `\b` is safe.
  */
-import type { AlbumSummary, SearchResults, SoundCloudResults, TopResult, Track, YtPlaylistSummary } from '../../api/types';
+import type { AlbumSummary, ArtistSummary, SearchResults, SoundCloudResults, TopResult, Track, YtPlaylistSummary } from '../../api/types';
 
 /** Which list a track came from (not `track.source`: YT Music videos and yt-dlp results share it). */
 export type Origin = 'ytm-song' | 'ytm-video' | 'soundcloud' | 'youtube';
@@ -540,14 +540,30 @@ export function lyricLike(query: string): boolean {
 const trackRelevant = (query: string, t: Track) => relevant(query, t.title, t.artist, t.originalTitle, t.album);
 const listRelevant = (query: string, p: YtPlaylistSummary) => relevant(query, p.title, p.author);
 
-function topRelevant(query: string, top: TopResult, kept: ReadonlySet<string>): boolean {
+/**
+ * The artist YT Music resolved the query to in two separate searches: its top result and the first
+ * hit of its artist search. Stage names and aliases the text cannot show ("ye" is Kanye West) are
+ * trusted this way; gibberish never gets both to agree.
+ */
+function resolvedArtist(data: SearchResults): ArtistSummary | null {
+  const top = data.top?.type === 'artist' ? data.top.artist : null;
+  return top && data.artists[0]?.browseId === top.browseId ? top : null;
+}
+
+/** `credits` (an artist field, "A, B & C") names the artist `name`. */
+function credits(credit: string, name: string): boolean {
+  const want = tokens(name).join(' ');
+  return !!want && artistTokenSets(credit).some((a) => a.join(' ') === want);
+}
+
+function topRelevant(query: string, top: TopResult, kept: ReadonlySet<string>, resolved: ArtistSummary | null): boolean {
   switch (top.type) {
     case 'track':
       return kept.has(top.track.id) || trackRelevant(query, top.track);
     case 'album':
       return relevant(query, top.album.title, top.album.artist);
     case 'artist':
-      return relevant(query, top.artist.name);
+      return top.artist.browseId === resolved?.browseId || relevant(query, top.artist.name);
     case 'playlist':
       return listRelevant(query, top.playlist);
   }
@@ -562,13 +578,15 @@ export function relevantResults(data: SearchResults): { data: SearchResults; lyr
   const q = data.query;
   const lyric = lyricLike(q);
   const lyricKeys: string[] = [];
+  const resolved = resolvedArtist(data);
+  const byResolved = (credit: string) => !!resolved && credits(credit, resolved.name);
   // Depth counts YT Music's own rows only: Spotify-first merges list Spotify's rows ahead of them.
   const keepFrom = (list: Track[], catalog: boolean) => {
     let depth = 0;
     return list.filter((t) => {
-      if (t.source === 'spotify') return trackRelevant(q, t);
+      if (t.source === 'spotify') return trackRelevant(q, t) || byResolved(t.artist);
       depth += 1;
-      if (trackRelevant(q, t)) return true;
+      if (trackRelevant(q, t) || byResolved(t.artist)) return true;
       // YT Music matched a Latin query to a song credited only in another script ("yoasobi" ->
       // YOASOBIの曲 by ヨアソビ): the romanized name it matched isn't in our text, so trust its song rows.
       if (catalog && !/[a-z]/i.test(`${t.title} ${t.artist}`)) return true;
@@ -583,11 +601,11 @@ export function relevantResults(data: SearchResults): { data: SearchResults; lyr
   return {
     data: {
       ...data,
-      top: data.top && topRelevant(q, data.top, kept) ? data.top : null,
+      top: data.top && topRelevant(q, data.top, kept, resolved) ? data.top : null,
       songs,
       youtube,
-      artists: data.artists.filter((a) => relevant(q, a.name)),
-      albums: data.albums.filter((a) => relevant(q, a.title, a.artist)),
+      artists: data.artists.filter((a) => a.browseId === resolved?.browseId || relevant(q, a.name)),
+      albums: data.albums.filter((a) => relevant(q, a.title, a.artist) || byResolved(a.artist)),
       playlists: data.playlists.filter((p) => listRelevant(q, p)),
     },
     lyricKeys,

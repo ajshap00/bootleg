@@ -102,18 +102,38 @@ def _is_age_gate(playability: dict[str, Any]) -> bool:
 # ---------------------------------------------------------------- library access
 
 _ytm = None
+_ytm_built = 0.0  # monotonic time the current client was built
+_ytm_lock = threading.Lock()
+# A long-lived client can go bad: after a while YT Music answers its session (visitor id, cookies)
+# with "No results" for every search and artist pages it cannot parse, while a fresh session from
+# the same IP works. A client at least this old is rebuilt when it shows that, at most once per period.
+CLIENT_RENEW_SECONDS = 120.0
 
 
 def _ytmusic():
-    global _ytm
-    if _ytm is None:
-        import requests
-        from ytmusicapi import YTMusic
+    global _ytm, _ytm_built
+    with _ytm_lock:
+        if _ytm is None:
+            import requests
+            from ytmusicapi import YTMusic
 
-        session = requests.Session()
-        session.request = partial(session.request, timeout=LIBRARY_TIMEOUT)  # type: ignore[method-assign]
-        _ytm = YTMusic(requests_session=session)
-    return _ytm
+            session = requests.Session()
+            session.request = partial(session.request, timeout=LIBRARY_TIMEOUT)  # type: ignore[method-assign]
+            _ytm = YTMusic(requests_session=session)
+            _ytm_built = time.monotonic()
+        return _ytm
+
+
+def _renew_ytmusic(why: str) -> bool:
+    """Drop the shared client so the next call starts a fresh session; False (nothing done) when
+    the current one is younger than CLIENT_RENEW_SECONDS. Calls in flight finish on the old one."""
+    global _ytm
+    with _ytm_lock:
+        if _ytm is None or time.monotonic() - _ytm_built < CLIENT_RENEW_SECONDS:
+            return False
+        _ytm = None
+    log.warning("YT Music client renewed (%s)", why)
+    return True
 
 
 def _ydl(extra: dict[str, Any] | None = None):
@@ -547,19 +567,41 @@ async def search(query: str) -> s.SearchResults:
     return (await search_with_status(query))[0]
 
 
-async def search_with_status(query: str) -> tuple[s.SearchResults, bool]:
-    """YT Music search results and whether any call failed or timed out (degraded)."""
+_SEARCH_PARTS = ("top", "songs", "albums", "artists", "videos")
+NO_RESULTS = "No results for"
+
+
+async def _search_calls(query: str) -> list[Any]:
+    """The five YT Music searches of `/api/search` (`_SEARCH_PARTS` order); a failed or timed-out
+    one is its exception."""
     box = SEARCH_CALL_SECONDS
-    raw = await asyncio.gather(
-        _boxed(box, "YT Music search failed", _ytm_search_blocking, query, None),
-        _boxed(box, "YT Music song search failed", _ytm_search_blocking, query, "songs"),
-        _boxed(box, "YT Music album search failed", _ytm_search_blocking, query, "albums"),
-        _boxed(box, "YT Music artist search failed", _ytm_search_blocking, query, "artists"),
-        _boxed(box, "YT Music video search failed", _ytm_search_blocking, query, "videos"),
+    return await asyncio.gather(
+        *(_boxed(box, f"YT Music {part} search failed", _ytm_search_blocking, query, None if part == "top" else part)
+          for part in _SEARCH_PARTS),
         return_exceptions=True,
     )
+
+
+def _looks_cut_off(raw: list[Any]) -> bool:
+    """Nothing came back but "no results" answers: a gibberish query, or a client YT Music stopped
+    answering (`_renew_ytmusic`). Timeouts and other errors are not this."""
+    return all(
+        (isinstance(r, list) and not r) or (isinstance(r, ExtractionError) and NO_RESULTS in str(r.__cause__ or r))
+        for r in raw
+    )
+
+
+async def search_with_status(query: str) -> tuple[s.SearchResults, bool]:
+    """YT Music search results and whether any call failed or timed out (degraded)."""
+    raw = await _search_calls(query)
+    if _looks_cut_off(raw) and _renew_ytmusic(f"search {query!r} came back empty"):
+        raw = await _search_calls(query)
     mixed, songs_raw, albums_raw, artists_raw, videos_raw = raw
     degraded = any(isinstance(r, Exception) for r in raw)
+    if degraded:
+        failed = [name for name, r in zip(_SEARCH_PARTS, raw) if isinstance(r, Exception)]
+        log.warning("search %r: %s failed (%s)", query, ", ".join(failed),
+                    next(str(r) for r in raw if isinstance(r, Exception))[:160])
     if all(isinstance(r, Exception) for r in (mixed, songs_raw, videos_raw)):
         raise mixed  # type: ignore[misc]
     mixed_items: list[dict[str, Any]] = [] if isinstance(mixed, Exception) else mixed
@@ -657,9 +699,15 @@ def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
             user = ytm.get_user(browse_id)
         except Exception:
             user = None
-        if not user or not user.get("name"):
-            raise ApiError(404, "not an artist page", "not_an_artist") from artist_exc
-        return user, True
+        if user and user.get("name"):
+            return user, True
+        # Neither layout parsed: a real artist page on a client gone bad looks exactly like this.
+        if _renew_ytmusic(f"artist page {browse_id} did not parse"):
+            try:
+                return _ytmusic().get_artist(browse_id), False
+            except (KeyError, IndexError, TypeError):
+                pass
+        raise ApiError(404, "not an artist page", "not_an_artist") from artist_exc
 
 
 async def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:

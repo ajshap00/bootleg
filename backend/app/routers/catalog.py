@@ -101,7 +101,11 @@ async def _search_spotify_first(q: str) -> tuple[s.SearchResults, bool]:
     """YT Music search with Spotify's official part merged in (`spotify_search`); (results, degraded).
     Missing, slow or failing Spotify: the YT-only results, degraded so they are cached briefly."""
     start = time.monotonic()
-    sp_task = _task(ss.spotify_search(q)) if spc.enabled() else None
+    if spc.enabled():
+        await spc.load_pause()
+    # A paused Spotify (rate limit) is like none: the YT results are the full answer, cached as long
+    # as YT's own state allows. Tagging them degraded re-ran five YT searches per query every 30 s.
+    sp_task = _task(ss.spotify_search(q)) if spc.enabled() and spc.paused_for() == 0 else None
     sp_done: list[float] = []
     if sp_task is not None:
         sp_task.add_done_callback(lambda _t: sp_done.append(time.monotonic()))

@@ -295,3 +295,31 @@ test('letter-like symbols in names match plain searches', () => {
   assert.equal(normalize('Panic! at the Disco'), 'panic at the disco');
   assert.equal(normalize('$5 bill'), '5 bill');
 });
+
+test('relevance: an artist YT Music resolved twice keeps its card, songs and albums under an alias', () => {
+  // "ye" is Kanye West: no word in common, but YT Music's top result and its artist search agree.
+  const kanye = { browseId: 'UCkanye', name: 'Kanye West' };
+  const data: SearchResults = {
+    ...empty,
+    query: 'ye',
+    top: { type: 'artist', artist: kanye },
+    artists: [kanye, { browseId: 'UCyeali', name: 'Ye Ali' }, { browseId: 'UCx', name: 'Someone' }],
+    songs: [t('Runaway', 'Kanye West, Pusha T', { id: 'run' }), t('Paper Planes', 'M.I.A.', { id: 'mia' })],
+    albums: [
+      { browseId: 'MP1', title: 'Donda', artist: 'Kanye West', kind: 'album' },
+      { browseId: 'MP2', title: 'Watch the Throne', artist: 'JAY-Z & Kanye West', kind: 'album' },
+      { browseId: 'MP3', title: 'Thriller', artist: 'Michael Jackson', kind: 'album' },
+    ],
+  };
+  const out = relevantResults(data).data;
+  assert.equal(out.top?.type === 'artist' && out.top.artist.browseId, 'UCkanye');
+  assert.deepEqual(out.artists.map((a) => a.browseId), ['UCkanye', 'UCyeali']);
+  assert.deepEqual(out.songs.map((s) => s.id), ['run']);
+  assert.deepEqual(out.albums.map((a) => a.browseId), ['MP1', 'MP2']);
+  const pick = pickTop('ye', out, rankSongs('ye', out.songs.map((s) => item(s, 'ytm-song'))));
+  assert.ok(pick?.kind === 'result' && pick.top.type === 'artist' && pick.top.artist.browseId === 'UCkanye');
+  // Only one signal (top result alone): not trusted, as with gibberish.
+  const lone = relevantResults({ ...data, artists: [{ browseId: 'UCx', name: 'Someone' }, kanye] }).data;
+  assert.equal(lone.top, null);
+  assert.deepEqual(lone.albums, []);
+});
