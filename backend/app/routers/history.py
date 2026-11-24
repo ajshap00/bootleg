@@ -18,13 +18,13 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 class HistoryBody(s.Camel):
     track: s.Track
-    position: float | None = None
+    position: float | None = Field(None, ge=0)
     context_route: str | None = Field(None, max_length=200)
     context_label: str | None = Field(None, max_length=200)
 
 
 class ResumeBody(s.Camel):
-    position: float
+    position: float = Field(ge=0)
 
 
 @router.post("/history")

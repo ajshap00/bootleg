@@ -139,7 +139,8 @@ useConnectivity.subscribe((s, prev) => {
 setUnauthorizedHandler(() => {
   if (window.location.pathname === '/login') return;
   const from = router.state.location;
-  resetUserState(queryClient);
+  // Session expired, not a sign-out: unsent plays wait for this user's next sign-in.
+  resetUserState(queryClient, { keepOutbox: true });
   void router.navigate('/login', { replace: true, state: { from } });
 });
 

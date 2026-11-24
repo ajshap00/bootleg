@@ -1,15 +1,20 @@
 """Shared persistence helpers for Track payloads and playlist serialization."""
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Iterable
 from datetime import datetime, timezone
 
+from pydantic import ValidationError
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
 from . import overrides
 from . import schemas as s
 from .models import Playlist, PlaylistEntry, TrackRow, utcnow
+
+log = logging.getLogger(__name__)
 
 
 def iso(dt: datetime) -> str:
@@ -21,8 +26,8 @@ def upsert_track(session: Session, track: s.Track) -> None:
     """Store a client's copy of `track`. Race-free: two requests saving one new track at once
     both succeed (INSERT .. ON CONFLICT DO NOTHING, then the update path for the loser).
 
-    For a track already stored, the audio identity (`videoId`, `source`) never changes: every
-    user plays from this row, so a client copy must not swap the audio. Only server code
+    For a track already stored, the audio (`videoId`) never changes: every user plays from this
+    row, so a client copy must not swap the audio. `source` only upgrades youtube -> ytmusic. Only server code
     (resolvers, overrides) decides what plays."""
     row = session.get(TrackRow, track.id)
     if row is None:
@@ -35,9 +40,16 @@ def upsert_track(session: Session, track: s.Track) -> None:
         row = session.get(TrackRow, track.id, populate_existing=True)
         if row is None:  # deleted in between: nothing left to merge into
             return
-    stored = row_to_track(row)
+    stored = parse_track(row.data)
+    if stored is None:  # unreadable row: the client copy replaces it
+        row.data, row.updated_at = track.model_dump_json(by_alias=True), utcnow()
+        session.add(row)
+        return
     track = overrides.keep_original(stored, track, overrides.current(session).get(track.id), overrides.album_arts(session))
-    keep: dict[str, object] = {"video_id": stored.video_id, "source": stored.source}
+    keep: dict[str, object] = {"video_id": stored.video_id}
+    # Same audio, better metadata: a YouTube copy may become the YouTube Music one, never back.
+    if not (stored.source == "youtube" and track.source == "ytmusic"):
+        keep["source"] = stored.source
     # A client copy saved before `explicit` existed says false; keep the stored answer.
     if not track.explicit and stored.explicit:
         keep["explicit"] = True
@@ -48,8 +60,41 @@ def upsert_track(session: Session, track: s.Track) -> None:
         session.add(row)
 
 
+def _coerce(raw: object) -> object:
+    """Repair the numbers a stored row can hold that Track rejects (a NaN saved before validation
+    tightened is stored as null): duration becomes 0, a bad segment bound becomes None."""
+    if not isinstance(raw, dict):
+        return raw
+    def ok(v: object) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
+    fixed = dict(raw)
+    if not ok(fixed.get("duration", 0)):
+        fixed["duration"] = 0
+    for k in ("segmentStart", "segmentEnd", "segment_start", "segment_end"):
+        if k in fixed and fixed[k] is not None and not ok(fixed[k]):
+            fixed[k] = None
+    return fixed
+
+
+def parse_track(data: str) -> s.Track | None:
+    """A stored Track payload, repaired where possible; None (logged) when it cannot be read, so
+    one bad row never fails a whole playlist, history page or stats view."""
+    try:
+        return s.Track.model_validate_json(data)
+    except ValidationError:
+        pass
+    try:
+        return s.Track.model_validate(_coerce(json.loads(data)))
+    except ValueError:  # bad JSON, or still invalid (ValidationError is a ValueError)
+        log.warning("unreadable stored track: %.200s", data)
+        return None
+
+
 def row_to_track(row: TrackRow) -> s.Track:
-    return s.Track.model_validate_json(row.data)
+    track = parse_track(row.data)
+    if track is None:
+        raise ValueError(f"stored track {row.id} is unreadable")
+    return track
 
 
 def load_tracks(session: Session, ids: Iterable[str], raw: bool = False) -> dict[str, s.Track]:
@@ -58,10 +103,11 @@ def load_tracks(session: Session, ids: Iterable[str], raw: bool = False) -> dict
     if not ids:
         return {}
     rows = session.exec(select(TrackRow).where(TrackRow.id.in_(ids))).all()  # type: ignore[attr-defined]
+    parsed = {r.id: t for r in rows if (t := parse_track(r.data)) is not None}
     if raw:
-        return {r.id: row_to_track(r) for r in rows}
+        return parsed
     ovs, arts = overrides.current(session), overrides.album_arts(session)
-    return {r.id: overrides.apply_track(row_to_track(r), ovs, arts) for r in rows}
+    return {i: overrides.apply_track(t, ovs, arts) for i, t in parsed.items()}
 
 
 def playlist_summary(session: Session, pl: Playlist) -> s.PlaylistSummary:

@@ -20,6 +20,7 @@ from . import artwork, sc_stream, stand_in, youtube_service
 from . import soundcloud_service as sc
 from .auth import current_user
 from .db import run_db
+from .cache import BoundedDict
 from .config import settings
 from .external_cache import delete_cache, read_cache, write_cache
 from .youtube_service import AgeRestrictedError, ExtractionError, StreamInfo
@@ -35,14 +36,15 @@ SC_EXPIRY_MARGIN = 20
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
 # Image hosts the proxy fetches (full-match patterns): the CDNs the app's catalogs return. Never a
 # whole provider domain: *.googleusercontent.com also covers any Google Cloud VM (bc.googleusercontent.com).
+# Domains a vendor owns outright (no customer content) may match any subdomain.
+_SUB = r"(?:[a-z0-9-]+\.)+"
 IMG_HOSTS = (
-    r"i\d?\.ytimg\.com",  # YouTube thumbnails
-    r"lh[3-6]\.googleusercontent\.com",  # YT Music album art
-    r"yt[34]\.(?:googleusercontent|ggpht)\.com",  # YouTube channel and artist images
-    r"[ia]\d\.sndcdn\.com",  # SoundCloud artwork and avatars
+    _SUB + r"ytimg\.com", _SUB + r"ggpht\.com",  # YouTube thumbnails, channel and artist images
+    r"(?:lh|yt)\d+\.googleusercontent\.com",  # YT Music album art, YouTube artist images
+    _SUB + r"sndcdn\.com",  # SoundCloud artwork and avatars
     r"(?:images|assets|filepicker-images|t2)\.genius\.com",
-    r"(?:i|mosaic)\.scdn\.co", r"image-cdn-(?:ak|fa)\.spotifycdn\.com",  # Spotify
-    r"is\d-ssl\.mzstatic\.com",  # Apple
+    _SUB + r"scdn\.co", _SUB + r"spotifycdn\.com",  # Spotify
+    _SUB + r"mzstatic\.com",  # Apple
     r"coverartarchive\.org",
 )
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
@@ -59,6 +61,9 @@ _PASS_HEADERS = ("content-range", "content-length", "accept-ranges")
 # googlevideo throttles open-ended and very long ranges to ~30 KB/s; bounded ranges of a few
 # MB arrive at full speed. Long client ranges are fetched upstream in pieces of this size.
 UPSTREAM_SPAN = 4 * 1024 * 1024
+# The next piece is requested once the current one has at most this many bytes left, so a slow
+# listener holds one upstream connection, not two, for most of each piece.
+NEXT_SPAN_LEAD = 512 * 1024
 _STREAM_KEY = "stream-url:"
 # Row age limit; the real bound is the URL's own `expire` (googlevideo URLs live ~6 h).
 _STREAM_ROW_TTL = timedelta(days=1)
@@ -121,8 +126,9 @@ url_cache = StreamUrlCache(persistent=True)
 
 
 _inflight: dict[str, asyncio.Future[StreamInfo]] = {}
-# Total audio size per video, learned from upstream Content-Range (StreamInfo is not ours to extend).
-_totals: dict[str, int] = {}
+# Total audio size per upstream URL, learned from Content-Range (StreamInfo is not ours to extend).
+# Keyed by URL, not video: a re-resolve may pick another format with another size.
+_totals: BoundedDict[str, int] = BoundedDict(512)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -137,7 +143,6 @@ _head_tasks: dict[str, asyncio.Task[None]] = {}
 
 
 def _forget(video_id: str) -> None:
-    _totals.pop(video_id, None)
     _heads.pop(video_id, None)
 
 
@@ -206,12 +211,17 @@ async def _playable_id(video_id: str) -> str:
         return sub
 
 
-def _learn_total(video_id: str, upstream: httpx.Response) -> int | None:
+def _range_total(upstream: httpx.Response) -> int | None:
     value = upstream.headers.get("content-range")
     m = _CONTENT_RANGE_TOTAL.search(value) if value else None
-    if m:
-        _totals[video_id] = int(m.group(1) or m.group(2))
-    return _totals.get(video_id)
+    return int(m.group(1) or m.group(2)) if m else None
+
+
+def _learn_total(info: StreamInfo, upstream: httpx.Response) -> int | None:
+    total = _range_total(upstream)
+    if total is not None:
+        _totals[info.url] = total
+    return _totals.get(info.url)
 
 
 def _client(request: Request) -> httpx.AsyncClient:
@@ -291,11 +301,16 @@ def _span(upstream: httpx.Response) -> tuple[int, int] | None:
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
-async def _open_span(request: Request, video_id: str, first: int, last: int) -> httpx.Response:
+async def _open_span(request: Request, video_id: str, first: int, last: int, total: int) -> httpx.Response:
+    """Bytes first..last of the file whose size is `total`. A re-resolve mid-stream may land on
+    another format: its bytes would not continue the body already sent, so that aborts."""
     upstream, _ = await _upstream_with_retry(request, video_id, f"bytes={first}-{last}")
     if upstream.status_code != 206 or (_span(upstream) or (-1,))[0] != first:
         await upstream.aclose()
         raise ExtractionError(f"Upstream audio returned HTTP {upstream.status_code} mid-stream")
+    if _range_total(upstream) != total:
+        await upstream.aclose()
+        raise ExtractionError("Upstream audio changed format mid-stream")
     return upstream
 
 
@@ -310,22 +325,34 @@ async def _discard(task: asyncio.Task[httpx.Response]) -> None:
 
 
 async def _relay_spans(
-    request: Request, video_id: str, upstream: httpx.Response, pos: int, last: int
+    request: Request, video_id: str, upstream: httpx.Response, pos: int, last: int, total: int
 ) -> AsyncIterator[bytes]:
     """Relay `upstream`, then bytes pos..last in UPSTREAM_SPAN pieces as one continuous body.
 
-    The next piece is requested while the current one drains, so there is no gap between them.
+    The next piece is requested when the current one is nearly drained (NEXT_SPAN_LEAD), so
+    there is no gap between them and a slow listener holds a second connection only briefly.
     """
     nxt: asyncio.Task[httpx.Response] | None = None
+
+    def open_next() -> asyncio.Task[httpx.Response]:
+        nonlocal pos
+        end = min(pos + UPSTREAM_SPAN - 1, last)
+        task = asyncio.ensure_future(_open_span(request, video_id, pos, end, total))
+        pos = end + 1
+        return task
+
     try:
         while True:
-            if pos <= last:
-                end = min(pos + UPSTREAM_SPAN - 1, last)
-                nxt = asyncio.ensure_future(_open_span(request, video_id, pos, end))
-                pos = end + 1
+            span = _span(upstream)
+            left = span[1] - span[0] + 1 if span else 0
             async for chunk in upstream.aiter_raw(CHUNK):
+                left -= len(chunk)
+                if nxt is None and pos <= last and left <= NEXT_SPAN_LEAD:
+                    nxt = open_next()
                 yield chunk
             await upstream.aclose()
+            if nxt is None and pos <= last:  # the piece ended short of its lead
+                nxt = open_next()
             if nxt is None:
                 return
             upstream, nxt = await nxt, None
@@ -342,16 +369,17 @@ def _range_not_satisfiable(total: int | None) -> Response:
 
 async def _probe_total(request: Request, video_id: str) -> int | None:
     """Learn the total size with a bytes=0-0 upstream request."""
-    if video_id in _totals:
-        return _totals[video_id]
-    upstream, _ = await _upstream_with_retry(request, video_id, "bytes=0-0")
+    known = _totals.get((await get_stream_info(video_id)).url)
+    if known is not None:
+        return known
+    upstream, info = await _upstream_with_retry(request, video_id, "bytes=0-0")
     try:
-        total = _learn_total(video_id, upstream)
+        total = _learn_total(info, upstream)
         if total is None and upstream.status_code == 200:
             length = upstream.headers.get("content-length")
             total = int(length) if length and length.isdigit() else None
             if total is not None:
-                _totals[video_id] = total
+                _totals[info.url] = total
         return total
     finally:
         await upstream.aclose()
@@ -415,7 +443,7 @@ async def stream_audio(video_id: str, request: Request) -> Response:
     upstream, info = await _upstream_with_retry(request, video_id, f"bytes={first}-{span_last}")
 
     status = upstream.status_code
-    total = _learn_total(video_id, upstream)
+    total = _learn_total(info, upstream)
     if whole_file and status == 206:
         status = 200
     if status >= 400 and status != 416:
@@ -433,8 +461,8 @@ async def stream_audio(video_id: str, request: Request) -> Response:
         value = upstream.headers.get(name)
         if value is not None and not (whole_file and name == "content-range"):
             headers[name.title()] = value
-    if status == 416 and "Content-Range" not in headers and video_id in _totals:
-        headers["Content-Range"] = f"bytes */{_totals[video_id]}"
+    if status == 416 and "Content-Range" not in headers and info.url in _totals:
+        headers["Content-Range"] = f"bytes */{_totals[info.url]}"
 
     got = _span(upstream) if upstream.status_code == 206 else None
     if got is not None and total is not None:
@@ -446,7 +474,7 @@ async def stream_audio(video_id: str, request: Request) -> Response:
             if request.method == "HEAD":
                 await upstream.aclose()
                 return Response(status_code=status, headers=headers)
-            body = _relay_spans(request, video_id, upstream, got[1] + 1, last)
+            body = _relay_spans(request, video_id, upstream, got[1] + 1, last, total)
             return StreamingResponse(body, status_code=status, headers=headers)
 
     if request.method == "HEAD":
@@ -483,7 +511,7 @@ async def _fetch_head(client: httpx.AsyncClient, video_id: str, info: StreamInfo
         return
     try:
         span = _span(upstream)
-        total = _learn_total(video_id, upstream)
+        total = _learn_total(info, upstream)
         if upstream.status_code != 206 or span is None or span[0] != 0 or total is None:
             return
         data = b"".join([chunk async for chunk in upstream.aiter_raw(CHUNK)])
@@ -543,22 +571,25 @@ def _serve_head(
     if request.method == "HEAD":
         return Response(status_code=status, headers=headers)
     chunk = head.data[first : last + 1]
-    return StreamingResponse(_head_then_rest(request, video_id, chunk, first + len(chunk), last), status_code=status, headers=headers)
+    body = _head_then_rest(request, video_id, chunk, first + len(chunk), last, head.total)
+    return StreamingResponse(body, status_code=status, headers=headers)
 
 
-async def _head_then_rest(request: Request, video_id: str, chunk: bytes, pos: int, last: int) -> AsyncIterator[bytes]:
+async def _head_then_rest(
+    request: Request, video_id: str, chunk: bytes, pos: int, last: int, total: int
+) -> AsyncIterator[bytes]:
     if pos > last:
         yield chunk
         return
     end = min(pos + UPSTREAM_SPAN - 1, last)
-    nxt = asyncio.ensure_future(_open_span(request, video_id, pos, end))
+    nxt = asyncio.ensure_future(_open_span(request, video_id, pos, end, total))
     try:
         yield chunk
     except BaseException:  # the client went away: drop the piece being fetched
         await _discard(nxt)
         raise
     upstream = await nxt
-    async for piece in _relay_spans(request, video_id, upstream, end + 1, last):
+    async for piece in _relay_spans(request, video_id, upstream, end + 1, last, total):
         yield piece
 
 

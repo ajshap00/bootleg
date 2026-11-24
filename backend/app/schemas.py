@@ -15,7 +15,8 @@ AlbumKind = Literal["album", "single", "ep", "playlist", "mixtape"]
 
 
 class Camel(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
+    # NaN/Infinity never round-trips: pydantic stores it as null, which then fails every read.
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, allow_inf_nan=False)
 
 
 def proxy_url(url: str | None) -> str | None:
@@ -63,11 +64,11 @@ class Track(Camel):
     artist_id: RefId | None = None
     album: Text | None = None
     album_id: RefId | None = None
-    duration: float = 0
+    duration: float = Field(default=0, ge=0)
     artwork_url: Annotated[str | None, Field(max_length=8000), AfterValidator(served_artwork)] = None
     labels: list[Label] = Field(default=[], max_length=20)
-    segment_start: float | None = None
-    segment_end: float | None = None
+    segment_start: float | None = Field(default=None, ge=0)
+    segment_end: float | None = Field(default=None, ge=0)
     parent_video_id: Id | None = None
     views: int | None = None
     explicit: bool = False
@@ -186,7 +187,7 @@ class Lyrics(Camel):
 class MixtapeEntry(Camel):
     title: str
     artist: str | None = None
-    start: float
+    start: float = Field(ge=0, le=7 * 86400)  # a week: far past any real upload
 
 
 class Mixtape(Camel):

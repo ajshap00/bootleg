@@ -9,6 +9,8 @@ export const OUTBOX_MAX = 200;
 export interface OutboxEntry {
   id: string;
   body: Record<string, unknown>;
+  /** The user who played it; only that user's session may send it. */
+  userId?: number;
 }
 
 /** Append, dropping the oldest entries beyond `max`. */
@@ -19,6 +21,11 @@ export function enqueue(list: readonly OutboxEntry[], entry: OutboxEntry, max = 
 
 export function removeEntry(list: readonly OutboxEntry[], id: string): OutboxEntry[] {
   return list.filter((e) => e.id !== id);
+}
+
+/** Only entries recorded by `userId`: another account's plays (or unattributed ones) must never post as this user. */
+export function entriesFor(list: readonly OutboxEntry[], userId: number): OutboxEntry[] {
+  return list.filter((e) => e.userId === userId);
 }
 
 /** Parse the stored JSON; anything malformed is dropped rather than retried forever. */

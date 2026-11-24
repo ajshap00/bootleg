@@ -80,8 +80,9 @@ def parse_timestamps(description: str | None, duration: float | None = None) -> 
 def validate_entries(entries: list[MixtapeEntry]) -> list[MixtapeEntry]:
     if len(entries) < 2:
         return []
+    # Whole seconds must increase too: segment track ids are `{videoId}@{int(start)}`.
     starts = [e.start for e in entries]
-    if any(b <= a for a, b in zip(starts, starts[1:])):
+    if any(b <= a or int(b) <= int(a) for a, b in zip(starts, starts[1:])):
         return []
     return entries
 

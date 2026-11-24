@@ -27,6 +27,7 @@ from . import youtube_service as yt
 from .db import get_engine, run_db
 from .external_cache import write_many
 from .models import ExternalCache, SavedAlbum, TrackRow
+from .tracks_repo import parse_track
 from .unofficial_match import norm
 
 log = logging.getLogger("bootleg.explicit")
@@ -63,8 +64,8 @@ def _cached(session: Session, keys: Iterable[str]) -> dict[str, bool]:
 def _scan() -> tuple[set[str], set[str], list[s.Track], list[str]]:
     """(tracks / saved albums cached explicit but stored false, tracks to look up, albums to look up)."""
     with Session(get_engine()) as session:
-        tracks = [s.Track.model_validate_json(r.data) for r in session.exec(select(TrackRow)).all()]
-        tracks = [t for t in tracks if is_youtube(t)]
+        parsed = [parse_track(r.data) for r in session.exec(select(TrackRow)).all()]
+        tracks = [t for t in parsed if t is not None and is_youtube(t)]
         albums = sorted({b for b in session.exec(select(SavedAlbum.browse_id)).all() if b.startswith("MPREb")})
         known = _cached(session, [TRACK_KEY + t.id for t in tracks] + [ALBUM_KEY + b for b in albums])
     fix_tracks = {t.id for t in tracks if known.get(TRACK_KEY + t.id) and not t.explicit}
@@ -84,8 +85,8 @@ def _apply(tracks: Iterable[str], albums: Iterable[str]) -> int:
     with Session(get_engine()) as session:
         for i in range(0, len(tracks), _CHUNK):
             for row in session.exec(select(TrackRow).where(TrackRow.id.in_(tracks[i:i + _CHUNK]))).all():  # type: ignore[attr-defined]
-                t = s.Track.model_validate_json(row.data)
-                if not t.explicit:
+                t = parse_track(row.data)
+                if t is not None and not t.explicit:
                     row.data = t.model_copy(update={"explicit": True}).model_dump_json(by_alias=True)
                     session.add(row)
                     changed += 1

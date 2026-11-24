@@ -79,7 +79,8 @@ function Overlay() {
 
   const root = useRef<HTMLDivElement>(null);
   // Presence, not mount: the overlay stays mounted while it slides away.
-  useModalLayer(root, useIsPresent(), () => setOpen(false));
+  // Focus the sheet itself, not its Close button: Space and Enter then play/pause instead of closing.
+  useModalLayer(root, useIsPresent(), () => setOpen(false), { focus: 'container' });
 
   if (!track) return null;
 
@@ -99,7 +100,7 @@ function Overlay() {
       role="dialog"
       aria-label="Now Playing"
       aria-modal="true"
-      className="fixed inset-0 z-overlay overflow-hidden"
+      className="fixed inset-0 z-overlay overflow-hidden outline-none"
       exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
       style={{ y }}
       drag="y"

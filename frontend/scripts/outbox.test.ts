@@ -1,7 +1,7 @@
 // Unit tests for the history outbox list (src/player/outbox.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { enqueue, isRetryable, parseOutbox, removeEntry } from '../src/player/outbox.ts';
+import { enqueue, entriesFor, isRetryable, parseOutbox, removeEntry } from '../src/player/outbox.ts';
 
 const entry = (id: string) => ({ id, body: { position: 1 } });
 
@@ -30,4 +30,9 @@ test('only unreachable-server failures are retried', () => {
   assert.ok(isRetryable(503));
   assert.ok(!isRetryable(401));
   assert.ok(!isRetryable(422));
+});
+
+test('entriesFor keeps only the given user\'s plays (unattributed ones are dropped)', () => {
+  const list = [{ ...entry('a'), userId: 1 }, { ...entry('b'), userId: 2 }, entry('c')];
+  assert.deepEqual(entriesFor(list, 1).map((e) => e.id), ['a']);
 });

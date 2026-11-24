@@ -298,8 +298,12 @@ export interface AddToPlaylistInput {
 export function useAddToPlaylist() {
   return useOptimistic<AddToPlaylistInput, Playlist>({
     mutationKey: ['playlist', 'add'],
+    // One request at a time per playlist: positional inserts sent together can land out of order.
+    // The optimistic insert still shows at once (onMutate does not wait for the chain).
     mutationFn: ({ playlistId, tracks, position }) =>
-      api.post<Playlist>(`/api/playlists/${playlistId}/tracks`, { tracks, position }),
+      chained(`playlist-add:${playlistId}`, () =>
+        api.post<Playlist>(`/api/playlists/${playlistId}/tracks`, { tracks, position }),
+      ),
     touches: ({ playlistId }) => [qk.playlists, qk.playlist(playlistId)],
     apply: (q, { playlistId, tracks, position, silent }) => {
       const now = new Date().toISOString();
@@ -358,12 +362,10 @@ export function useRemoveFromPlaylist() {
         label: 'Undo',
         onClick: () => {
           if (removalBatch === batch) removalBatch = null;
-          // Re-add newest first so each earlier position is still right when its turn comes, one
-          // request at a time: concurrent inserts can reach the server out of order.
+          // Re-add newest first so each earlier position is still right when its turn comes. All rows
+          // reappear at once; the add mutation sends the requests one at a time, in this order.
           for (const it of batch.items.slice().reverse())
-            void chained(`playlist-undo:${playlistId}`, () =>
-              add.mutateAsync({ playlistId, tracks: [it.track], position: it.index, silent: true }),
-            ).catch(() => undefined);
+            add.mutate({ playlistId, tracks: [it.track], position: it.index, silent: true });
         },
       },
     });

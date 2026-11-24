@@ -40,7 +40,7 @@ cd ../backend
 python -m app.manage adduser yourname      # it asks for a password twice
 
 # 4. Start the server
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5
 ```
 
 Open <http://localhost:8000> and log in. Stop the server with Ctrl+C. To start it again later, activate the venv and run the `uvicorn` line from the `backend` folder.
@@ -125,7 +125,7 @@ Wants=network-online.target
 User=pi
 WorkingDirectory=/home/pi/bootleg/backend
 Environment=BOOTLEG_DATA_DIR=/home/pi/bootleg-data
-ExecStart=/home/pi/bootleg/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+ExecStart=/home/pi/bootleg/backend/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5
 Restart=on-failure
 
 [Install]
@@ -136,7 +136,7 @@ Then `sudo systemctl daemon-reload && sudo systemctl enable --now bootleg`. Logs
 
 **macOS (launchd).** Write a plist in `~/Library/LaunchAgents/` that runs the same `uvicorn` command with `RunAtLoad` and `KeepAlive` set to true, then `launchctl load` it.
 
-**Windows.** Either create a Task Scheduler task that runs `.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000` at startup (start in the `backend` folder), or wrap that command as a service with [NSSM](https://nssm.cc/).
+**Windows.** Either create a Task Scheduler task that runs `.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5` at startup (start in the `backend` folder), or wrap that command as a service with [NSSM](https://nssm.cc/).
 
 Also make sure the computer does not go to sleep, or the music stops.
 

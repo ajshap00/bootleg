@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import logging
 import re
 import threading
@@ -177,7 +178,9 @@ def parse_rows(rows: Any, into: Parsed) -> None:
             if not isinstance(title, str) or not title.strip() or not isinstance(artist, str) or not artist.strip():
                 into.other += 1  # podcast episode, audiobook, video
                 continue
-            if not isinstance(ms, (int, float)) or ms < MIN_MS:
+            if not isinstance(ms, (int, float)) or not math.isfinite(ms):  # stdlib json reads NaN/Infinity
+                raise ValueError
+            if ms < MIN_MS:
                 into.short += 1
                 continue
             title, artist = title.strip()[:MAX_TEXT], artist.strip()[:MAX_TEXT]
@@ -292,17 +295,19 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
              "source": p.marker, "seconds": p.seconds}
             for p in unique
         ]
-        for i in range(0, len(rows), CHUNK):
-            session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
-            session.commit()
-        imported = _count(session, user_id) - before
+        # One transaction: the Account-data plays the Extended ones replace are deleted first (an
+        # Extended play can collide with one on the unique (user, track, time) index), and a
+        # failed import rolls the delete back with the inserts, so no play is lost either way.
+        deleted = 0
         if ext:
-            # Only now that the Extended plays are stored: a failed import keeps the old plays.
-            session.execute(delete(HistoryRow).where(
+            deleted = session.execute(delete(HistoryRow).where(
                 HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
                 HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],  # type: ignore[index]
-            ))
-            session.commit()
+            )).rowcount
+        for i in range(0, len(rows), CHUNK):
+            session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
+        imported = _count(session, user_id) - before + deleted
+        session.commit()
     duplicates += len(unique) - imported
 
     times = [p.played_at for p in plays]

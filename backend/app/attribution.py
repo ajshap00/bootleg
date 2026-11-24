@@ -316,19 +316,22 @@ async def backfill(delay: float = BACKFILL_DELAY, pause: float = BACKFILL_PAUSE)
 
     from .db import get_engine
     from .models import TrackRow
+    from .tracks_repo import parse_track
 
     def stored_uploads() -> list[tuple[str, s.Track]]:
         with Session(get_engine()) as session:
             rows = session.exec(select(TrackRow)).all()
-            todo = [(r.id, s.Track.model_validate_json(r.data)) for r in rows]
-        return [(i, t) for i, t in todo if not t.artist_id and t.source in _UPLOADS]
+            todo = [(r.id, parse_track(r.data)) for r in rows]
+        return [(i, t) for i, t in todo if t is not None and not t.artist_id and t.source in _UPLOADS]
 
     def credit(track_id: str, match: Match) -> bool:
         with Session(get_engine()) as session:
             row = session.get(TrackRow, track_id)
             if row is None:
                 return False
-            fresh = s.Track.model_validate_json(row.data)
+            fresh = parse_track(row.data)
+            if fresh is None:
+                return False
             row.data = fresh.model_copy(update={"artist": match[0], "artist_id": match[1]}).model_dump_json(by_alias=True)
             session.add(row)
             session.commit()

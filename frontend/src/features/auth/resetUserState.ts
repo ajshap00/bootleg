@@ -10,13 +10,14 @@ import { ME_KEY } from './useMe';
 
 /**
  * Drop everything that belongs to the signed-in user: on sign-out and when the session expires.
- * Queue, saved position, unsent plays, recent searches and cached queries all go.
+ * Queue, saved position, unsent plays, recent searches and cached queries all go. On session expiry
+ * (`keepOutbox`) unsent plays stay: each is tagged with its user and only that user's next session sends it.
  */
-export function resetUserState(qc: QueryClient): void {
+export function resetUserState(qc: QueryClient, { keepOutbox = false }: { keepOutbox?: boolean } = {}): void {
   stopConnect(); // first: resetting the player must not publish to the leaving user's session
   usePlayerStore.getState().resetSession();
   useRecentSearches.getState().clear();
-  clearHistoryOutbox();
+  if (!keepOutbox) clearHistoryOutbox();
   try {
     localStorage.removeItem(POSITION_KEY);
   } catch {

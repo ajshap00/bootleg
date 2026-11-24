@@ -68,7 +68,10 @@ export function startMediaSession(): void {
     });
   };
 
+  // A track restored from the last launch shows on the lock screen at its saved spot, paused.
   updateMetadata();
+  updatePosition();
+  if (store.getState().current) ms.playbackState = store.getState().playing ? 'playing' : 'paused';
   store.subscribe((s, p) => {
     if (s.current?.uid !== p.current?.uid) {
       updateMetadata();

@@ -161,7 +161,7 @@ def test_age_error_then_stand_in_found(client, gated):
     assert r.status_code == 206 and r.content == BLOB and r.headers["content-type"] == "audio/mp4"
     assert r.headers["content-range"] == f"bytes 0-{SIZE - 1}/{SIZE}"
     assert all(f"v={SUB}" in url for url, _ in gated.up.calls)
-    assert stream._heads.get(SUB) is not None or SUB in stream._totals  # head cache / totals keyed on the stand-in
+    assert stream._heads.get(SUB) is not None or any(f"v={SUB}" in u for u in stream._totals)  # head cache / totals keyed on the stand-in
     assert gated.resolves == [ORIG, "dead1234567", SUB]  # later requests resolve nothing
     stored = read_cache("stand-in:" + ORIG, stand_in.HIT_TTL)
     assert stored["id"] == SUB and stored["source"] == "YT Music" and stored["uploader"] == "Tyler, The Creator uploads"

@@ -9,6 +9,7 @@ import { cn } from '../../ui/cn';
 import { LogoMark, Wordmark } from '../../ui/Logo';
 import { useLogin } from './useAuthMutations';
 import { useMe } from './useMe';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const SHAKE_X = [0, -10, 9, -6, 4, 0];
 
@@ -16,6 +17,7 @@ const fieldClass =
   'min-h-12 w-full rounded-2xl border border-line bg-surface px-4 text-body text-fg placeholder:text-fg-3 outline-none transition-colors duration-150 focus:border-accent';
 
 export function LoginPage() {
+  useDocumentTitle('Sign in');
   const { data: me, isFetching } = useMe({ refetchOnMount: 'always' });
   const login = useLogin();
   const reduce = useIsReducedMotion();

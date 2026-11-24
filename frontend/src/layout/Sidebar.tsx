@@ -13,6 +13,9 @@ import { toggleSidebar } from './panelSizes';
 import { ResizeHandle } from './ResizeHandle';
 import { useUiStore } from './uiStore';
 
+/** Routes that a sidebar playlist row lights (its NavLink target). */
+const PLAYLIST_ROW = /^\/playlist\/\d+\/?$/;
+
 export interface SidebarProps {
   /** Rendered in the scrollable playlists area. The shell does not fetch data. */
   playlists?: ReactNode;
@@ -44,9 +47,12 @@ function Brand({ collapsed }: { collapsed: boolean }) {
  */
 export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
   const { pathname } = useLocation();
-  // Only the most specific match: a pushed screen (playlist, album) lights nothing here. Settings has its own row below.
-  const activeTo = activeSidebarTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname);
+  // Most specific match, else the tab the user came from; a playlist route or Settings lights only its own row.
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
+  const settingsActive = pathname === '/settings';
+  // The icon rail draws no playlist rows, so there a playlist route falls back like any pushed screen.
+  const playlistRowActive = !collapsed && PLAYLIST_ROW.test(pathname);
+  const activeTo = activeSidebarTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname, settingsActive || playlistRowActive);
   return (
     <aside
       data-collapsed={collapsed || undefined}
@@ -112,7 +118,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
           className={cn(
             'flex min-h-11 items-center gap-3 rounded-sm text-body font-semibold transition-colors hover:text-fg',
             collapsed ? 'justify-center' : 'px-3',
-            pathname === '/settings' ? 'text-fg' : 'text-fg-2',
+            settingsActive ? 'text-fg' : 'text-fg-2',
           )}
         >
           <Icon name="settings" size={22} />

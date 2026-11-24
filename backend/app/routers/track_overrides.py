@@ -13,6 +13,7 @@ import logging
 import re
 import secrets
 import time
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlalchemy import text
@@ -230,7 +231,9 @@ def _drop_unused_upload(session: Session, url: str | None) -> None:
         (settings.covers_dir / name).unlink(missing_ok=True)
 
 
-UPLOAD_GRACE = 3600.0  # an upload not used by any override after this long is deleted
+# An upload not used by any override after this long is deleted. Generous: the Edit Details
+# sheet may stay open (upload done, not yet saved) for hours.
+UPLOAD_GRACE = 24 * 3600.0
 REAP_EVERY = 3600.0
 
 
@@ -244,11 +247,22 @@ def _referenced_uploads(session: Session) -> set[str]:
     return {name for url in urls if (name := art.uploaded_file(url))}
 
 
+def _db_in_data_dir() -> bool:
+    """Whether the configured database (BOOTLEG_DB) lives in the data folder. A database kept
+    elsewhere may not be the one whose overrides reference these covers (a test or second
+    instance sharing the folder), so its view of "unused" must not delete anything."""
+    path = settings.db_url.removeprefix("sqlite:///")
+    try:
+        return Path(path).resolve().is_relative_to(settings.data_dir.resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def reap_uploads(now: float | None = None) -> int:
     """Delete uploaded artwork files (`art-*` only; playlist covers are never touched) older than
     UPLOAD_GRACE that nothing references: uploads whose edit was never saved."""
     folder = settings.covers_dir
-    if not folder.is_dir():
+    if not folder.is_dir() or not _db_in_data_dir():
         return 0
     now = time.time() if now is None else now
     with Session(get_engine()) as session:

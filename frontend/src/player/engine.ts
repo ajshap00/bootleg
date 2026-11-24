@@ -6,6 +6,7 @@ import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
 import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { gaplessStep, silentWav } from './gapless';
+import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
@@ -23,7 +24,13 @@ const MAX_CONSECUTIVE_FAILURES = 5;
 /** Position publish rate. A bar moves about 2 px/s, so 4 Hz is indistinguishable from per-frame. */
 const PUBLISH_MS = 250;
 export const POSITION_KEY = 'bootleg-player-position';
-const POSITION_SAVE_MS = 5_000;
+/** A killed app (swiped away) loses at most this much of the saved position. */
+const POSITION_SAVE_MS = 1_000;
+
+/** Safari 17+: tells iOS this page plays music (not effects), so it gets a playback audio session. */
+type AudioSessionNavigator = Navigator & { audioSession?: EventTarget & { type: string; state?: string } };
+const audioSession = (): AudioSessionNavigator['audioSession'] =>
+  typeof navigator === 'undefined' ? undefined : (navigator as AudioSessionNavigator).audioSession;
 
 /** Crossfade needs a second element with writable volume: desktop browsers only. */
 export function crossfadeAvailable(): boolean {
@@ -125,6 +132,9 @@ class Engine {
   private restorePosition: { uid: string; position: number } | null = null;
   private failures = 0;
   private started = false;
+  /** Date.now() of a pause the OS forced (call, Siri, other audio); cleared by any user play or pause. */
+  private interruptedAt: number | null = null;
+  private resumeCheckTimer: number | undefined;
   /** Token of a load waiting for its resolve-on-play track to resolve; the element is idle meanwhile. */
   private resolvingToken: number | null = null;
   /** Called when the browser refuses play() without a user gesture (Connect shows "Tap to play here"). */
@@ -184,6 +194,26 @@ class Engine {
       if (s.volume !== p.volume) this.applyVolume();
       if (s.seekRequest && s.seekRequest !== p.seekRequest) this.applySeek(s.seekRequest.position);
     });
+    // Before the first play: a playback session keeps playing on silent mode and in the background.
+    const session = audioSession();
+    if (session) {
+      try {
+        session.type = 'playback';
+      } catch {
+        /* unsupported value */
+      }
+      session.addEventListener('statechange', () => {
+        if (audioSession()?.state !== 'interrupted') this.onReturn();
+      });
+    }
+    // Save the spot whenever the app may be killed next (swiped away from the app switcher).
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.savePosition(true);
+      else this.onReturn();
+    });
+    window.addEventListener('pagehide', () => this.savePosition(true));
+    window.addEventListener('pageshow', () => this.onReturn());
+    window.addEventListener('focus', () => this.onReturn());
     this.applyVolume();
     this.restoreLast();
     startHistoryOutbox();
@@ -194,7 +224,10 @@ class Engine {
     this.crossfadeSuppressed = on;
   }
 
-  /** Show the persisted last track at its saved position, paused. Nothing loads until play. */
+  /**
+   * Show the persisted last track at its saved position, paused, with its source loading there so
+   * one tap plays from that spot. Resolve-on-play tracks (and offline ones not downloaded) load on play.
+   */
   private restoreLast(): void {
     const cur = usePlayerStore.getState().current;
     if (!cur) return;
@@ -210,6 +243,10 @@ class Engine {
       /* storage unavailable */
     }
     setProgress({ position, duration: dur, buffered: 0 });
+    if (isResolveOnPlay(cur.track) || (isOffline() && !downloadedIdFor(cur.track))) return;
+    this.el.preload = 'metadata'; // the spot and duration, not the whole stream, until play
+    this.load(cur, usePlayerStore.getState().loadToken); // applies restorePosition
+    usePlayerStore.getState().setStatus('paused');
   }
 
   private savePosition(force = false): void {
@@ -370,6 +407,7 @@ class Engine {
     this.failures += 1;
     if (this.failures >= MAX_CONSECUTIVE_FAILURES || isOffline()) {
       this.failures = 0;
+      this.stopSilence();
       this.pauseEl(this.el); // the silence held while resolving
       usePlayerStore.setState({ playing: false, status: 'paused' });
       return;
@@ -393,6 +431,7 @@ class Engine {
 
   private play(el: HTMLAudioElement): void {
     const token = this.session.token;
+    el.preload = 'auto';
     eqBeforePlay();
     this.unlock();
     const p = el.play();
@@ -416,7 +455,14 @@ class Engine {
   }
 
   private applyPlaying(playing: boolean): void {
-    if (!playing) this.stopSilence();
+    // The user (or the app for them) decided: an earlier interruption no longer resumes by itself.
+    this.interruptedAt = null;
+    this.clearResumeCheck();
+    if (!playing) {
+      this.stopSilence();
+      // Pause must always silence, whatever state the engine thinks it is in: every element it owns.
+      this.silenceAll();
+    }
     if (this.resolvingToken !== null) {
       // load() reads `playing` once the match arrives; meanwhile only the held silence follows it.
       if (playing) this.holdForResolve();
@@ -431,14 +477,15 @@ class Engine {
       return;
     }
     if (playing) {
-      if (this.el.error || this.session.failed) {
-        // The element errored (or playback gave up on it): play() alone would never reload it.
+      if (isDeadSource(this.health()) || this.session.failed) {
+        // The element errored or lost its source (or playback gave up on it): play() alone would never reload it.
         this.reloadCurrent();
         return;
       }
       this.play(this.el);
       if (this.fade) this.play(this.fade.from);
       this.armStall();
+      this.armResumeCheck();
       this.startFrameLoop();
     } else {
       this.pauseEl(this.el);
@@ -602,11 +649,99 @@ class Engine {
       this.pauseEl(g.to);
       this.pauseEl(this.el);
     } else if (el !== this.el) return;
-    // Paused from outside (headset, OS, lock screen): reflect it in the store.
+    // Paused from outside (OS interruption, unplugged headphones): reflect it in the store, at the exact spot.
+    // Pause events arrive after the fact: one the engine caused (user pause, sleep timer) finds the store
+    // already paused, so it is expected and never counts as an interruption.
+    const expected = !usePlayerStore.getState().playing;
+    const interrupted = isInterruption({ expected, audioSessionState: audioSession()?.state, hidden: document.hidden });
+    if (this.session.item && this.resolvingToken === null) this.publishPosition(el);
     const s = usePlayerStore.getState();
-    if (s.playing) usePlayerStore.setState({ playing: false });
+    if (s.playing) usePlayerStore.setState({ playing: false }); // applyPlaying(false) clears interruptedAt
     usePlayerStore.getState().setStatus('paused');
     this.reportResume();
+    if (interrupted) this.interruptedAt = Date.now();
+  }
+
+  /**
+   * Pause both audio elements unconditionally. Every sound the engine makes plays on one of them
+   * (the track, held silence, a crossfade's outgoing track, a gapless handoff's incoming one).
+   */
+  private silenceAll(): void {
+    this.gaplessPending = null;
+    for (const el of [this.primary, this.secondary]) {
+      if (el && !el.paused) this.pauseEl(el);
+    }
+  }
+
+  // ----- interruptions and returning to the app -----
+
+  private health() {
+    const el = this.el;
+    return { hasError: !!el.error, readyState: el.readyState, networkState: el.networkState };
+  }
+
+  /** Media time to resume from: a seek still waiting for metadata, else the element's, else the last one seen. */
+  private mediaTime(): number {
+    const el = this.el;
+    const pending = this.pendingSeek.get(el);
+    if (pending !== undefined) return pending;
+    if (el.readyState > 0 && !el.error && el.currentTime > 0) return el.currentTime;
+    return this.session.lastTime;
+  }
+
+  /**
+   * The app is visible or focused again, or the OS ended an interruption. Reload a source the
+   * browser dropped while suspended (paused, it only re-buffers at the same spot), and resume
+   * playback a recent interruption stopped. A user's own pause never resumes (applyPlaying clears it).
+   */
+  private onReturn(): void {
+    const s = this.session;
+    if (!s.item || this.resolvingToken !== null || this.fade) return;
+    const playing = usePlayerStore.getState().playing;
+    if (!playing && !s.failed && isDeadSource(this.health())) this.reloadAt(this.el, this.mediaTime());
+    if (playing || this.interruptedAt === null) return;
+    const resume = shouldAutoResume(this.interruptedAt, Date.now());
+    this.interruptedAt = null;
+    if (!resume) return;
+    const el = this.el;
+    const token = s.token;
+    eqBeforePlay();
+    el.play().then(
+      () => {
+        if (token !== this.session.token || el !== this.el || el.paused) return;
+        if (!usePlayerStore.getState().playing) usePlayerStore.setState({ playing: true });
+      },
+      // Needs a tap (iOS): it stays paused at the same spot, source loaded, so one tap resumes at once.
+      () => undefined,
+    );
+  }
+
+  /**
+   * Shortly after play from a pause: if the position has not moved and the element has no data
+   * coming (the stream connection died during a long suspension), reload at the same spot instead
+   * of waiting out the stall timer and skipping. One reload per spot.
+   */
+  private armResumeCheck(): void {
+    this.clearResumeCheck();
+    const s = this.session;
+    const el = this.el;
+    const token = s.token;
+    const at = el.currentTime;
+    const askedAt = performance.now();
+    this.resumeCheckTimer = window.setTimeout(() => {
+      if (token !== this.session.token || el !== this.el || this.resolvingToken !== null) return;
+      if (!usePlayerStore.getState().playing) return;
+      if (!isStalledAfterResume(this.health(), el.currentTime !== at, performance.now() - askedAt)) return;
+      const pos = this.mediaTime();
+      if (s.retryAt !== null && pos <= s.retryAt + 5) return;
+      s.retryAt = pos;
+      this.reloadAt(el, pos);
+    }, RESUME_STALL_MS);
+  }
+
+  private clearResumeCheck(): void {
+    window.clearTimeout(this.resumeCheckTimer);
+    this.resumeCheckTimer = undefined;
   }
 
   private onWaiting(): void {
@@ -636,6 +771,7 @@ class Engine {
     if (s.playedSec >= 2 && this.failures > 0) this.failures = 0;
     if (s.playedSec >= HISTORY_SECONDS) this.postHistory();
     this.publishPosition(el);
+    this.savePosition(); // also here: in the background timeupdate keeps firing while the publish timer may not
     this.syncBuffered();
     this.checkSegment(el);
     this.checkOverrun(el);
@@ -1055,6 +1191,12 @@ class Engine {
     // Already gave up on it: the error event and the rejected play() both report one failure.
     if (!item || this.session.failed) return;
     this.clearTimers();
+    if (!usePlayerStore.getState().playing) {
+      // Paused (a restored or interrupted track whose source died): never skip on its own; play reloads it.
+      this.session.failed = true;
+      usePlayerStore.getState().setStatus('paused');
+      return;
+    }
     if (isOffline() && !downloadedIdFor(item.track)) {
       // Offline and not downloaded: the downloads layer already told the user; just stop quietly.
       this.session.failed = true;
@@ -1141,6 +1283,7 @@ class Engine {
 
   private clearTimers(): void {
     this.clearStall();
+    this.clearResumeCheck();
     this.clearEndTimer();
     window.clearInterval(this.resumeTimer);
     this.resumeTimer = undefined;

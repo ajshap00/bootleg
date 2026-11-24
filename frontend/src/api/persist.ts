@@ -23,7 +23,7 @@ const CAP = 40;
 
 /** Query-key roots worth restoring: per-user library data plus recently opened catalog pages. */
 const USER_ROOTS = ['me', 'playlists', 'library', 'history', 'shares', 'users', 'home'];
-const CAPPED_ROOTS = ['album', 'artist', 'ytplaylist', 'unofficial', 'stats', 'search'];
+const CAPPED_ROOTS = ['album', 'artist', 'artist-images', 'ytplaylist', 'unofficial', 'stats', 'search'];
 /** Search results back the home feed but pile up per query, so they keep the default lifetime in memory. */
 const LONG_LIVED_ROOTS = [...USER_ROOTS, ...CAPPED_ROOTS.filter((r) => r !== 'search')];
 

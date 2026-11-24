@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends
 from sqlmodel import Session
@@ -19,6 +20,7 @@ from ..titles import clean_title
 
 router = APIRouter(prefix="/api/mixtape", dependencies=[Depends(current_user)])
 info_cache: TTLCache[s.VideoInfo] = TTLCache(600)
+log = logging.getLogger("bootleg.mixtape")
 
 
 class EntriesBody(s.Camel):
@@ -32,9 +34,16 @@ async def _info(video_id: str) -> s.VideoInfo:
 
 
 def _override(video_id: str) -> list[s.MixtapeEntry] | None:
+    """The saved tracklist; one saved before validation tightened and now unreadable is ignored."""
     with Session(get_engine()) as session:
         row = session.get(MixtapeOverride, video_id)
-        return [s.MixtapeEntry.model_validate(e) for e in json.loads(row.entries)] if row else None
+        if row is None:
+            return None
+        try:
+            return [s.MixtapeEntry.model_validate(e) for e in json.loads(row.entries)]
+        except ValueError:  # bad JSON, or a ValidationError
+            log.warning("ignoring unreadable mixtape override for %s", video_id)
+            return None
 
 
 def _save(video_id: str, payload: str) -> None:
@@ -98,7 +107,18 @@ async def put_mixtape(video_id: str, body: EntriesBody, _: CurrentUser) -> s.Mix
         raise ApiError(400, "every entry needs a title and a start >= 0")
     if any(b.start <= a.start for a, b in zip(entries, entries[1:])):
         raise ApiError(400, "entry starts must be strictly increasing")
-    payload = json.dumps([e.model_dump(by_alias=True) for e in entries])
+    # Segment track ids are `{videoId}@{whole seconds}`: two starts in one second would share an id.
+    if any(int(b.start) <= int(a.start) for a, b in zip(entries, entries[1:])):
+        raise ApiError(422, "entry starts must be at least one whole second apart")
+    info = await _info(video_id)
+    if info.duration > 0 and any(e.start >= info.duration for e in entries):
+        raise ApiError(422, f"every entry must start before the end of the video ({int(info.duration)} s)")
+    # Build before saving: a list that cannot become tracks must never be stored for everyone.
+    try:
+        mp.entries_to_tracks(entries, video_id=video_id, duration=info.duration, default_artist="", artwork_url=None)
+    except ValueError as exc:  # a pydantic ValidationError
+        raise ApiError(422, "these entries cannot be turned into tracks") from exc
+    payload = json.dumps([e.model_dump(by_alias=True) for e in entries], allow_nan=False)
     await run_db(_save, video_id, payload)
     return await build(video_id)
 

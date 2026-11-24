@@ -29,4 +29,4 @@ VOLUME /data
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
     CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health').status==200 else 1)"
-CMD ["sh", "-c", "uvicorn app.main:app --host ${BOOTLEG_HOST} --port ${BOOTLEG_PORT} --proxy-headers"]
+CMD ["sh", "-c", "uvicorn app.main:app --host ${BOOTLEG_HOST} --port ${BOOTLEG_PORT} --proxy-headers --timeout-graceful-shutdown 5"]

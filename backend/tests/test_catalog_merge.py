@@ -373,3 +373,38 @@ def test_album_summary_maps_unknown_catalog_kinds_to_album():
 
     row = {"id": "spotify:x", "title": "Best Of", "artist": "A", "kind": "compilation"}
     assert cm.album_summary(row).kind == "album"
+
+
+def test_resolve_miss_is_remembered(login, client, monkeypatch):
+    """"No match" is not re-searched on the next request (each Range request of a `spotify:`
+    stream resolves again); a changed title searches again; a failed search sticks only briefly."""
+    from app import spotify_match as sm
+    from app.routers import imports
+
+    login()
+    row = {"title": "Song", "failed": False}
+    searches = []
+
+    async def source(track_id):
+        return sm.CsvRow(row["title"], "Artist", None, 200)
+
+    async def cascade(r, mode):
+        searches.append(r.title)
+        return imports.MatchResult(), row["failed"]
+
+    monkeypatch.setattr(imports, "resolve_source", source)
+    monkeypatch.setattr(imports, "cascade", cascade)
+    for _ in range(3):
+        assert client.get("/api/resolve/itunes:123").status_code == 404
+    assert searches == ["Song"]
+    row["title"] = "Song (fixed in Edit Details)"
+    assert client.get("/api/resolve/itunes:123").status_code == 404
+    assert searches == ["Song", "Song (fixed in Edit Details)"]
+
+    row["title"], row["failed"] = "Other", True
+    client.get("/api/resolve/itunes:123")
+    key = next(k for k in imports._match_misses if "other" in k)
+    assert imports._match_misses[key] - __import__("time").monotonic() <= imports.MISS_FAILED_TTL
+    imports._match_misses[key] = 0.0  # expired
+    client.get("/api/resolve/itunes:123")
+    assert searches[-2:] == ["Other", "Other"]

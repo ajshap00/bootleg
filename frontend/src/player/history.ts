@@ -1,6 +1,9 @@
 import { api, isApiError } from '../api/client';
 import { isOffline, useConnectivity } from '../api/connectivity';
-import { OUTBOX_MAX, enqueue, isRetryable, parseOutbox, removeEntry } from './outbox';
+import { queryClient } from '../api/queryClient';
+import type { User } from '../api/types';
+import { ME_KEY } from '../features/auth/useMe';
+import { OUTBOX_MAX, enqueue, entriesFor, isRetryable, parseOutbox, removeEntry } from './outbox';
 import type { OutboxEntry } from './outbox';
 
 const OUTBOX_KEY = 'bootleg-history-outbox';
@@ -26,13 +29,16 @@ function write(list: OutboxEntry[]): void {
 
 const statusOf = (e: unknown): number | null => (isApiError(e) ? e.status : null);
 
+/** The signed-in user's id; undefined while unknown or signed out. */
+const currentUserId = (): number | undefined => queryClient.getQueryData<User | null>(ME_KEY)?.id;
+
 let seq = 0;
 const newId = () => `${Date.now().toString(36)}-${(++seq).toString(36)}`;
 
 /** Record a play. Offline, or when the POST fails for lack of a server, it waits in the outbox. */
 export function recordPlay(body: Record<string, unknown>): void {
   // The server stamps played_at itself; playedAt keeps the real time for when it learns to read it.
-  const entry: OutboxEntry = { id: newId(), body: { ...body, playedAt: new Date().toISOString() } };
+  const entry: OutboxEntry = { id: newId(), body: { ...body, playedAt: new Date().toISOString() }, userId: currentUserId() };
   if (isOffline()) {
     write(enqueue(read(), entry, OUTBOX_MAX));
     return;
@@ -47,10 +53,18 @@ let flushing = false;
 /** Send queued plays oldest first, one at a time. Storage stays the source of truth throughout. */
 export async function flushHistoryOutbox(): Promise<void> {
   if (flushing || isOffline()) return;
+  // Plays belong to whoever recorded them: wait until the session is known, and drop anyone else's.
+  const userId = currentUserId();
+  if (userId === undefined) return;
   flushing = true;
   const sent = new Set<string>();
   try {
+    const all = read();
+    const mine = entriesFor(all, userId);
+    if (mine.length !== all.length) write(mine);
     for (;;) {
+      // The session ended mid-flush (sign-out, another account): keep the rest for their owner.
+      if (currentUserId() !== userId) return;
       const head = read()[0];
       // Seen again: storage refused the removal, so stop rather than resend it in a loop.
       if (!head || sent.has(head.id)) return;
@@ -58,7 +72,9 @@ export async function flushHistoryOutbox(): Promise<void> {
       try {
         await api.post('/api/history', head.body);
       } catch (e) {
-        if (isRetryable(statusOf(e))) return; // still unreachable: try again on the next reconnect
+        const status = statusOf(e);
+        if (isRetryable(status)) return; // still unreachable: try again on the next reconnect
+        if (status === 401) return; // session expired: keep them for after the next sign-in as this user
         // Rejected (4xx): it would fail the same way forever, so drop it.
       }
       write(removeEntry(read(), head.id));

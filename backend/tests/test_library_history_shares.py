@@ -66,3 +66,85 @@ def test_sharing_flow(login, client, make_user):
     assert all(i["seen"] for i in client.get("/api/shares").json())
     client.post("/api/auth/login", json={"username": "alice", "password": "pw-12345"})
     assert client.post(f"/api/shares/{inbox[0]['id']}/seen").status_code == 404  # not the recipient
+
+
+def test_accepting_a_playlist_share_twice_returns_the_same_copy(login, client, make_user):
+    login("alice")
+    make_user("bob")
+    pid = client.post("/api/playlists", json={"name": "Mix", "tracks": [track("a1111111111")]}).json()["id"]
+    client.post("/api/shares", json={"toUserId": 2, "kind": "playlist", "playlistId": pid})
+    client.post("/api/auth/login", json={"username": "bob", "password": "pw-12345"})
+    share_id = client.get("/api/shares").json()[0]["id"]
+    first = client.post(f"/api/shares/{share_id}/accept").json()
+    second = client.post(f"/api/shares/{share_id}/accept").json()
+    assert first["id"] == second["id"]
+    assert [p["name"] for p in client.get("/api/playlists").json()] == ["Mix"]
+    client.delete(f"/api/playlists/{first['id']}")  # deleted copy: accepting again makes a new one
+    third = client.post(f"/api/shares/{share_id}/accept").json()
+    assert third["trackCount"] == 1 and len(client.get("/api/playlists").json()) == 1
+
+
+def test_non_finite_and_negative_numbers_are_rejected(login, client):
+    """NaN/Infinity would be stored as null and break every later read of the track."""
+    login()
+    for bad in ("NaN", "Infinity", "-Infinity", "1e999"):
+        body = '{"track": %s}' % __import__("json").dumps(track("a1111111111")).replace('"duration": 200', f'"duration": {bad}')
+        r = client.post("/api/history", content=body, headers={"content-type": "application/json"})
+        assert r.status_code == 422, (bad, r.text)
+    assert client.post("/api/history", json={"track": track("a1111111111", duration=-1)}).status_code == 422
+    assert client.post("/api/history", json={"track": track("a1111111111"), "position": -5}).status_code == 422
+    r = client.put("/api/resume/a1111111111", content='{"position": NaN}', headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert client.put("/api/resume/a1111111111", json={"position": -1}).status_code == 422
+    assert client.get("/api/history").json() == []
+
+
+def test_a_bad_stored_track_never_fails_a_whole_list(login, client):
+    from sqlmodel import Session
+
+    from app.db import get_engine
+    from app.models import TrackRow
+
+    login()
+    pid = client.post("/api/playlists", json={"name": "P", "tracks": [track("a1111111111"), track("b2222222222")]}).json()["id"]
+    client.post("/api/history", json={"track": track("a1111111111")})
+    client.post("/api/history", json={"track": track("b2222222222")})
+    client.put("/api/library/likes", json=track("a1111111111"))
+    client.put("/api/library/likes", json=track("b2222222222"))
+    with Session(get_engine()) as session:
+        row = session.get(TrackRow, "a1111111111")
+        row.data = row.data.replace('"duration":200.0', '"duration":null')  # a NaN saved by an older version
+        assert '"duration":null' in row.data
+        session.add(row)
+        broken = session.get(TrackRow, "b2222222222")
+        broken.data = "{not json"
+        session.add(broken)
+        session.commit()
+    pl = client.get(f"/api/playlists/{pid}")
+    assert pl.status_code == 200
+    assert [(e["track"]["id"], e["track"]["duration"]) for e in pl.json()["entries"]] == [("a1111111111", 0)]
+    assert client.get("/api/history").status_code == 200
+    assert [t["id"] for t in client.get("/api/library/likes").json()] == ["a1111111111"]
+    assert client.get("/api/stats/overview?days=30").status_code == 200
+    # saving the track again repairs it
+    assert client.post("/api/history", json={"track": track("a1111111111")}).status_code == 200
+
+
+def test_stats_custom_range_outside_1900_2100_is_422(login, client):
+    login()
+    for frm, to in (("0001-01-01", "0001-01-02"), ("9999-12-30", "9999-12-31"), ("1899-12-31", "1900-01-05")):
+        assert client.get(f"/api/stats/overview?from={frm}&to={to}").status_code == 422
+    assert client.get("/api/stats/overview?from=2026-01-01&to=2026-01-31").status_code == 200
+
+
+def test_stored_source_upgrades_youtube_to_ytmusic_only(login, client):
+    login()
+    yt_copy = track("a1111111111", source="youtube")
+    client.post("/api/history", json={"track": yt_copy})
+    client.post("/api/history", json={"track": {**yt_copy, "source": "ytmusic", "videoId": "zzzzzzzzzzz"}})
+    got = client.get("/api/history?limit=1").json()[0]["track"]
+    assert (got["source"], got["videoId"]) == ("ytmusic", "a1111111111")  # source upgraded, audio frozen
+    client.post("/api/history", json={"track": {**yt_copy, "source": "youtube"}})
+    assert client.get("/api/history?limit=1").json()[0]["track"]["source"] == "ytmusic"  # never back
+    client.post("/api/history", json={"track": {**yt_copy, "source": "soundcloud"}})
+    assert client.get("/api/history?limit=1").json()[0]["track"]["source"] == "ytmusic"

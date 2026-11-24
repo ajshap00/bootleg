@@ -21,29 +21,85 @@ function focusables(root: HTMLElement): HTMLElement[] {
   );
 }
 
-/** Inert every other child of <body>; returns the ones this call flipped so only those are restored. */
+/** How many open layers hold each element inert; it is released when the last one closes. */
+const inertHolds = new Map<HTMLElement, number>();
+
+/** Inert every other child of <body>; returns the ones this call holds so only those are released. */
 function inertOthers(node: HTMLElement): HTMLElement[] {
   let top: HTMLElement | null = node;
   while (top && top.parentElement !== document.body) top = top.parentElement;
   if (!top) return [];
-  const flipped: HTMLElement[] = [];
+  const held: HTMLElement[] = [];
   for (const el of Array.from(document.body.children)) {
-    if (!(el instanceof HTMLElement) || el === top || el.inert || el.hasAttribute(MODAL_EXEMPT_ATTR)) continue;
+    if (!(el instanceof HTMLElement) || el === top || el.hasAttribute(MODAL_EXEMPT_ATTR)) continue;
     if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+    const holds = inertHolds.get(el) ?? 0;
+    // Inert for some other reason (not a layer): leave it alone.
+    if (holds === 0 && el.inert) continue;
+    inertHolds.set(el, holds + 1);
     el.inert = true;
-    flipped.push(el);
+    held.push(el);
   }
-  return flipped;
+  return held;
+}
+
+function releaseInert(held: HTMLElement[]): void {
+  for (const el of held) {
+    const holds = (inertHolds.get(el) ?? 1) - 1;
+    if (holds > 0) {
+      inertHolds.set(el, holds);
+    } else {
+      inertHolds.delete(el);
+      el.inert = false;
+    }
+  }
+}
+
+/**
+ * For each element that took focus, the element focus came from (null: nothing was focused).
+ * A child's autoFocus runs before the layer's effect, so this recovers the real opener.
+ */
+const focusedFrom = new WeakMap<Element, Element | null>();
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'focusin',
+    (e) => {
+      if (e.target instanceof Element) focusedFrom.set(e.target, e.relatedTarget instanceof Element ? e.relatedTarget : null);
+    },
+    true,
+  );
+}
+
+/** The element focused before the layer opened, even when a child inside it already autofocused. */
+function openerOf(node: HTMLElement): HTMLElement | null {
+  let el: Element | null | undefined = document.activeElement;
+  // Walk back through focus moves that stayed inside the layer.
+  for (let i = 0; el && node.contains(el) && i < 5; i++) el = focusedFrom.get(el);
+  return el instanceof HTMLElement && el !== document.body && !node.contains(el) ? el : null;
+}
+
+const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
+
+/** Focusing a text field on a touch screen raises the keyboard: never do that just to restore focus. */
+function raisesKeyboard(el: HTMLElement): boolean {
+  if (!window.matchMedia?.('(pointer: coarse)').matches) return false;
+  if (el instanceof HTMLTextAreaElement || el.isContentEditable) return true;
+  return el instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(el.type);
 }
 
 export interface ModalLayerOptions {
   /** Make the rest of the page inert (dialogs). Off for popover menus, whose click-outside backdrop is a sibling. */
   inert?: boolean;
+  /**
+   * What takes focus on open: the first control (default), or the layer root itself, so Space and
+   * Enter reach page-level shortcuts (play/pause) instead of pressing a button.
+   */
+  focus?: 'first' | 'container';
 }
 
 /**
  * Modal focus management for sheets, dialogs and menus while `active`:
- * moves focus inside (first control, else the layer itself) unless a child already took it,
+ * moves focus inside (first control or the layer itself, per `focus`) unless a child already took it,
  * traps Tab, closes on Escape (unless a child handled it first), optionally inerts the page,
  * and on close returns focus to the element that opened it.
  */
@@ -51,7 +107,7 @@ export function useModalLayer(
   ref: RefObject<HTMLElement | null>,
   active: boolean,
   onClose: () => void,
-  { inert = true }: ModalLayerOptions = {},
+  { inert = true, focus = 'first' }: ModalLayerOptions = {},
 ): void {
   const closeRef = useRef(onClose);
   useEffect(() => {
@@ -62,13 +118,13 @@ export function useModalLayer(
     if (!active) return;
     const node = ref.current;
     if (!node) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const opener = openerOf(node);
     const layer: Layer = { node: () => ref.current, close: () => closeRef.current() };
     stack.push(layer);
-    const flipped = inert ? inertOthers(node) : [];
+    const held = inert ? inertOthers(node) : [];
 
     if (!node.contains(document.activeElement)) {
-      const target = focusables(node)[0] ?? node;
+      const target = (focus === 'first' && focusables(node)[0]) || node;
       if (target === node && !node.hasAttribute('tabindex')) node.tabIndex = -1;
       target.focus({ preventScroll: true });
     }
@@ -115,9 +171,11 @@ export function useModalLayer(
       const at = stack.indexOf(layer);
       const wasTop = at === stack.length - 1;
       if (at >= 0) stack.splice(at, 1);
-      for (const el of flipped) el.inert = false;
+      releaseInert(held);
       // A newer layer opened from this one (a menu item opening a sheet) keeps its focus.
-      if (wasTop && opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+      if (wasTop && opener?.isConnected && !opener.closest('[inert]') && !raisesKeyboard(opener)) {
+        opener.focus({ preventScroll: true });
+      }
     };
-  }, [active, ref, inert]);
+  }, [active, ref, inert, focus]);
 }

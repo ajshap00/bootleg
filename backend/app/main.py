@@ -19,7 +19,7 @@ from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import catalog, connect, history, home, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
+from .routers import artist_images, catalog, connect, history, home, imports, library, mixtape, playlists, shares, stats, track_overrides, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -175,7 +175,7 @@ def create_app() -> FastAPI:
     app.add_middleware(BodyLimit)  # outermost: refuses before anything reads the body
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, home.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
-              track_overrides.router,
+              track_overrides.router, artist_images.router,
               connect.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():

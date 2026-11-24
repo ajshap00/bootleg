@@ -39,15 +39,25 @@ function bestMatch(items: readonly NavItem[], pathname: string): NavItem | null 
 
 /** Tab the user was last in; kept while they are on a screen pushed from it (a playlist, an album). Null before any tab. */
 let lastTab: string | null = null;
+/** Same for the desktop sidebar, where Stats, Import and Shares count as tabs too (kept apart so the tab bar never gets one). */
+let lastSidebarItem: string | null = null;
 
 /**
- * Desktop sidebar: only the most specific item matching `pathname`, else nothing (a playlist route
- * lights its sidebar playlist, not Home).
+ * Desktop sidebar: the most specific matching item, or, on a pushed screen, the tab the user came
+ * from (same rule as the tab bar). `otherRowActive` is true when a sidebar row outside `items` (a
+ * playlist, Settings) lights for this route; then that row is the only highlight. A deep link with no tab history lights nothing.
  */
-export function activeSidebarTo(items: readonly NavItem[], pathname: string): string | null {
+export function activeSidebarTo(
+  items: readonly NavItem[],
+  pathname: string,
+  otherRowActive = false,
+): string | null {
   const hit = bestMatch(items, pathname);
   if (hit && NAV_ITEMS.includes(hit)) lastTab = hit.to;
-  return hit?.to ?? null;
+  if (hit) lastSidebarItem = hit.to;
+  if (hit) return hit.to;
+  if (otherRowActive) return null;
+  return lastSidebarItem !== null && items.some((item) => item.to === lastSidebarItem) ? lastSidebarItem : null;
 }
 
 /**

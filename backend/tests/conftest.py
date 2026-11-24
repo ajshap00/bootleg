@@ -15,6 +15,13 @@ from app.auth import create_user  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _no_remembered_match_misses():
+    from app.routers import imports
+
+    imports._match_misses.clear()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_login_throttles():
     """Every test client shares one address: failed logins never carry over between tests."""
     from app import auth

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -23,6 +24,7 @@ from .. import spotify_match as sm
 from .. import spotify_history as sh
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
+from ..cache import BoundedDict
 from ..db import get_engine, run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
@@ -38,6 +40,12 @@ MAX_ROWS = 1000
 CONCURRENCY = 4
 CACHE_TTL = timedelta(days=30)
 RETRY_SECONDS = 1.0
+# "No match" is remembered briefly, in memory: a `spotify:` stream resolves again on every Range
+# request, and each would otherwise rerun the whole search cascade. After a failed search only
+# for a moment, so an upstream blip does not leave the track unplayable.
+MISS_TTL = 600.0
+MISS_FAILED_TTL = 30.0
+_match_misses: BoundedDict[str, float] = BoundedDict(4096)  # cache key -> monotonic expiry
 log = logging.getLogger("bootleg.imports")
 
 
@@ -161,11 +169,15 @@ async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
 
 
 async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
-    """Cached cascade: a match is reused for 30 days. "No match" and results after a failed search are not
-    cached: YT Music answers empty under load, and that must not stick."""
+    """Cached cascade: a match is reused for 30 days. "No match" is kept only in memory for MISS_TTL
+    (MISS_FAILED_TTL after a failed search), and results after a failed search are not stored:
+    YT Music answers empty under load, and that must not stick."""
     if row.local and not sm.local_usable(row):
         return MatchResult()
     key = sm.cache_key(row, mode)
+    expiry = _match_misses.get(key)
+    if expiry is not None and time.monotonic() < expiry:
+        return MatchResult()
     cached = await run_db(read_cache, key, CACHE_TTL)
     if cached is not None:
         return MatchResult(
@@ -180,6 +192,8 @@ async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
             "confidence": result.confidence,
             "alternatives": [t.model_dump(mode="json") for t in result.alternatives],
         })
+    elif result.match is None:
+        _match_misses[key] = time.monotonic() + (MISS_FAILED_TTL if failed else MISS_TTL)
     return result
 
 

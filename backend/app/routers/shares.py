@@ -5,6 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import Field
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from .. import schemas as s
@@ -94,12 +95,21 @@ def mark_seen(share_id: int, user: CurrentUser, session: DbSession) -> dict[str,
     return {"ok": True}
 
 
+def _accepted_copy(session: Session, row: ShareRow, user: User) -> Playlist | None:
+    """The copy an earlier accept made, if the recipient still has it."""
+    pl = session.get(Playlist, row.accepted_playlist_id) if row.accepted_playlist_id else None
+    return pl if pl is not None and pl.user_id == user.id else None
+
+
 @router.post("/{share_id}/accept", response_model=s.Playlist)
 def accept(share_id: int, user: CurrentUser, session: DbSession) -> s.Playlist:
     row = _inbox_row(session, user, share_id)
     source = session.get(Playlist, row.playlist_id) if row.playlist_id else None
     if row.kind != "playlist" or source is None:
         raise ApiError(400, "this share has no playlist to accept")
+    accepted = _accepted_copy(session, row, user)
+    if accepted is not None:
+        return playlist_full(session, accepted)
     entries = session.exec(
         select(PlaylistEntry).where(PlaylistEntry.playlist_id == source.id).order_by(PlaylistEntry.position)  # type: ignore[arg-type]
     ).all()
@@ -108,8 +118,19 @@ def accept(share_id: int, user: CurrentUser, session: DbSession) -> s.Playlist:
     session.add(copy)
     session.flush()
     insert_tracks(session, copy, [tracks[e.track_id] for e in entries if e.track_id in tracks], None)
-    row.seen = True
-    session.add(row)
+    # Claim the share for this copy unless a concurrent accept already did.
+    claimed = session.exec(
+        update(ShareRow)  # type: ignore[call-overload]
+        .where(ShareRow.id == row.id, ShareRow.accepted_playlist_id == row.accepted_playlist_id)  # type: ignore[arg-type]
+        .values(accepted_playlist_id=copy.id, seen=True)
+    ).rowcount
+    if not claimed:
+        session.rollback()
+        session.refresh(row)
+        accepted = _accepted_copy(session, row, user)
+        if accepted is None:
+            raise ApiError(409, "accept conflicted with another request; try again")
+        return playlist_full(session, accepted)
     session.commit()
     session.refresh(copy)
     return playlist_full(session, copy)

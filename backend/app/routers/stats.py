@@ -25,7 +25,7 @@ from .. import stats_agg as sa
 from ..auth import CurrentUser, current_user
 from ..db import get_engine, run_db
 from ..models import HistoryRow, TrackRow
-from ..tracks_repo import iso
+from ..tracks_repo import iso, parse_track
 
 router = APIRouter(prefix="/api/stats", dependencies=[Depends(current_user)])
 
@@ -68,6 +68,8 @@ def period(
     if from_ is not None or to is not None:
         if days is not None or from_ is None or to is None:
             raise HTTPException(422, "pass days, or both from and to")
+        if not (date(1900, 1, 1) <= from_ and to <= date(2100, 12, 31)):
+            raise HTTPException(422, "from and to must fall between 1900 and 2100")
         if from_ > to or (to - from_).days >= MAX_CUSTOM_DAYS:
             raise HTTPException(422, "from must be on or before to, at most 10 years apart")
         lo = datetime.combine(from_, datetime.min.time(), timezone.utc) - offset
@@ -122,7 +124,10 @@ def _metas(session: Session, ids: list[str]) -> dict[str, sa.Meta]:
     arts = overrides.album_arts(session)
     for i in range(0, len(ids), 500):
         for tid, data in session.exec(select(TrackRow.id, TrackRow.data).where(col(TrackRow.id).in_(ids[i:i + 500]))).all():
-            out[tid] = sa.Meta.from_json(tid, overrides.apply_json(tid, data, ovs, arts))
+            try:
+                out[tid] = sa.Meta.from_json(tid, overrides.apply_json(tid, data, ovs, arts))
+            except (ValueError, TypeError, AttributeError):  # an unreadable row: leave it out
+                continue
     return out
 
 
@@ -206,8 +211,11 @@ def _tracks(ctx: Ctx, songs: dict[str, sa.Acc], sort: sa.Sort, limit: int | None
     out: list[s.TrackStat] = []
     for i, (k, acc) in enumerate(sa.ranked(songs, sort, title)[:limit]):
         tid = ctx.ident.song_track[k]
+        track = parse_track(ctx.metas[tid].data)
+        if track is None:
+            continue
         out.append(s.TrackStat(
-            rank=i + 1, track=s.Track.model_validate_json(ctx.metas[tid].data), streams=acc.streams,
+            rank=i + 1, track=track, streams=acc.streams,
             seconds=round(acc.seconds, 1), artist_key=ctx.ident.artist_of[tid], album_key=ctx.ident.album_of.get(tid),
         ))
     return out

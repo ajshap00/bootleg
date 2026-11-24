@@ -43,6 +43,7 @@ export const qk = {
   artistUnreleased: (id: string) => ['artist', id, 'unreleased'] as const,
   unofficial: (id: string) => ['unofficial', id] as const,
   ytPlaylist: (id: string) => ['ytplaylist', id] as const,
+  artistImages: (ids: readonly string[]) => ['artist-images', ids.join(',')] as const,
   track: (videoId: string) => ['track', videoId] as const,
   related: (videoId: string) => ['related', videoId] as const,
   lyrics: (p: LyricsParams) => ['lyrics', p.videoId, p.title, p.artist, Math.round(p.duration)] as const,
@@ -151,6 +152,28 @@ export function useSuggest(q: string) {
     enabled: term.length > 0,
     placeholderData: keepPreviousData,
     staleTime: TEN_MIN,
+  });
+}
+
+/** Most artist ids one `/api/artist-images` request takes. */
+export const ARTIST_IMAGES_MAX = 40;
+
+/**
+ * Pictures for up to 40 artists in one request: id to image URL, or null when the artist has none.
+ * Pictures rarely change, so the answer is kept a day (and persisted to disk).
+ */
+export function useArtistImages(ids: readonly string[]) {
+  // The first 40 distinct ids (callers pass the most prominent first), sorted so order changes reuse the cache.
+  const key = [...new Set(ids)].slice(0, ARTIST_IMAGES_MAX).sort();
+  return useQuery({
+    queryKey: qk.artistImages(key),
+    queryFn: ({ signal }): Promise<Record<string, string | null>> =>
+      api
+        .get<{ images: Record<string, string | null> }>('/api/artist-images', { query: { ids: key.join(',') }, signal })
+        .then((r) => r.images),
+    enabled: key.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 24 * 60 * 60_000,
   });
 }
 

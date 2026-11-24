@@ -96,6 +96,7 @@ def prune_external_cache(engine: Engine) -> int:
 _ADDED_COLUMNS = {
     "history": {"source": "VARCHAR", "seconds": "FLOAT", "context_route": "VARCHAR", "context_label": "VARCHAR"},
     "track_overrides": {"track_number": "INTEGER", "artwork_url": "VARCHAR", "created_at": "DATETIME"},
+    "shares": {"accepted_playlist_id": "INTEGER"},
 }
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_history_user_played ON history (user_id, played_at)",

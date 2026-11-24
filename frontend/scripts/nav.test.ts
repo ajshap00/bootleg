@@ -13,10 +13,14 @@ test('mobile: a deep link before any tab lights nothing; pushed screens keep the
   assert.equal(activeTabTo(NAV_ITEMS, '/artist/y'), '/search');
 });
 
-test('desktop: only the most specific match, never a fallback', () => {
+test('desktop: most specific match, else the tab the user came from; playlist rows light alone', () => {
   assert.equal(activeSidebarTo(all, '/'), '/');
-  assert.equal(activeSidebarTo(all, '/playlist/3'), null);
+  assert.equal(activeSidebarTo(all, '/album/x'), '/');
+  assert.equal(activeSidebarTo(all, '/playlist/3', true), null);
   assert.equal(activeSidebarTo(all, '/stats/artist/abc'), '/stats');
-  assert.equal(activeSidebarTo(all, '/statsx'), null);
-  assert.equal(activeSidebarTo(all, '/settings'), null);
+  assert.equal(activeSidebarTo(all, '/artist/y'), '/stats');
+  assert.equal(activeSidebarTo(all, '/statsx'), '/stats');
+  assert.equal(activeSidebarTo(all, '/library'), '/library');
+  assert.equal(activeSidebarTo(all, '/settings', true), null);
+  assert.equal(activeSidebarTo(all, '/album/z'), '/library');
 });

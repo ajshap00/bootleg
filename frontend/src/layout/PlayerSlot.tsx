@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence } from 'motion/react';
@@ -26,12 +26,14 @@ export function PlayerSlot() {
   useEffect(() => initPlayer(), []);
   usePlayerKeyboard();
 
-  useEffect(() => {
+  // Layout effects: a restored track must reach the shell before first paint, or the right panel
+  // and mini-player space pop in a frame late.
+  useLayoutEffect(() => {
     setHasTrack(hasTrack);
     return () => setHasTrack(false);
   }, [hasTrack, setHasTrack]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setPlayerVisible(hasTrack && !desktop);
     return () => setPlayerVisible(false);
   }, [hasTrack, desktop, setPlayerVisible]);

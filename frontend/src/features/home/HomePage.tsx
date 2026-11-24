@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { useHistory, useLikeIds, useLikes, usePlaylists, useShares } from '../../api/queries';
+import { useArtistImages, useHistory, useLikeIds, useLikes, usePlaylists, useShares } from '../../api/queries';
 import type { PlaylistSummary, Share } from '../../api/types';
 import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
@@ -242,6 +242,29 @@ export function HomePage() {
     return { hero, quick, recent, artists, fromSearch, seen };
   }, [history.data, qc, visits, terms, mine]);
 
+  // Artist pictures in one batched request, most prominent first; initials show while loading or when there is none.
+  const artistIds = useMemo(
+    () =>
+      [...(feed.hero ? [feed.hero] : []), ...feed.quick, ...feed.recent, ...feed.artists, ...feed.fromSearch]
+        .filter((i) => i.kind === 'artist' && !i.artworkUrl)
+        .map((i) => i.id),
+    [feed],
+  );
+  const images = useArtistImages(artistIds).data;
+  const withArt = useMemo(() => {
+    if (!images) return feed;
+    const pic = (i: HomeItem): HomeItem =>
+      i.kind === 'artist' && !i.artworkUrl && images[i.id] ? { ...i, artworkUrl: images[i.id] } : i;
+    return {
+      ...feed,
+      hero: feed.hero && pic(feed.hero),
+      quick: feed.quick.map(pic),
+      recent: feed.recent.map(pic),
+      artists: feed.artists.map(pic),
+      fromSearch: feed.fromSearch.map(pic),
+    };
+  }, [feed, images]);
+
   const back = useMemo(() => {
     const d = rediscover.data;
     if (!d) return [];
@@ -264,8 +287,8 @@ export function HomePage() {
   }, [loading]);
   const animate = reveal && !loading;
 
-  const hero = feed.hero ? (
-    <HomeHero key={feed.hero.key} item={feed.hero} />
+  const hero = withArt.hero ? (
+    <HomeHero key={withArt.hero.key} item={withArt.hero} />
   ) : likeCount > 0 ? (
     <LikedHero count={likeCount} />
   ) : (
@@ -298,20 +321,20 @@ export function HomePage() {
       ) : (
         <>
           {section(
-            <div className={cn(TOP_ROW, feed.quick.length > 0 && TOP_ROW_SPLIT, GUTTER)}>
+            <div className={cn(TOP_ROW, withArt.quick.length > 0 && TOP_ROW_SPLIT, GUTTER)}>
               {hero}
-              {feed.quick.length > 0 && (
+              {withArt.quick.length > 0 && (
                 <div className={QUICK_GRID}>
-                  {feed.quick.map((it, i) => (
+                  {withArt.quick.map((it, i) => (
                     <QuickTile key={it.key} item={it} className={i >= QUICK_PHONE ? 'hidden lg:flex' : undefined} />
                   ))}
                 </div>
               )}
             </div>,
           )}
-          {feed.recent.length > 0 && section(<ItemShelf title="Recently played" items={feed.recent} seeAll={<SeeAll to="/library/history" />} />)}
+          {withArt.recent.length > 0 && section(<ItemShelf title="Recently played" items={withArt.recent} seeAll={<SeeAll to="/library/history" />} />)}
           {releases.length > 0 && section(<NewReleases items={releases} />)}
-          {feed.artists.length > 0 && section(<ItemShelf title="Your top artists" items={feed.artists} seeAll={<SeeAll to="/stats" />} />)}
+          {withArt.artists.length > 0 && section(<ItemShelf title="Your top artists" items={withArt.artists} seeAll={<SeeAll to="/stats" />} />)}
           {(likeCount > 0 || mine.length > 0) &&
             section(
               <Shelf title="Your playlists" gutter={GUTTER} seeAll={<SeeAll to="/library" />}>
@@ -330,7 +353,7 @@ export function HomePage() {
               </Shelf>,
             )}
           {shared.length > 0 && section(<SharedPlaylists shown={shared} />)}
-          {feed.fromSearch.length > 0 && section(<ItemShelf title="From your searches" items={feed.fromSearch} />)}
+          {withArt.fromSearch.length > 0 && section(<ItemShelf title="From your searches" items={withArt.fromSearch} />)}
         </>
       )}
     </div>

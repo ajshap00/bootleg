@@ -396,14 +396,42 @@ def test_client_disconnect_closes_current_and_prefetched_piece(upstream, monkeyp
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(http=http)))
 
     async def run():
-        first = await stream._open_span(request, VID, 0, 699_999)
-        body = stream._relay_spans(request, VID, first, 700_000, SIZE - 1)
-        await body.__anext__()  # client reads one chunk, then goes away
+        first = await stream._open_span(request, VID, 0, 699_999, SIZE)
+        body = stream._relay_spans(request, VID, first, 700_000, SIZE - 1, SIZE)
+        await body.__anext__()  # one chunk read: the piece is far from drained, nothing prefetched
+        await asyncio.sleep(0.01)
+        assert len(opened) == 1
+        got = stream.CHUNK
+        while 700_000 - got > stream.NEXT_SPAN_LEAD:  # read on until the piece is nearly drained
+            got += len(await body.__anext__())
         await asyncio.sleep(0.01)  # let the prefetch of the next piece land
-        await body.aclose()
+        await body.aclose()  # then the client goes away
 
     asyncio.run(run())
     assert len(opened) == 2 and all(s.closed for s in opened)
+
+
+def test_span_with_another_total_aborts(upstream):
+    """A re-resolve mid-stream that lands on another format (other size) must not splice its
+    bytes into the body already promised."""
+    from types import SimpleNamespace
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(http=http)))
+    with pytest.raises(ExtractionError, match="changed format"):
+        asyncio.run(stream._open_span(request, VID, 0, 999, SIZE + 1))
+
+
+def test_totals_keyed_by_upstream_url(client, upstream):
+    """A size learned for one upstream URL is not reused once the video re-resolves elsewhere."""
+    client.get(f"/api/stream/{VID}", headers={"Range": "bytes=0-1"})
+    old_url = next(iter(stream._totals))
+    assert stream._totals[old_url] == SIZE and "old=1" in old_url
+    stream._totals[old_url] = SIZE + 999  # pretend the first format had another size
+    asyncio.run(stream.url_cache.drop(VID))  # the URL re-resolves (to "fresh")
+    r = client.get(f"/api/stream/{VID}", headers={"Range": "bytes=-10"})
+    assert r.status_code == 206 and r.content == BLOB[-10:]
+    assert r.headers["content-range"] == f"bytes {SIZE - 10}-{SIZE - 1}/{SIZE}"
 
 
 def test_hanging_fast_client_falls_back_after_time_box(monkeypatch):

@@ -117,6 +117,8 @@ class ShareRow(SQLModel, table=True):
     message: str | None = None
     created_at: datetime = Field(default_factory=utcnow, index=True)
     seen: bool = False
+    # The recipient's copy once a playlist share is accepted: accepting again returns it.
+    accepted_playlist_id: int | None = None
 
 
 class ExternalCache(SQLModel, table=True):

@@ -5,7 +5,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel import Session
@@ -354,7 +354,7 @@ async def lyrics(
     videoId: str | None = None,
     title: str | None = None,
     artist: str | None = None,
-    duration: float | None = None,
+    duration: Annotated[float | None, Query(ge=0, le=86400, allow_inf_nan=False)] = None,
 ) -> s.Lyrics:
     key = f"{videoId}|{title}|{artist}"
     cached = lyrics_cache.get(key)
