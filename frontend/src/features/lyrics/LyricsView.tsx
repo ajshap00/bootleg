@@ -5,6 +5,7 @@ import type { LyricLine } from '../../api/types';
 import { useLyrics } from '../../api/queries';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
 import { getEngine } from '../../player/engine';
+import { graphLatency } from '../../player/eq';
 import { usePlayerStore } from '../../player/store';
 import {
   getDisplayProgress,
@@ -19,9 +20,20 @@ import {
 import { cn } from '../../ui/cn';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
+import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { lyricsParams } from './params';
+import {
+  activeIndex,
+  clampLatency,
+  formatDelay,
+  lyricTime,
+  readDelay,
+  seekPositionFor,
+  stepDelay,
+  writeDelay,
+} from './timing';
 
 const RESUME_MS = 4000;
 /** A tap, not a scroll: the pointer moved less than this many px and lifted within TAP_MS. */
@@ -34,19 +46,18 @@ export interface LyricsViewProps {
   className?: string;
 }
 
-/** Index of the last line whose time has passed, or -1 before the first line. */
-function activeIndex(lines: LyricLine[], position: number): number {
-  let lo = 0;
-  let hi = lines.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if ((lines[mid]?.t ?? Infinity) <= position + 0.15) {
-      ans = mid;
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return ans;
+/** Audio latency to hold lines back by: the local EQ graph's buffering, none while another device plays. */
+function currentLatency(): number {
+  return isPassive() ? 0 : clampLatency(graphLatency(getEngine().element));
+}
+
+/**
+ * Lyric time right now. Local playback reads the element itself (segment-relative, live between
+ * the ~250 ms progress ticks); Connect passive follows the remote device's extrapolated position.
+ */
+function currentLyricTime(delay: number): number {
+  const position = isPassive() ? getDisplayProgress().position : getEngine().livePosition();
+  return lyricTime(position, currentLatency(), delay);
 }
 
 /**
@@ -56,8 +67,8 @@ function activeIndex(lines: LyricLine[], position: number): number {
  * paused, followed by play, never renders the line from before the seek for a frame.
  * Re-renders only when the index changes.
  */
-function useActiveLine(lines: LyricLine[]): number {
-  // While another device plays (Connect passive), follow its extrapolated position instead.
+function useActiveLine(lines: LyricLine[], delay: number): number {
+  // Re-subscribe when Connect passive flips, so the snapshot switches position source.
   const passive = usePassive();
   const playing = useDisplayPlaying();
   const subscribe = useCallback(
@@ -73,11 +84,9 @@ function useActiveLine(lines: LyricLine[]): number {
         cancelAnimationFrame(raf);
       };
     },
-    [playing],
+    [playing, passive],
   );
-  return useSyncExternalStore(subscribe, () =>
-    activeIndex(lines, passive ? getDisplayProgress().position : getEngine().livePosition()),
-  );
+  return useSyncExternalStore(subscribe, () => activeIndex(lines, currentLyricTime(delay)));
 }
 
 export function LyricsView({ compact = false, className }: LyricsViewProps) {
@@ -92,7 +101,14 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
   const data = q.data;
   if (data?.synced && data.synced.length > 0) {
     return (
-      <SyncedLyrics key={params?.videoId} lines={data.synced} compact={compact} className={className} source={data.source} />
+      <SyncedLyrics
+        key={params?.videoId}
+        trackKey={params?.videoId ?? ''}
+        lines={data.synced}
+        compact={compact}
+        className={className}
+        source={data.source}
+      />
     );
   }
   if (data?.plain?.trim()) {
@@ -218,19 +234,68 @@ const LyricLineRow = memo(function LyricLineRow({
   );
 });
 
+/**
+ * Per-track timing nudges, shared by every mounted lyrics view (overlay and side panel) and
+ * persisted in localStorage. The in-memory copy keeps a nudge for the session when storage is blocked.
+ */
+const delays = new Map<string, number>();
+const delayListeners = new Set<() => void>();
+
+function getDelay(trackKey: string): number {
+  let delay = delays.get(trackKey);
+  if (delay === undefined) {
+    try {
+      delay = readDelay(localStorage, trackKey);
+    } catch {
+      delay = 0;
+    }
+    delays.set(trackKey, delay);
+  }
+  return delay;
+}
+
+function saveDelay(trackKey: string, delay: number): void {
+  delays.set(trackKey, delay);
+  try {
+    writeDelay(localStorage, trackKey, delay);
+  } catch {
+    /* storage unavailable */
+  }
+  delayListeners.forEach((fn) => fn());
+}
+
+function subscribeDelays(fn: () => void): () => void {
+  delayListeners.add(fn);
+  return () => delayListeners.delete(fn);
+}
+
+function useLyricsDelay(trackKey: string): [number, (next: number) => void] {
+  const delay = useSyncExternalStore(subscribeDelays, () => getDelay(trackKey));
+  const setDelay = useCallback((next: number) => saveDelay(trackKey, next), [trackKey]);
+  return [delay, setDelay];
+}
+
 function SyncedLyrics({
+  trackKey,
   lines,
   compact,
   className,
   source,
 }: {
+  trackKey: string;
   lines: LyricLine[];
   compact: boolean;
   className?: string;
   source: string;
 }) {
   const reduce = useIsReducedMotion();
-  const active = useActiveLine(lines);
+  const [delay, setDelay] = useLyricsDelay(trackKey);
+  // Effects and handlers read the nudge through a ref, so a step does not rebuild every row's onSeek.
+  const delayRef = useRef(delay);
+  useLayoutEffect(() => {
+    delayRef.current = delay;
+  }, [delay]);
+  const active = useActiveLine(lines, delay);
   const scroller = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const anim = useRef<AnimationPlaybackControls | null>(null);
@@ -289,7 +354,7 @@ function SyncedLyrics({
   }, [active, scrollToActive, setFollowing]);
 
   useEffect(() => {
-    scrollToActive(activeIndex(lines, getDisplayProgress().position), true);
+    scrollToActive(activeIndex(lines, currentLyricTime(delayRef.current)), true);
     return () => {
       window.clearTimeout(resumeTimer.current);
       anim.current?.stop();
@@ -302,7 +367,7 @@ function SyncedLyrics({
     window.clearTimeout(resumeTimer.current);
     resumeTimer.current = window.setTimeout(() => {
       setFollowing(true);
-      scrollToActive(activeIndex(lines, getDisplayProgress().position), false);
+      scrollToActive(activeIndex(lines, currentLyricTime(delayRef.current)), false);
     }, RESUME_MS);
   }, [lines, scrollToActive, setFollowing]);
 
@@ -313,8 +378,9 @@ function SyncedLyrics({
   };
 
   const seekTo = useCallback(
-    (t: number) => {
+    (lineTime: number) => {
       // Like Apple Music: a tapped line plays from there, also when paused or freshly relaunched.
+      const t = seekPositionFor(lineTime, currentLatency(), delayRef.current);
       if (isPassive()) {
         // Another device plays: seek it, and start it if it was paused.
         transport.seek(t);
@@ -368,6 +434,7 @@ function SyncedLyrics({
         <SourceCredit source={source} synced />
         <div style={{ height: pad }} aria-hidden="true" />
       </div>
+      <TimingControl delay={delay} onChange={setDelay} />
       <AnimatePresence>
         {!following && (
           <motion.button
@@ -383,6 +450,70 @@ function SyncedLyrics({
           </motion.button>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * Small timing nudge for the open track: lines in 0.25 s steps earlier or later, reset to 0.
+ * Collapsed it is one 44 px chip (showing the nudge when there is one). Outside the lyrics list,
+ * so its keys never reach the list's arrow-key handling.
+ */
+function TimingControl({ delay, onChange }: { delay: number; onChange: (next: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const closed = useRef(false);
+  useEffect(() => {
+    // Closing puts focus back on the chip instead of dropping it on the page.
+    if (!open && closed.current) chipRef.current?.focus();
+    closed.current = open;
+  }, [open]);
+  const label = formatDelay(delay);
+  const chip = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-caption font-semibold tabular-nums';
+  if (!open) {
+    return (
+      <Pressable
+        ref={chipRef}
+        aria-label={label ? `Lyrics timing ${label}. Adjust` : 'Adjust lyrics timing'}
+        aria-expanded={false}
+        title="Lyrics timing"
+        onClick={() => setOpen(true)}
+        className={cn(chip, 'absolute right-3 top-[10%] bg-elevated/85 px-2 text-fg-2 hover:text-fg', label && 'text-fg')}
+      >
+        {label || <Icon name="clock" size={18} />}
+      </Pressable>
+    );
+  }
+  return (
+    <div
+      role="group"
+      aria-label="Lyrics timing"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault(); // the modal layer leaves an Escape alone once a child handled it
+          e.stopPropagation();
+          setOpen(false);
+        }
+      }}
+      className="absolute right-3 top-[10%] flex items-center rounded-full bg-elevated/95 text-fg shadow-[0_6px_20px_rgb(0_0_0/0.35)]"
+    >
+      <Pressable aria-label="Show lyrics earlier" title="Earlier" onClick={() => onChange(stepDelay(delay, -1))} className={chip}>
+        {'\u2212'}
+      </Pressable>
+      <Pressable
+        aria-label={delay ? `Reset lyrics timing (now ${label})` : 'Lyrics timing in sync'}
+        title="Reset"
+        onClick={() => onChange(0)}
+        className={cn(chip, 'min-w-14 px-1', !delay && 'text-fg-3')}
+      >
+        {label || '0s'}
+      </Pressable>
+      <Pressable aria-label="Show lyrics later" title="Later" onClick={() => onChange(stepDelay(delay, 1))} className={chip}>
+        +
+      </Pressable>
+      <Pressable aria-label="Done adjusting timing" autoFocus onClick={() => setOpen(false)} className={cn(chip, 'text-fg-2')}>
+        <Icon name="close" size={16} />
+      </Pressable>
     </div>
   );
 }

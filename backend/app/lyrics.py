@@ -4,14 +4,16 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from typing import Any
 import unicodedata
+from collections.abc import Callable
 from html.parser import HTMLParser
 
 import httpx
 
 from . import schemas as s
 from . import youtube_service
-from .lyrics_providers import BROWSER_UA, Matcher, lrcmux, netease
+from .lyrics_providers import BROWSER_UA, lrcmux, netease
 from .lyrics_providers.lrc import parse_lrc
 from .titles import clean_title
 
@@ -23,6 +25,8 @@ AZ_BACKOFF_SECONDS = 6 * 3600
 DURATION_TOLERANCE = 3.0
 PROVIDER_TIMEOUT = 6.0  # per extra provider
 SYNCED_BUDGET = 8.0  # total wait for a synced version once LRCLIB has none
+# A synced hit this close to our length is as good as any: taken without waiting for later providers.
+EXACT_ENOUGH = 1.0
 _az_blocked_until = 0.0
 
 
@@ -370,16 +374,30 @@ async def from_azlyrics(client: httpx.AsyncClient, title: str, artist: str) -> s
     return s.Lyrics(plain=plain, source="azlyrics") if plain else None
 
 
-def _matcher(title: str, artist: str, duration: float | None, relaxed: bool = False) -> Matcher:
-    """Accept a provider's track only if title, an artist and (when both known) duration agree."""
-    want = _norm_title(title)
+class _Matcher:
+    """Accept a provider's track only if title, an artist and (when both known) duration agree.
+    Remembers the duration gap of the last track it accepted (None when either length is unknown),
+    so synced results from several providers can be ranked by how well their cut fits ours."""
 
-    def matches(their_title: str, their_artist: str, their_duration: float | None) -> bool:
-        if not _title_matches(their_title, want, relaxed) or not _artist_matches(artist, their_artist):
+    def __init__(self, title: str, artist: str, duration: float | None, relaxed: bool = False) -> None:
+        self.want = _norm_title(title)
+        self.artist = artist
+        self.duration = duration
+        self.relaxed = relaxed
+        self.gap: float | None = None
+
+    def __call__(self, their_title: str, their_artist: str, their_duration: float | None) -> bool:
+        if not _title_matches(their_title, self.want, self.relaxed) or not _artist_matches(self.artist, their_artist):
             return False
-        return not (duration and their_duration and abs(their_duration - duration) > DURATION_TOLERANCE)
+        gap = abs(their_duration - self.duration) if self.duration and their_duration else None
+        if gap is not None and gap > DURATION_TOLERANCE:
+            return False
+        self.gap = gap
+        return True
 
-    return matches
+
+def _matcher(title: str, artist: str, duration: float | None, relaxed: bool = False) -> _Matcher:
+    return _Matcher(title, artist, duration, relaxed)
 
 
 async def _guarded(coro) -> s.Lyrics | None:
@@ -389,26 +407,38 @@ async def _guarded(coro) -> s.Lyrics | None:
         return None
 
 
-async def _first_synced(coros: list, budget: float) -> tuple[s.Lyrics | None, s.Lyrics | None]:
-    """Run providers concurrently; return (first synced by list order, first plain by list order).
+async def _best_synced(
+    sources: list[tuple[Any, Callable[[], float | None]]], budget: float, ranked: bool = True
+) -> tuple[s.Lyrics | None, s.Lyrics | None]:
+    """Run providers concurrently; return (best synced, first plain by list order).
 
-    Order decides, not arrival: an earlier provider's synced result wins even if a later one
-    answers first. Anything still running when `budget` seconds pass counts as a miss.
+    `sources` pairs each provider call with a getter for the duration gap of the track it matched.
+    Best synced = smallest gap, since a cut closer to ours has timestamps closer to what plays;
+    an unknown gap counts as DURATION_TOLERANCE (the worst any provider accepts). Ties go to list
+    order, not arrival. The first synced hit within EXACT_ENOUGH, in list order, is returned
+    without waiting for the rest; with `ranked` off (our length unknown) that is any first hit.
+    Anything still running when `budget` seconds pass is a miss.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget
-    tasks = [asyncio.create_task(_guarded(c)) for c in coros]
+    tasks = [asyncio.create_task(_guarded(c)) for c, _ in sources]
     plain: s.Lyrics | None = None
+    best: tuple[float, s.Lyrics] | None = None
     try:
-        for task in tasks:
+        for task, (_, gap_of) in zip(tasks, sources):
             if not task.done():
                 await asyncio.wait([task], timeout=max(0.0, deadline - loop.time()))
             found = task.result() if task.done() else None
             if found and found.synced:
-                return found, plain
-            if found and plain is None:
+                gap = gap_of()
+                gap = (DURATION_TOLERANCE if ranked else 0.0) if gap is None else gap
+                if best is None or gap < best[0]:
+                    best = (gap, found)
+                if best[0] <= EXACT_ENOUGH:
+                    break
+            elif found and plain is None:
                 plain = found
-        return None, plain
+        return (best[1] if best else None), plain
     finally:
         for task in tasks:
             task.cancel()
@@ -461,15 +491,16 @@ async def _lookup(
                 return found
             plain = plain or found
 
-    coros = []
+    sources: list[tuple[Any, Callable[[], float | None]]] = []
     if title and artist:
         clean, primary = lyric_title(title), _primary_artist_raw(artist)
-        matches = _matcher(title, artist, duration, relaxed)
-        coros += [lrcmux.fetch(client, clean, primary, matches), netease.fetch(client, clean, primary, matches)]
+        for provider in (lrcmux, netease):
+            matches = _matcher(title, artist, duration, relaxed)  # one each: it records the gap it accepted
+            sources.append((provider.fetch(client, clean, primary, matches), lambda m=matches: m.gap))
     if video_id and not video_id.startswith("sc:"):  # YT Music lyrics exist only for YouTube ids
-        coros.append(youtube_service.lyrics(video_id))
-    if coros:
-        synced, later_plain = await _first_synced(coros, SYNCED_BUDGET)
+        sources.append((youtube_service.lyrics(video_id), lambda: None))
+    if sources:
+        synced, later_plain = await _best_synced(sources, SYNCED_BUDGET, ranked=bool(duration))
         if synced:
             return synced
         plain = plain or later_plain

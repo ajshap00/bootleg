@@ -312,6 +312,17 @@ useEq.subscribe((s, p) => {
   if (s.enabled !== p.enabled || s.gains !== p.gains) applyGains();
 });
 
+/**
+ * Seconds a captured element's audio spends in the Web Audio graph before the speaker
+ * (baseLatency + outputLatency), for lining up synced lyrics. 0 when the element plays directly
+ * (EQ never turned on), and only what the browser reports: Safari may leave outputLatency out.
+ */
+export function graphLatency(el: HTMLAudioElement): number {
+  if (!graph || !levels.has(el)) return 0;
+  const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return n(graph.ctx.baseLatency) + n((graph.ctx as Partial<AudioContext>).outputLatency);
+}
+
 /** Dev-only diagnostics for tests. */
 export function eqDebug() {
   return {
