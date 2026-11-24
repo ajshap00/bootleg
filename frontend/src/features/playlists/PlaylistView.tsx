@@ -37,9 +37,8 @@ import { PlaylistTrackRow, ReorderList } from './PlaylistRows';
 import { matchesTrack, queryWords } from '../tracks/filter';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { shareStore } from '../shares/shareStore';
-import { DownloadButton } from '../downloads';
+import { DownloadScope, useCollectionDownload } from '../downloads';
 import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
-import { collectionKey } from '../downloads/store';
 import { SortButton } from '../sort/SortButton';
 import { CUSTOM, sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
@@ -157,6 +156,21 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   // order as shown as the playlist's own order and switches the view to it (custom order).
   const toggleEdit = () => setEditing((v) => !v);
 
+  const download = useCollectionDownload(
+    () => ({
+      kind: 'playlist',
+      id: String(id),
+      title: name,
+      subtitle: 'Playlist',
+      artworkUrl: playlist.coverUrl ?? urls[0],
+      route: `/playlist/${id}`,
+      apiPath: `/api/playlists/${id}`,
+      tracks,
+      artwork: urls,
+    }),
+    { disabled: empty || id < 0 },
+  );
+
   const items: ActionItem[] = [
     { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
     { label: 'Change cover', icon: 'plus', onSelect: pickCover },
@@ -164,6 +178,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     ...(id > 0
       ? [{ label: 'Share…', icon: 'share' as const, onSelect: onShare ?? (() => shareStore.getState().open('playlist', { id, name: playlist.name })) }]
       : []),
+    ...download.items,
     { label: 'Delete playlist', icon: 'close', danger: true, onSelect: () => setConfirmDelete(true) },
   ];
 
@@ -173,20 +188,6 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         {nowPlaying ? 'Pause' : 'Play'}
       </Button>
       <ShuffleToggle disabled={empty} />
-      <DownloadButton
-        disabled={empty || id < 0}
-        collection={() => ({
-          kind: 'playlist',
-          id: String(id),
-          title: name,
-          subtitle: 'Playlist',
-          artworkUrl: playlist.coverUrl ?? urls[0],
-          route: `/playlist/${id}`,
-          apiPath: `/api/playlists/${id}`,
-          tracks,
-          artwork: urls,
-        })}
-      />
       {desktop ? (
         <Button
           variant="secondary"
@@ -199,7 +200,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           {editing ? 'Done' : 'Edit'}
         </Button>
       ) : (
-        // Icon on phones so the header row (with the download button) fits 390 px.
+        // Icon on phones so the header row fits 390 px.
         <IconButton
           icon={editing ? 'check' : 'edit'}
           label={editing ? 'Done' : 'Edit'}
@@ -215,6 +216,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   );
 
   return (
+    <DownloadScope value={download.key}>
     <div style={tintStyle}>
       <input ref={fileRef} type="file" accept={COVER_TYPES.join(',')} className="hidden" onChange={onFile} />
 
@@ -247,7 +249,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
               </h1>
             )}
             <p className="mt-1 flex items-center gap-1.5 text-body text-fg-2">
-              <CollectionDownloadedMark downloadKey={collectionKey('playlist', String(id))} />
+              <CollectionDownloadedMark downloadKey={download.key} check />
               {subtitle}
             </p>
             {actions}
@@ -261,7 +263,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         >
           <div className="flex flex-col items-center">
             <p className="flex items-center gap-1.5 text-caption text-fg-2">
-              <CollectionDownloadedMark downloadKey={collectionKey('playlist', String(id))} />
+              <CollectionDownloadedMark downloadKey={download.key} check />
               {subtitle}
             </p>
             {actions}
@@ -282,7 +284,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
         />
       ) : (
         <>
-          <div className={cn('flex items-center justify-end gap-2', TOOLBAR_PAD)}>
+          <div className={cn('flex items-center justify-between gap-2', TOOLBAR_PAD)}>
             <TrackFilter
               open={filterOpen}
               query={query}
@@ -369,7 +371,9 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
           </Button>
         </div>
       </Modal>
+      {download.sheet}
     </div>
+    </DownloadScope>
   );
 }
 

@@ -44,7 +44,8 @@ export function TrackFilter({ open, query, shown, total, disabled, noun = 'playl
   };
 
   if (!open) {
-    return <IconButton icon="search" label={`Search this ${noun}`} disabled={disabled} onClick={() => onOpenChange(true)} />;
+    // Pulled left so the glyph lines up with the rows' artwork edge below.
+    return <IconButton icon="search" label={`Search this ${noun}`} disabled={disabled} className="-ml-3" onClick={() => onOpenChange(true)} />;
   }
 
   return (

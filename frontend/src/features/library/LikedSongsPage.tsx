@@ -73,7 +73,7 @@ export function LikedSongsPage() {
     />
   ) : (
     <>
-      <div className={cn('flex items-center justify-end gap-2', TOOLBAR_PAD)}>
+      <div className={cn('flex items-center justify-between gap-2', TOOLBAR_PAD)}>
         <TrackFilter
           open={filterOpen}
           query={query}

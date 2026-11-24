@@ -16,7 +16,8 @@ import { TrackList, useTrackColumns } from '../tracks';
 import { SortButton } from '../sort/SortButton';
 import { sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
-import { DownloadButton } from '../downloads';
+import { DownloadScope, useCollectionDownload } from '../downloads';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
 import type { CollectionInput } from '../downloads';
 import { formatTotalDuration, pluralSongs } from './format';
 import { MoreSheet } from './MoreSheet';
@@ -70,7 +71,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   const nowPlaying = useIsPlayingNow(context);
   const playAll = () => playOrToggle(tracks.slice(), 0, context);
   const empty = page.tracks.length === 0;
-  const download = (): CollectionInput => {
+  const collection = (): CollectionInput => {
     const [, kind = 'album', id = page.browseId] = route.split('/');
     return {
       kind: kind === 'ytplaylist' ? 'ytplaylist' : 'album',
@@ -83,6 +84,8 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
       tracks: page.tracks,
     };
   };
+  const download = useCollectionDownload(collection, { disabled: empty });
+  const mark = <CollectionDownloadedMark downloadKey={download.key} check />;
 
   const artist = page.artistId ? (
     <Link to={`/artist/${page.artistId}`} className="inline-flex min-h-11 items-center font-semibold text-fg hover:underline">
@@ -108,7 +111,6 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           onClick={onSave}
         />
       )}
-      <DownloadButton collection={download} disabled={empty} />
       <IconButton icon="more" label="More" variant="filled" className="size-12" onClick={() => setMore(true)} />
     </div>
   );
@@ -118,6 +120,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   const tintStyle = tint ? ({ '--accent-rgb': tint } as React.CSSProperties) : undefined;
 
   return (
+    <DownloadScope value={download.key}>
     <div>
       {desktop ? (
         <header
@@ -134,6 +137,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               {artist}
               <span aria-hidden="true">·</span>
+              {mark}
               <span>{subtitle.split(' · ').slice(1).join(' · ')}</span>
             </p>
             {actions}
@@ -150,7 +154,10 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           >
             <div className="flex flex-col items-center">
               <div>{artist}</div>
-              <p className="text-caption text-fg-2">{subtitle}</p>
+              <p className="flex items-center gap-1.5 text-caption text-fg-2">
+                {mark}
+                {subtitle}
+              </p>
               {actions}
             </div>
           </CollapsingHeader>
@@ -185,7 +192,9 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
         className={LIST_PAD}
         columns={columns}
       />
-      <MoreSheet page={page} open={more} onClose={() => setMore(false)} />
+      <MoreSheet page={page} open={more} onClose={() => setMore(false)} extra={download.items} />
+      {download.sheet}
     </div>
+    </DownloadScope>
   );
 }

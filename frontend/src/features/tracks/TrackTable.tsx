@@ -129,15 +129,13 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
       <span className="pointer-events-none relative flex min-w-0 items-center gap-3">
         {showArtwork && <Artwork src={track.artworkUrl} shape="sm" size={40} />}
         <span className="min-w-0 flex-1">
+          <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
-            <ExplicitBadge explicit={track.explicit} />
-          </span>
-          <span className="flex items-center gap-1.5">
             {labels.slice(0, 2).map((l) => (
               <LabelChip key={l} label={l} />
             ))}
             <DownloadedMark track={track} />
+            <ExplicitBadge explicit={track.explicit} />
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </span>

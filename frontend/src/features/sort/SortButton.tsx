@@ -33,7 +33,7 @@ export function SortButton({ sort, onChange, keys, disabled, className, compact 
         disabled={disabled}
         onClick={() => setOpen(true)}
         className={cn(
-          'inline-flex min-h-11 items-center gap-2 rounded-full px-3 text-caption font-semibold text-fg-2 transition-colors hover:text-fg disabled:opacity-40',
+          'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-caption font-semibold text-fg-2 transition-colors hover:text-fg disabled:opacity-40',
           sort.key !== 'custom' && 'text-fg',
           className,
         )}

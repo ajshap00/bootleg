@@ -1,5 +1,5 @@
-export { DownloadButton } from './DownloadButton';
-export type { DownloadButtonProps } from './DownloadButton';
+export { DownloadScope } from './scope';
+export { useCollectionDownload } from './useCollectionDownload';
 export { DownloadsHost } from './DownloadsHost';
 export { DownloadsList } from './DownloadsList';
 export { useDownloadedCollections } from './hooks';

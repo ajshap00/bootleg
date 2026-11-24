@@ -9,7 +9,6 @@ import { PlayerBar } from '../player/PlayerBar';
 import { usePlayerKeyboard } from '../player/keyboard';
 import { useDisplayTrack } from '../player/connect';
 import { useUiStore } from './uiStore';
-import { cn } from '../ui/cn';
 import { useIsDesktop } from './useMediaQuery';
 
 /**
@@ -40,9 +39,10 @@ export function PlayerSlot() {
         className={
           desktop
             ? 'glass fixed inset-x-0 bottom-0 z-player h-[var(--player-bar-h)] border-t border-[var(--glass-edge)]'
-            : cn('fixed inset-x-0 z-player', hasTrack && 'glass border-t border-[var(--glass-edge)]')
+            : 'fixed inset-x-0 z-player'
         }
-        style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))' }}
+        // Mobile: exactly --mini-player-h tall, so the page padding (--chrome-bottom) clears it; the shell's dock paints the glass.
+        style={desktop ? undefined : { bottom: 'calc(var(--tabbar-h) + var(--safe-bottom))', height: hasTrack ? 'var(--mini-player-h)' : 0 }}
       >
         {desktop ? <PlayerBar /> : <AnimatePresence>{hasTrack && <MiniPlayer key="mini" />}</AnimatePresence>}
       </div>

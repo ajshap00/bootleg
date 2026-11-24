@@ -101,11 +101,11 @@ function NextUpCard() {
               >
                 <Artwork src={item.track.artworkUrl} shape="sm" size={40} />
                 <span className="min-w-0 flex-1">
+                  <span className="block truncate text-body font-semibold text-fg">{item.track.title}</span>
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-body font-semibold text-fg">{item.track.title}</span>
                     <ExplicitBadge explicit={item.track.explicit} />
+                    <span className="truncate text-caption text-fg-2">{item.track.artist}</span>
                   </span>
-                  <span className="block truncate text-caption text-fg-2">{item.track.artist}</span>
                 </span>
               </Pressable>
             </li>

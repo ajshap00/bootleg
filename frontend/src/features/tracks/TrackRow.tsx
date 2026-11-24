@@ -6,7 +6,7 @@ import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
 import { Icon } from '../../ui/Icons';
-import { useIsTrackDownloaded } from '../downloads/store';
+import { useTrackMark } from '../downloads/scope';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { TrackMenu } from './TrackMenu';
@@ -70,7 +70,8 @@ function TrackRowImpl({
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
-  const downloaded = useIsTrackDownloaded(track);
+  // The trailing icon follows the row mark: hidden inside a downloaded collection (see useTrackMark).
+  const downloaded = useTrackMark(track) === 'downloaded';
   const likedNow = useIsLiked(track.id);
   const isLiked = liked ?? likedNow;
 
@@ -128,15 +129,13 @@ function TrackRowImpl({
                 </span>
               )}
               <span className="min-w-0 flex-1">
+                <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
-                  <ExplicitBadge explicit={track.explicit} />
-                </span>
-                <span className="flex items-center gap-1.5">
                   {shownLabels.slice(0, 2).map((l) => (
                     <LabelChip key={l} label={l} />
                   ))}
                   <DownloadedMark track={track} />
+                  <ExplicitBadge explicit={track.explicit} />
                   <span className="truncate text-caption text-fg-2">{track.artist}</span>
                 </span>
               </span>

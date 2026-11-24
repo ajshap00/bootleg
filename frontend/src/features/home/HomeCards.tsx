@@ -108,16 +108,9 @@ export function PlayButton({
   );
 }
 
-function Art({ item, size }: { item: HomeItem; size?: number }) {
-  if (item.playlist && size)
-    return (
-      <div className="size-14 shrink-0">
-        <PlaylistArt playlist={item.playlist} shape="none" />
-      </div>
-    );
+function Art({ item }: { item: HomeItem }) {
   if (item.playlist) return <PlaylistArt playlist={item.playlist} />;
-  const shape = item.kind === 'artist' ? 'full' : size ? 'none' : 'md';
-  return <Artwork src={item.artworkUrl} alt="" shape={shape} size={size} className={size ? 'size-14 shrink-0' : 'w-full'} />;
+  return <Artwork src={item.artworkUrl} alt="" shape={item.kind === 'artist' ? 'full' : 'md'} className="w-full" />;
 }
 
 // Desktop hover: the art rises a little and its shadow deepens. Touch and reduced motion: no lift.
@@ -158,18 +151,54 @@ export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: s
 }
 
 const TILE =
-  'fill-glass flex min-h-14 w-full min-w-0 items-center gap-3 overflow-hidden rounded-sm pr-3 text-left lg:min-h-16 lg:pr-1';
+  'fill-glass flex min-h-14 w-full min-w-0 items-stretch gap-3 overflow-hidden rounded-sm pr-3 text-left lg:min-h-16 lg:pr-1';
+
+/** First letters of the first two words: the tile's stand-in when an artist or album has no art. */
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+/** Square art filling the tile's height, flush with its left edge; the tile's radius clips it. */
+function TileArt({ item }: { item: HomeItem }) {
+  return (
+    <div className="aspect-square shrink-0 self-stretch">
+      {item.playlist ? (
+        <PlaylistArt playlist={item.playlist} shape="none" />
+      ) : (
+        <Artwork
+          src={item.artworkUrl}
+          alt=""
+          shape="none"
+          className="size-full"
+          fallback={
+            <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-surface-high text-body font-bold text-fg-2">
+              {initials(item.title)}
+            </span>
+          }
+        />
+      )}
+    </div>
+  );
+}
 
 /** Compact top-grid tile. */
 export function QuickTile({ item, className }: { item: HomeItem; className?: string }) {
   return (
     <div className={cn('group/tile', TILE, className)}>
-      <PressableLink {...useLinkProps(item)} pressScale={0.97} className="flex min-w-0 flex-1 items-center gap-3">
-        <Art item={item} size={56} />
-        <span className="line-clamp-2 min-w-0 flex-1 text-caption font-semibold text-fg">{item.title}</span>
+      <PressableLink {...useLinkProps(item)} pressScale={0.97} className="flex min-w-0 flex-1 items-stretch gap-3">
+        <TileArt item={item} />
+        <span className="flex min-w-0 flex-1 flex-col justify-center">
+          <span className="truncate text-caption font-semibold text-fg">{item.title}</span>
+          <span className="truncate text-[11px] leading-[14px] text-fg-2">{item.playlist ? 'Playlist' : KIND_LABEL[item.kind]}</span>
+        </span>
       </PressableLink>
       {/* Desktop only: at phone width the button would crush the title; the cards below keep theirs. */}
-      <span className="hidden lg:block">
+      <span className="hidden self-center lg:block">
         <PlayButton item={item} size="sm" className="mr-1 opacity-0 transition-opacity duration-150 group-hover/tile:opacity-100 group-focus-within/tile:opacity-100 data-[playing=true]:opacity-100" />
       </span>
     </div>

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { cn } from './cn';
 
@@ -24,6 +24,8 @@ export interface ArtworkProps {
   className?: string;
   style?: CSSProperties;
   priority?: boolean;
+  /** Shown over the placeholder when there is no src or the image fails to load. Omit to keep the plain placeholder. */
+  fallback?: ReactNode;
 }
 
 const LOADED_KEY = 'bootleg-art-loaded';
@@ -92,6 +94,7 @@ export function Artwork({
   className,
   style,
   priority,
+  fallback,
 }: ArtworkProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   // Fill-the-parent boxes are measured once, before paint, so the image is requested once at the right size.
@@ -124,6 +127,7 @@ export function Artwork({
             'linear-gradient(145deg, var(--surface-hover) 0%, var(--surface) 55%, var(--bg-elevated) 100%)',
         }}
       />
+      {!showImage && fallback}
       {showImage && (
         <img
           // Callback ref covers images that finished loading before hydration.

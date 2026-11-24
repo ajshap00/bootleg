@@ -12,11 +12,11 @@ function TrackMenuHeader({ track }: { track: Track }) {
     <div className="flex items-center gap-3">
       <Artwork src={track.artworkUrl} shape="sm" size={48} />
       <div className="min-w-0 flex-1">
+        <span className="block truncate text-body font-semibold text-fg">{track.title}</span>
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-body font-semibold text-fg">{track.title}</span>
           <ExplicitBadge explicit={track.explicit} />
+          <span className="truncate text-caption text-fg-2">{track.artist}</span>
         </div>
-        <span className="block truncate text-caption text-fg-2">{track.artist}</span>
       </div>
     </div>
   );

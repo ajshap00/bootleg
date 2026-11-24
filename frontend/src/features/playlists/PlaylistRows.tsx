@@ -22,21 +22,19 @@ import { TrackMenu } from '../tracks/TrackMenu';
 import { addToQueueWithUndo } from '../tracks/trackMenuItems';
 import { TrackTableRow } from '../tracks/TrackTable';
 import type { TrackColumns } from '../tracks/useTrackColumns';
-import { useIsTrackDownloaded } from '../downloads/store';
+import { useTrackMark } from '../downloads/scope';
 
 function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
   const { track } = entry;
   return (
     <span className="min-w-0 flex-1">
+      <span className={cn('block truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
       <span className="flex min-w-0 items-center gap-1.5">
-        <span className={cn('truncate text-body font-semibold', active ? 'text-accent' : 'text-fg')}>{track.title}</span>
-        <ExplicitBadge explicit={track.explicit} />
-      </span>
-      <span className="flex items-center gap-1.5">
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
         ))}
         <DownloadedMark track={track} />
+        <ExplicitBadge explicit={track.explicit} />
         <span className="truncate text-caption text-fg-2">{track.artist}</span>
       </span>
     </span>
@@ -63,7 +61,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   const liked = useIsLiked(track.id);
   const confirmed = entry.entryId > 0;
   const hoverTimer = useRef<number | undefined>(undefined);
-  const downloaded = useIsTrackDownloaded(track);
+  const downloaded = useTrackMark(track) === 'downloaded';
   const press = {
     onClick: onPlay,
     // Same as TrackRow: resolve while the finger or mouse is on the row; hover only for a real mouse.

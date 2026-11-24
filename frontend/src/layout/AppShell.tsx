@@ -113,6 +113,14 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
       </main>
 
       {desktop && <RightPanel content={rightPanelContent} />}
+      {/* Mobile: one glass surface behind the mini player and tab bar, from the player's top edge to the screen bottom. */}
+      {!desktop && (
+        <div
+          aria-hidden="true"
+          className="glass fixed inset-x-0 bottom-0 z-nav border-t border-[var(--glass-edge)]"
+          style={{ height: 'var(--chrome-bottom)' }}
+        />
+      )}
       <PlayerSlot />
       {!desktop && <TabBar />}
       <ToastHost />

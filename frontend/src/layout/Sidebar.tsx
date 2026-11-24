@@ -8,7 +8,7 @@ import { PressableLink } from '../ui/Pressable';
 import { cn } from '../ui/cn';
 import { LogoMark, Wordmark } from '../ui/Logo';
 import { preloadRoute } from './lazyRoutes';
-import { NAV_ITEMS, SECONDARY_NAV_ITEMS, isNavActive } from './nav';
+import { NAV_ITEMS, SECONDARY_NAV_ITEMS, activeNavTo } from './nav';
 import { ResizeHandle } from './ResizeHandle';
 import { useUiStore } from './uiStore';
 
@@ -33,6 +33,8 @@ function Brand({ collapsed }: { collapsed: boolean }) {
  */
 export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
   const { pathname } = useLocation();
+  // Settings has its own row below; elsewhere a pushed screen keeps the tab it came from lit.
+  const activeTo = pathname === '/settings' ? null : activeNavTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname);
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   return (
     <aside
@@ -47,7 +49,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
       <nav aria-label="Primary">
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {[...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((item) => {
-            const active = isNavActive(item, pathname);
+            const active = item.to === activeTo;
             return (
               <li key={item.to} className="relative">
                 {active && (

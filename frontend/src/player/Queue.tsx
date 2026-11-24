@@ -46,12 +46,10 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
       >
         <Artwork src={track.artworkUrl} shape="sm" size={44} />
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn('truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>{track.title}</span>
-            <ExplicitBadge explicit={track.explicit} />
-          </span>
+          <span className={cn('block truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>{track.title}</span>
           <span className="flex min-w-0 items-center gap-1.5">
             <DownloadedMark track={track} />
+            <ExplicitBadge explicit={track.explicit} />
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </span>

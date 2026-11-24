@@ -18,7 +18,9 @@ import { toast } from '../../ui/toast';
 import { formatTotalDuration } from '../album/format';
 import { useArtworkTint } from '../album/useArtworkTint';
 import { TrackList, useTrackColumns } from '../tracks';
-import { DownloadButton } from '../downloads';
+import { DownloadScope, useCollectionDownload } from '../downloads';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
+import { ActionMenu } from '../playlists/ActionMenu';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
 
@@ -87,6 +89,18 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
     );
   };
 
+  const download = useCollectionDownload(() => ({
+    kind: 'mixtape',
+    id: mixtape.videoId,
+    title: mixtape.title,
+    subtitle: mixtape.artist,
+    artworkUrl: mixtape.artworkUrl,
+    route: `/mixtape/${mixtape.videoId}`,
+    apiPath: `/api/mixtape/${encodeURIComponent(mixtape.videoId)}`,
+    tracks,
+  }));
+  const mark = <CollectionDownloadedMark downloadKey={download.key} check />;
+
   const badge = (
     <span className="inline-flex min-h-6 items-center rounded-full bg-surface-high px-2.5 text-caption font-semibold text-fg-2">
       {SOURCE_BADGE[mixtape.source]}
@@ -102,19 +116,8 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
       {!none && (
         <IconButton icon="plus" label="Save as playlist" variant="filled" className="size-12" onClick={saveAsPlaylist} disabled={createPlaylist.isPending} />
       )}
-      <DownloadButton
-        collection={() => ({
-          kind: 'mixtape',
-          id: mixtape.videoId,
-          title: mixtape.title,
-          subtitle: mixtape.artist,
-          artworkUrl: mixtape.artworkUrl,
-          route: `/mixtape/${mixtape.videoId}`,
-          apiPath: `/api/mixtape/${encodeURIComponent(mixtape.videoId)}`,
-          tracks,
-        })}
-      />
       <IconButton icon="edit" label="Edit tracklist" variant="filled" className="size-12" onClick={() => setEditing(true)} />
+      {download.items.length > 0 && <ActionMenu items={download.items} title={mixtape.title} />}
     </div>
   );
 
@@ -122,6 +125,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
   const art = <Artwork src={mixtape.artworkUrl} alt="" shape="lg" priority />;
 
   return (
+    <DownloadScope value={download.key}>
     <div className="pb-8">
       {desktop ? (
         <header
@@ -138,6 +142,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               {artist}
               <span aria-hidden="true">·</span>
+              {mark}
               <span>{subtitle}</span>
               {badge}
             </p>
@@ -150,6 +155,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
             <div className="flex flex-col items-center">
               {artist}
               <p className="mb-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-caption text-fg-2">
+                {mark}
                 <span>{subtitle}</span>
                 {badge}
               </p>
@@ -188,6 +194,8 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
         saving={save.isPending}
         resetting={reset.isPending}
       />
+      {download.sheet}
     </div>
+    </DownloadScope>
   );
 }

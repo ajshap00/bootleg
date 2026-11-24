@@ -24,3 +24,16 @@ export const SECONDARY_NAV_ITEMS: readonly NavItem[] = [
 export function isNavActive(item: NavItem, pathname: string): boolean {
   return item.prefix ? pathname.startsWith(item.prefix) : pathname === item.to;
 }
+
+/** Tab the user was last in; kept while they are on a screen pushed from it (a playlist, an album). */
+let lastTab = '/';
+
+/**
+ * The item to show active for `pathname`: the matching tab, or, on a non-tab route, the tab the user
+ * came from. Tapping a tab still goes to its root; this only drives the highlight.
+ */
+export function activeNavTo(items: readonly NavItem[], pathname: string): string {
+  const hit = items.find((item) => isNavActive(item, pathname));
+  if (hit) lastTab = hit.to;
+  return hit?.to ?? (items.some((item) => item.to === lastTab) ? lastTab : '/');
+}

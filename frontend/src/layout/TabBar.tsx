@@ -4,20 +4,23 @@ import { springs } from '../design/motion';
 import { PressableLink } from '../ui/Pressable';
 import { Icon } from '../ui/Icons';
 import { cn } from '../ui/cn';
-import { NAV_ITEMS, isNavActive } from './nav';
+import { NAV_ITEMS, activeNavTo } from './nav';
 
 /** Mobile bottom navigation. */
 export function TabBar() {
   const { pathname } = useLocation();
+  const activeTo = activeNavTo(NAV_ITEMS, pathname);
   return (
+    // No background of its own: the shell's bottom dock (AppShell) paints behind it and the mini player.
+    // The bottom safe-area inset is applied here and nowhere else.
     <nav
       aria-label="Primary"
-      className="glass fixed inset-x-0 bottom-0 z-nav border-t border-[var(--glass-edge)] pb-safe"
+      className="fixed inset-x-0 bottom-0 z-nav pb-safe"
       style={{ paddingLeft: 'var(--safe-left)', paddingRight: 'var(--safe-right)' }}
     >
       <ul className="m-0 flex h-[var(--tabbar-h)] list-none p-0">
         {NAV_ITEMS.map((item) => {
-          const active = isNavActive(item, pathname);
+          const active = item.to === activeTo;
           return (
             <li key={item.to} className="relative flex-1">
               <PressableLink

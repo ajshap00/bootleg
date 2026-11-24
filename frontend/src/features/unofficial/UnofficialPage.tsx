@@ -11,7 +11,9 @@ import { ShuffleToggle } from '../../player/ShuffleToggle';
 import { CollapsingHeader } from '../../ui/CollapsingHeader';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
-import { DownloadButton } from '../downloads';
+import { DownloadScope, useCollectionDownload } from '../downloads';
+import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
+import { ActionMenu } from '../playlists/ActionMenu';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
 import { UnofficialSkeleton } from './UnofficialSkeleton';
@@ -26,6 +28,20 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
   const explicit = tape.tracks.some((t) => t.explicit === true);
   const nowPlaying = useIsPlayingNow(context);
   const playAll = () => playOrToggle(tape.tracks.slice(), 0, context);
+  const download = useCollectionDownload(
+    () => ({
+      kind: 'unofficial',
+      id,
+      title: tape.title,
+      subtitle: tape.artist,
+      artworkUrl: tape.artworkUrl,
+      route: `/unofficial/${id}`,
+      apiPath: `/api/unofficial/${encodeURIComponent(id)}`,
+      tracks: tape.tracks,
+    }),
+    { disabled: empty },
+  );
+  const mark = <CollectionDownloadedMark downloadKey={download.key} check />;
 
   const actions = (
     <div className="mt-2 flex items-center justify-center gap-3 lg:justify-start">
@@ -33,24 +49,13 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
         {nowPlaying ? 'Pause' : 'Play'}
       </Button>
       <ShuffleToggle disabled={empty} />
-      <DownloadButton
-        disabled={empty}
-        collection={() => ({
-          kind: 'unofficial',
-          id,
-          title: tape.title,
-          subtitle: tape.artist,
-          artworkUrl: tape.artworkUrl,
-          route: `/unofficial/${id}`,
-          apiPath: `/api/unofficial/${encodeURIComponent(id)}`,
-          tracks: tape.tracks,
-        })}
-      />
+      {download.items.length > 0 && <ActionMenu items={download.items} title={tape.title} />}
     </div>
   );
   const meta = ['Mixtape', tape.year].filter(Boolean).join(' · ');
 
   return (
+    <DownloadScope value={download.key}>
     <div>
       {desktop ? (
         <header className="flex items-end gap-8 px-8 pt-12 pb-8">
@@ -63,6 +68,7 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
             </h1>
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-body text-fg-2">
               <span className="font-semibold text-fg">{tape.artist}</span>
+              {mark}
               {tape.year && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -83,7 +89,10 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
         >
           <div className="flex flex-col items-center">
             <span className="inline-flex min-h-11 items-center font-semibold text-fg">{tape.artist}</span>
-            <p className="text-caption text-fg-2">{meta}</p>
+            <p className="flex items-center gap-1.5 text-caption text-fg-2">
+              {mark}
+              {meta}
+            </p>
             <p className="text-caption text-fg-3">{CAPTION}</p>
             {actions}
           </div>
@@ -104,7 +113,9 @@ function Assembled({ tape, id }: { tape: UnofficialTape; id: string }) {
           </ul>
         </section>
       )}
+      {download.sheet}
     </div>
+    </DownloadScope>
   );
 }
 

@@ -14,6 +14,8 @@ export interface ActionItem {
   label: string;
   icon: IconName;
   danger?: boolean;
+  /** Shown as plain status text (e.g. download progress), not tappable. */
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -57,7 +59,13 @@ export function ActionMenu({ items, title }: { items: ActionItem[]; title: strin
 
   const list = (compact: boolean) => (
     <div className={cn('flex flex-col', compact ? '' : 'px-2 pb-2')} role="menu">
-      {items.map((item) => (
+      {items.map((item) =>
+        item.disabled ? (
+          <div key={item.label} role="menuitem" aria-disabled="true" className="flex min-h-11 w-full items-center gap-3 px-3 text-body text-fg-2">
+            <Icon name={item.icon} size={20} />
+            {item.label}
+          </div>
+        ) : (
         <Pressable
           key={item.label}
           role="menuitem"
@@ -74,7 +82,8 @@ export function ActionMenu({ items, title }: { items: ActionItem[]; title: strin
           <Icon name={item.icon} size={20} className={item.danger ? '' : 'text-fg-2'} />
           {item.label}
         </Pressable>
-      ))}
+        ),
+      )}
     </div>
   );
 

@@ -1,12 +1,16 @@
 import type { Track } from '../../api/types';
 import { Icon } from '../../ui/Icons';
-import { useCollectionState, useFailedCount, useIsTrackDownloaded, useTrackFailed } from './store';
+import { useTrackMark } from './scope';
+import { useCollectionState, useFailedCount } from './store';
 
-/** Small accent "downloaded" dot for song rows, before the artist line. Counts a downloaded copy of the same recording under another id. A red alert dot replaces it when this id's download failed. Renders nothing otherwise. */
+/**
+ * Small dot for song rows, before the artist line (see `useTrackMark`). Red alert when this id's download
+ * failed. Inside a downloaded collection: a muted download dot on songs not on the device yet, nothing on the rest.
+ * Elsewhere: an accent dot when a copy of the recording is on the device. Renders nothing otherwise.
+ */
 export function DownloadedMark({ track }: { track: Track }) {
-  const done = useIsTrackDownloaded(track);
-  const failed = useTrackFailed(track.videoId);
-  if (failed) {
+  const mark = useTrackMark(track);
+  if (mark === 'failed') {
     return (
       <span
         role="img"
@@ -18,7 +22,19 @@ export function DownloadedMark({ track }: { track: Track }) {
       </span>
     );
   }
-  if (!done) return null;
+  if (mark === 'missing') {
+    return (
+      <span
+        role="img"
+        aria-label="Not downloaded yet"
+        title="Not downloaded yet"
+        className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-surface-high text-fg-2"
+      >
+        <Icon name="download" size={10} strokeWidth={3} />
+      </span>
+    );
+  }
+  if (mark !== 'downloaded') return null;
   return (
     <span
       role="img"
@@ -34,8 +50,9 @@ export function DownloadedMark({ track }: { track: Track }) {
 /**
  * Same mark for a whole album/playlist (`collectionKey`): accent when downloaded, a dimmed mark while
  * downloading, red when some songs failed. Renders nothing when the collection isn't downloaded.
+ * `check` draws the downloaded state as a check mark (collection page headers).
  */
-export function CollectionDownloadedMark({ downloadKey }: { downloadKey: string }) {
+export function CollectionDownloadedMark({ downloadKey, check = false }: { downloadKey: string; check?: boolean }) {
   const { status, done, total } = useCollectionState(downloadKey);
   const failed = useFailedCount(downloadKey);
   if (!status) return null;
@@ -63,7 +80,7 @@ export function CollectionDownloadedMark({ downloadKey }: { downloadKey: string 
           : 'inline-flex size-3.5 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent'
       }
     >
-      <Icon name="download" size={10} strokeWidth={3} />
+      <Icon name={check && !downloading ? 'check' : 'download'} size={10} strokeWidth={3} />
     </span>
   );
 }
