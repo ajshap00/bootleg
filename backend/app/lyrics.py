@@ -112,6 +112,10 @@ def title_credits(title: str) -> str:
         group = re.sub(r"^\s*(?:feat\.?|ft\.?|featuring|with|prod\.?(?:\s+by)?)\s+", "", group, flags=re.IGNORECASE)
         if group.strip() and not set(_norm(group).split()) & _VERSION_WORDS:
             names.append(group.strip())
+    # Unbracketed tail: "Song ft Jay-Z", "Song feat. A & B".
+    tail = re.search(r"\s(?:feat\.?|ft\.?|featuring|with)\s+(.+)$", _ANY_GROUP_RE.sub(" ", title), re.IGNORECASE)
+    if tail and tail.group(1).strip():
+        names.append(tail.group(1).strip())
     return ", ".join(names)
 
 
@@ -421,9 +425,10 @@ async def find_lyrics(
     found = await _lookup(client, video_id, title, artist, duration)
     if found or not (title and artist):
         return found
-    base = base_title(title)
-    if not base:
+    if _NO_RELAX_RE.search(title):
         return None
+    # A title with nothing to strip still gets the relaxed pass: it tolerates "Buildings" vs "Building".
+    base = base_title(title) or lyric_title(title)
     credits = title_credits(title)
     # Relaxed queries use the first-named artist; a second pass leads with the title's credits
     # (an uploader as `artist`, the real artists in "Song (Jay-Z & Kanye West)").

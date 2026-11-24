@@ -258,3 +258,9 @@ def test_find_lyrics_relaxed_pass_still_rejects_wrong_artist_and_instrumentals(m
     ok = [{"trackName": "Song", "artistName": "Art", "plainLyrics": "words"}]
     seen = []
     assert find_offline(monkeypatch, lrclib_and_genius(ok, [], seen), "Song (Instrumental)", "Art", 200) is None
+
+
+def test_title_credits_reads_unbracketed_feat_tail():
+    assert L.title_credits("Buildings ft JayZ") == "JayZ"
+    assert L.title_credits("Song feat. A & B") == "A & B"
+    assert L.title_credits("Song (with Jay-Z)") == "Jay-Z"
