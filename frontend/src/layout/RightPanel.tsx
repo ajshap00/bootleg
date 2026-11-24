@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
@@ -24,6 +25,15 @@ export interface RightPanelProps {
 export function RightPanel({ content }: RightPanelProps) {
   const kind = useUiStore((s) => s.rightPanel);
   const reduce = useIsReducedMotion();
+  // Now Playing is the home view: queue/lyrics push in from the right, back slides them out.
+  const depth = kind === 'now' ? 0 : 1;
+  const [prevDepth, setPrevDepth] = useState(depth);
+  const [dir, setDir] = useState(0);
+  if (depth !== prevDepth) {
+    setPrevDepth(depth);
+    setDir(depth > prevDepth ? 1 : -1);
+  }
+  const shift = reduce ? 0 : 28;
 
   return (
     <AnimatePresence>
@@ -38,14 +48,20 @@ export function RightPanel({ content }: RightPanelProps) {
         >
           <ResizeHandle target="panel" label="Resize panel" edge="left" />
           <div className="relative h-full overflow-hidden">
-            {/* Views overlap while they crossfade; only opacity animates. */}
-            <AnimatePresence initial={false}>
+            {/* Views overlap briefly: the old one leaves fast, the new one slides in on its own background. */}
+            <AnimatePresence initial={false} custom={dir}>
               <motion.div
                 key={kind}
-                className="absolute inset-0 flex flex-col"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1, transition: reduce ? fadeFast : fade }}
-                exit={{ opacity: 0, transition: fadeFast }}
+                custom={dir}
+                className="absolute inset-0 flex flex-col bg-elevated"
+                variants={{
+                  enter: (d: number) => ({ opacity: 0, x: d * shift }),
+                  center: { opacity: 1, x: 0, transition: reduce ? fade : springs.smooth },
+                  exit: (d: number) => ({ opacity: 0, x: -d * shift * 0.6, transition: fadeFast }),
+                }}
+                initial="enter"
+                animate="center"
+                exit="exit"
               >
                 <PanelView kind={kind} content={content?.[kind]} />
               </motion.div>
