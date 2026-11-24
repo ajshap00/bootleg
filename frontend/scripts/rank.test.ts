@@ -286,3 +286,12 @@ test('Spotify-first: an album beats its own title track for the top card', () =>
   assert.ok(pick?.kind === 'result' && pick.top.type === 'album' && pick.top.album.browseId === 'MPREb_4');
   assert.equal(pickTop(q, { ...spotify, spotify: false }, song)?.kind, 'song'); // YT-only: unchanged
 });
+
+test('letter-like symbols in names match plain searches', () => {
+  assert.equal(normalize('A$AP Rocky'), 'asap rocky');
+  assert.equal(normalize('Ke$ha'), 'kesha');
+  assert.equal(normalize('$uicideboy$'), 'suicideboys');
+  assert.equal(normalize('P!nk'), 'pink');
+  assert.equal(normalize('Panic! at the Disco'), 'panic at the disco');
+  assert.equal(normalize('$5 bill'), '5 bill');
+});

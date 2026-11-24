@@ -35,6 +35,9 @@ export function normalize(text: string): string {
     .toLowerCase()
     .replace(/\p{M}/gu, '')
     .replace(/['’‘`]/g, '')
+    // Letter-like symbols inside names read as letters: A$AP, Ke$ha, $uicideboy$, P!nk.
+    .replace(/\$(?=\p{L})|(\p{L})\$/gu, (_m, l: string | undefined) => `${l ?? ''}s`)
+    .replace(/(\p{L})!(?=\p{L})/gu, '$1i')
     .replace(/&/g, ' and ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/_/g, ' ')
