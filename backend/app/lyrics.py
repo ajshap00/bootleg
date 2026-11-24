@@ -146,7 +146,8 @@ def _primary_artist(artist: str) -> str:
 def _artist_matches(ours: str, theirs: str) -> bool:
     """Any credited artist on one side names (whole words) a credited artist on the other."""
     def contains(a: str, b: str) -> bool:
-        return f" {a} " in f" {b} "
+        # Spaceless equality too: "JayZ" == "JAY-Z", "A$AP" spellings, "Lil Uzi" vs "LilUzi".
+        return f" {a} " in f" {b} " or a.replace(" ", "") == b.replace(" ", "")
 
     return any(contains(a, b) or contains(b, a) for a in _artist_names(ours) for b in _artist_names(theirs))
 

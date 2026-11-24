@@ -264,3 +264,8 @@ def test_title_credits_reads_unbracketed_feat_tail():
     assert L.title_credits("Buildings ft JayZ") == "JayZ"
     assert L.title_credits("Song feat. A & B") == "A & B"
     assert L.title_credits("Song (with Jay-Z)") == "Jay-Z"
+
+
+def test_artist_match_ignores_spacing_and_punctuation():
+    assert L._artist_matches("Glowtec, JayZ", "Kanye West & JAY-Z")
+    assert not L._artist_matches("Nas", "Jonas Brothers")
