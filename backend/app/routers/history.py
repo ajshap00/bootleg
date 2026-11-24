@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import Field
 from sqlmodel import select
 
 from .. import schemas as s
@@ -18,6 +19,8 @@ router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 class HistoryBody(s.Camel):
     track: s.Track
     position: float | None = None
+    context_route: str | None = Field(None, max_length=200)
+    context_label: str | None = Field(None, max_length=200)
 
 
 class ResumeBody(s.Camel):
@@ -31,7 +34,8 @@ async def add_history(body: HistoryBody, user: CurrentUser, session: DbSession) 
     def write() -> None:
         upsert_track(session, track)
         session.flush()
-        session.add(HistoryRow(user_id=user.id, track_id=track.id, position=body.position))  # type: ignore[arg-type]
+        session.add(HistoryRow(user_id=user.id, track_id=track.id, position=body.position,
+                                context_route=body.context_route, context_label=body.context_label))  # type: ignore[arg-type]
         session.commit()
 
     await run_db(write)
@@ -49,7 +53,8 @@ def get_history(
     ).all()
     tracks = load_tracks(session, (r.track_id for r in rows))
     return [
-        s.HistoryEntry(id=r.id, played_at=iso(r.played_at), position=r.position, track=tracks[r.track_id])  # type: ignore[arg-type]
+        s.HistoryEntry(id=r.id, played_at=iso(r.played_at), position=r.position, track=tracks[r.track_id],
+                       context_route=r.context_route, context_label=r.context_label)  # type: ignore[arg-type]
         for r in rows if r.track_id in tracks
     ]
 

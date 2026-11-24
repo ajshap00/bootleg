@@ -200,6 +200,8 @@ class HistoryEntry(Camel):
     played_at: str
     position: float | None = None
     track: Track
+    context_route: str | None = None
+    context_label: str | None = None
 
 
 class StatRange(Camel):

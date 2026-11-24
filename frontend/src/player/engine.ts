@@ -986,7 +986,10 @@ class Engine {
     if (ended && s.playedSec < 1) return;
     s.historyPosted = true;
     const position = clamp(s.lastTime - s.start, 0, s.duration || Number.MAX_VALUE);
-    api.post('/api/history', { track: s.item.track, position }).catch(() => undefined);
+    const ctx = usePlayerStore.getState().context;
+    api
+      .post('/api/history', { track: s.item.track, position, contextRoute: ctx?.route ?? null, contextLabel: ctx?.label ?? null })
+      .catch(() => undefined);
   }
 
   private startResume(track: Track): void {

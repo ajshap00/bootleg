@@ -108,7 +108,21 @@ interface Plays {
   lastAt: number;
 }
 
-/** Albums, mixtapes and artists behind the play history. */
+/** The user or YouTube playlist a live play was started from, if any. */
+function playlistContext(h: HistoryEntry): Entity | null {
+  const m = /^\/(playlist|ytplaylist)\/([^/?#]+)$/.exec(h.contextRoute ?? '');
+  if (!m?.[1] || !m[2]) return null;
+  let id = m[2];
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // Malformed escape: keep the raw id.
+  }
+  const kind = m[1] === 'playlist' ? 'playlist' : 'ytplaylist';
+  return { kind, id, title: h.contextLabel || 'Playlist', artworkUrl: kind === 'ytplaylist' ? h.track.artworkUrl : null };
+}
+
+/** Albums, mixtapes, playlists and artists behind the play history. */
 export function playedEntities(history: HistoryEntry[], qc: QueryClient, now = Date.now()): Plays[] {
   const map = new Map<string, Plays>();
   const bump = (entity: Entity, at: number) => {
@@ -124,7 +138,10 @@ export function playedEntities(history: HistoryEntry[], qc: QueryClient, now = D
     // Unknown timestamps keep history order: newest first, a minute apart.
     const at = parseTime(h.playedAt) || now - i * 60_000;
     const parent = t.parentVideoId ?? (t.id.includes('@') ? t.id.slice(0, t.id.indexOf('@')) : null);
-    if (parent) {
+    const list = playlistContext(h);
+    // Played from a playlist: the playlist gets the credit, not each song's album.
+    if (list) bump(list, at);
+    else if (parent) {
       // Segments carry the song title, not the tape's: only the cached mixtape knows it.
       const m = qc.getQueryData<Mixtape>(mixtapeKey(parent));
       if (m) bump({ kind: 'mixtape', id: parent, title: m.title, subtitle: m.artist, artworkUrl: m.artworkUrl ?? t.artworkUrl }, at);

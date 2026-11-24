@@ -285,6 +285,9 @@ export interface HistoryEntry {
   playedAt: string;
   position?: number | null;
   track: Track;
+  /** Live plays: the route and name the queue was started from. */
+  contextRoute?: string | null;
+  contextLabel?: string | null;
 }
 
 export interface SpotifyMatch {

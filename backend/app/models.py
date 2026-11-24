@@ -86,6 +86,9 @@ class HistoryRow(SQLModel, table=True):
     # (Account data). Live plays leave it NULL. Undo deletes by it; dedupe is unique per marker.
     source: str | None = None
     seconds: float | None = None  # seconds actually played (imports); NULL = the track's duration
+    # Live plays: what the queue was started from ("/playlist/12", "Road trip"), so home can credit playlists.
+    context_route: str | None = None
+    context_label: str | None = None
 
 
 class ResumeRow(SQLModel, table=True):

@@ -63,7 +63,7 @@ def init_db() -> None:
 
 # Columns added after the first release: create_all never alters an existing table.
 _ADDED_COLUMNS = {
-    "history": {"source": "VARCHAR", "seconds": "FLOAT"},
+    "history": {"source": "VARCHAR", "seconds": "FLOAT", "context_route": "VARCHAR", "context_label": "VARCHAR"},
     "track_overrides": {"track_number": "INTEGER", "artwork_url": "VARCHAR", "created_at": "DATETIME"},
 }
 _INDEXES = (
