@@ -8,7 +8,7 @@ import { eqAfterPause, eqBeforePlay, registerEqElement, setElementLevel, setEqCa
 import { gaplessStep, silentWav } from './gapless';
 import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
-import { levelGainDb, volumeFactor } from './leveling';
+import { levelGainDb, sliderGain, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
 import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
 import { withResolvedAudio } from './resolvedTrack';
@@ -566,7 +566,7 @@ class Engine {
   }
 
   private applyVolume(): void {
-    const v = usePlayerStore.getState().volume;
+    const v = sliderGain(usePlayerStore.getState().volume);
     if (this.fade) return; // the ramp owns volume until it ends
     for (const el of [this.primary, this.secondary]) {
       if (!el) continue;
@@ -992,7 +992,7 @@ class Engine {
     const f = this.fade;
     if (!f) return;
     const t = clamp((performance.now() - f.startedAt) / f.durationMs, 0, 1);
-    const vol = usePlayerStore.getState().volume;
+    const vol = sliderGain(usePlayerStore.getState().volume);
     try {
       f.from.volume = vol * this.fadeGain * this.factor(f.from) * Math.cos((t * Math.PI) / 2);
       f.to.volume = vol * this.fadeGain * this.factor(f.to) * Math.sin((t * Math.PI) / 2);
