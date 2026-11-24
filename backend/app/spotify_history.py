@@ -8,7 +8,7 @@ Two export formats, detected per row:
 
 Each distinct song becomes a lightweight `spotify:` Track (not playable; see `/api/spotify-track/{id}/resolve`).
 Nothing here searches YouTube: artist credits come from the attribution cache now and from a paced
-background lookup later.
+background job (`schedule_credits`) that keeps going until every imported artist is resolved.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any
 
@@ -32,6 +32,7 @@ from . import attribution
 from . import schemas as s
 from .db import get_engine, run_db
 from .errors import ApiError
+from .external_cache import write_cache
 from .models import HistoryRow, TrackRow, utcnow
 from .tracks_repo import iso
 from .unofficial_match import norm
@@ -314,12 +315,23 @@ def undo(user_id: int) -> int:
 
 
 # ---------------------------------------------------------------- background artist credits
+#
+# One distinct artist name is looked up once (YT Music artist search, exact normalized name) and the
+# answer lands on every Spotify track by that name in one UPDATE. Progress lives in the database
+# (tracks without an artistId plus the `attr:artist:` cache rows), so a restart resumes where the
+# last run stopped. A miss stores when to try again, so an unknown name is never hammered.
 
 LOOKUP_DELAY = 90.0  # after startup, behind the upload backfill
-LOOKUP_PAUSE = 1.0  # between YT Music lookups
-MAX_LOOKUPS = 300  # per run; cached answers are free
+LOOKUP_PAUSE = 1.5  # between YT Music lookups: one search every ~2 s at most
+LOOKUP_SECONDS = 10.0  # one YT Music artist search
+MAX_ERRORS = 3  # lookups failing in a row end a pass; the runner backs off and tries again
+ERROR_BACKOFF = 60.0  # first wait after a failed pass; doubles up to MAX_BACKOFF
+MAX_BACKOFF = 30 * 60.0
+EMPTY_RETRY = timedelta(hours=1)  # YT Music returned no artists at all: likely a hiccup
+MISS_RETRY = (timedelta(days=1), timedelta(days=7), timedelta(days=30))  # by attempts so far
 _task: asyncio.Task[int] | None = None
-_again = False
+_wake: asyncio.Event | None = None
+_THE_RE = re.compile(r"^the\s+", re.IGNORECASE)
 
 
 def _uncredited_artists() -> list[str]:
@@ -337,67 +349,172 @@ def _uncredited_artists() -> list[str]:
 def _credit(artist: str, match: attribution.Match) -> int:
     """Store the confirmed artistId on every Spotify track by `artist` (stats then merge by id)."""
     with Session(get_engine()) as session:
-        rows = session.execute(text(
-            "SELECT id, data FROM tracks WHERE id LIKE 'spotify:%' AND json_extract(data, '$.artist') = :a "
-            "AND json_extract(data, '$.artistId') IS NULL"
-        ), {"a": artist}).all()
-        for tid, data in rows:
-            payload = json.loads(data)
-            payload["artistId"] = match[1]
-            session.execute(text("UPDATE tracks SET data = :d WHERE id = :i"), {"d": json.dumps(payload), "i": tid})
+        result = session.execute(text(
+            "UPDATE tracks SET data = json_set(data, '$.artistId', :id) WHERE id LIKE 'spotify:%' "
+            "AND json_extract(data, '$.artist') = :a AND json_extract(data, '$.artistId') IS NULL"
+        ), {"a": artist, "id": match[1]})
         session.commit()
-        return len(rows)
+        return result.rowcount or 0
 
 
-async def credit_artists(delay: float = 0.0, pause: float = LOOKUP_PAUSE, max_lookups: int = MAX_LOOKUPS) -> int:
-    """Confirm imported artists against YT Music (cached first, then paced lookups) and store
-    their artistId on the Spotify tracks. Stops on the first YT Music error. Never raises."""
-    await asyncio.sleep(delay)
-    credited = lookups = 0
+def _cache_key(name: str) -> str:
+    return f"attr:artist:{norm(name)}"
+
+
+def _cache_rows(keys: list[str]) -> dict[str, tuple[dict[str, Any], datetime]]:
+    """Raw `attr:artist:` rows (value, fetched_at UTC) for `keys`, expired ones included."""
+    from .models import ExternalCache
+
+    out: dict[str, tuple[dict[str, Any], datetime]] = {}
+    with Session(get_engine()) as session:
+        for i in range(0, len(keys), 500):
+            rows = session.execute(select(ExternalCache).where(
+                ExternalCache.key.in_(keys[i:i + 500]))).scalars().all()  # type: ignore[attr-defined]
+            for row in rows:
+                fetched = row.fetched_at if row.fetched_at.tzinfo else row.fetched_at.replace(tzinfo=timezone.utc)
+                out[row.key] = (json.loads(row.value_json), fetched)
+    return out
+
+
+def _due(row: tuple[dict[str, Any], datetime] | None, now: datetime) -> datetime | attribution.Match | None:
+    """What the cache says about one name: a Match to credit now, or when to look it up (`now` or later)."""
+    if row is None or now - row[1] > attribution.TTL:
+        return now
+    value, fetched = row
+    if v := value.get("v"):
+        return (v["name"], v["id"])
+    retry = value.get("retry")
+    if retry:
+        return datetime.fromisoformat(retry)
+    return fetched + MISS_RETRY[0]  # a miss cached by the upload attribution (no retry recorded)
+
+
+def _pick(name: str, results: list[s.ArtistSummary]) -> s.ArtistSummary | None:
+    """The result that is this artist: exact normalized name, else the same name with or without a
+    leading "The" (Spotify "The Jackson 5", YT Music "Jackson 5"). Only names in this one result list
+    count; a joint credit ("50 Cent, DJ Whoo Kid") is never split, since "Oh, My." is not "Oh"."""
+    key, bare = norm(name), norm(_THE_RE.sub("", name))
+    return (next((a for a in results if norm(a.name) == key), None)
+            or next((a for a in results if norm(_THE_RE.sub("", a.name)) == bare), None))
+
+
+async def _lookup(name: str, tries: int) -> attribution.Match | None:
+    """One paced YT Music search, cached under the attribution key. Raises when YT Music fails."""
+    results = await asyncio.wait_for(attribution._search_artists(name), LOOKUP_SECONDS)
+    found = _pick(name, results)
+    if found:
+        value: dict[str, Any] = {"v": {"name": found.name, "id": found.browse_id}}
+    else:  # no artists at all on the first try is likely a hiccup: retry soon, then back off
+        wait = EMPTY_RETRY if not results and not tries else MISS_RETRY[min(tries, len(MISS_RETRY) - 1)]
+        value = {"v": None, "retry": (datetime.now(timezone.utc) + wait).isoformat(), "tries": tries + 1}
+    await run_db(write_cache, _cache_key(name), value)
+    return (found.name, found.browse_id) if found else None
+
+
+@dataclass
+class Pass:
+    credited: int = 0
+    lookups: int = 0
+    errors: int = 0  # lookups that raised (nothing cached for those names)
+    failed: bool = False  # stopped on YT Music errors
+    next_due: datetime | None = None  # earliest retry of a name still waiting
+
+
+async def credit_pass(pause: float | None = None, max_lookups: int | None = None) -> Pass:
+    """Credit every uncredited imported artist the cache already knows, then look up each name that
+    is due (most played first), pausing between lookups. Never raises."""
+    out = Pass()
+    errors = 0
+
+    def wait_for(when: datetime) -> None:
+        out.next_due = min(out.next_due or when, when)
+
     try:
-        names = await run_db(_uncredited_artists)
-        cached = await run_db(attribution.resolve_names, names)
+        names = [n for n in await run_db(_uncredited_artists) if len(norm(n)) >= 2]  # shorter keys collide
+        rows = await run_db(_cache_rows, sorted({_cache_key(n) for n in names}))
         for name in names:
-            if len(norm(name)) < 2:  # the cache key would be shared by unrelated names
-                continue
-            match = cached.get(norm(name))
-            if match is None:
-                hit = await run_db(attribution._cached, f"attr:artist:{norm(name)}")
-                if hit is attribution._MISSING:
-                    if lookups >= max_lookups:
-                        continue
-                    lookups += 1
-                    try:
-                        hit = await attribution._confirm(name)
-                    except Exception:  # noqa: BLE001 - YT Music down: try again next start/import
+            key = _cache_key(name)
+            now = datetime.now(timezone.utc)
+            due = _due(rows.get(key), now)
+            if isinstance(due, datetime):
+                if due > now:
+                    wait_for(due)
+                    continue
+                if max_lookups is not None and out.lookups >= max_lookups:
+                    continue
+                out.lookups += 1
+                row = rows.get(key)
+                try:
+                    due = await _lookup(name, int(row[0].get("tries", 0)) if row else 0)
+                    errors = 0
+                    rows.update(await run_db(_cache_rows, [key]))  # names sharing the key reuse it
+                except Exception as exc:  # noqa: BLE001 - YT Music down or throttling: back off
+                    errors += 1
+                    out.errors += 1
+                    log.warning("artist lookup for %r failed: %s", name, str(exc)[:200] or type(exc).__name__)
+                    if errors >= MAX_ERRORS:
+                        out.failed = True
                         break
-                    await asyncio.sleep(pause)
-                match = hit
-            if match:
-                credited += await run_db(_credit, name, match)
+                    due = None
+                else:
+                    if due is None and isinstance(retry := _due(rows.get(key), now), datetime):
+                        wait_for(retry)
+                if out.lookups % 100 == 0:
+                    log.info("spotify artist credits: %d lookups, %d tracks credited so far",
+                             out.lookups, out.credited)
+                await asyncio.sleep(LOOKUP_PAUSE if pause is None else pause)
+            if due:
+                out.credited += await run_db(_credit, name, due)
     except Exception as exc:  # noqa: BLE001 - best effort
         log.warning("spotify artist credits stopped: %s", exc)
-    if credited:
-        log.info("credited %d imported Spotify tracks to YT Music artists", credited)
-    return credited
+        out.failed = True
+    if out.credited:
+        log.info("credited %d imported Spotify tracks to YT Music artists", out.credited)
+    return out
 
 
-def schedule_credits() -> None:
-    """Single-flight: a run already in progress runs once more when it finishes."""
-    global _task, _again
-    if _task is not None and not _task.done():
-        _again = True
+async def credit_artists(delay: float = 0.0, pause: float | None = None, max_lookups: int | None = None) -> int:
+    """One `credit_pass` after `delay`; returns the number of tracks credited."""
+    await asyncio.sleep(delay)
+    return (await credit_pass(pause, max_lookups)).credited
+
+
+async def _run(delay: float, wake: asyncio.Event) -> int:
+    """Passes until every imported artist is credited or waiting on a retry, then sleeps until the
+    next retry is due (or `wake` is set by a new import). Backs off while YT Music fails."""
+    total = 0
+    backoff = ERROR_BACKOFF
+    wait: float | None = delay
+    while True:
+        if wait is None:
+            return total
+        if wait > 0:
+            try:
+                await asyncio.wait_for(wake.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
+        wake.clear()
+        result = await credit_pass()
+        total += result.credited
+        if result.failed or result.errors:  # a name that keeps failing is retried at most every 30 min
+            wait, backoff = backoff, min(backoff * 2, MAX_BACKOFF)
+            continue
+        backoff = ERROR_BACKOFF
+        if result.next_due is None:
+            wait = 0.0 if wake.is_set() else None
+        else:
+            wait = max(0.0, (result.next_due - datetime.now(timezone.utc)).total_seconds())
+
+
+def schedule_credits(delay: float = 0.0) -> None:
+    """Single-flight: a runner already waiting is woken to pass again now."""
+    global _task, _wake
+    if _task is not None and not _task.done() and _task.get_loop() is asyncio.get_running_loop():
+        if _wake is not None:
+            _wake.set()
         return
-
-    async def loop() -> int:
-        global _again
-        total = await credit_artists()
-        while _again:
-            _again = False
-            total += await credit_artists()
-        return total
-
-    _task = asyncio.create_task(loop())
+    _wake = asyncio.Event()
+    _task = asyncio.create_task(_run(delay, _wake))
 
 
 def cancel_credits() -> None:

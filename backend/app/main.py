@@ -62,15 +62,14 @@ async def lifespan(app: FastAPI):
     )
     # Credit stored fan uploads (YouTube, SoundCloud) so old history merges in stats; low priority.
     backfill = asyncio.create_task(attribution.backfill())
-    # Imported Spotify artists not credited yet (a previous run hit its cap or YT Music errors).
-    credits = asyncio.create_task(spotify_history.credit_artists(spotify_history.LOOKUP_DELAY))
+    # Imported Spotify artists not credited yet: resumes the paced lookups where the last run stopped.
+    spotify_history.schedule_credits(spotify_history.LOOKUP_DELAY)
     # Tracks saved before the explicit flag existed read back as not explicit; low priority.
     explicit = asyncio.create_task(explicit_backfill.backfill())
     try:
         yield
     finally:
         backfill.cancel()
-        credits.cancel()
         explicit.cancel()
         spotify_history.cancel_credits()
         genres.cancel()
