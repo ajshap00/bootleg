@@ -174,6 +174,23 @@ export function scoreItems({ plays, visits, searched, playlists, now = Date.now(
     if (p) Object.assign(item, { playlist: p, title: p.name });
     else items.delete(key);
   }
+
+  // One artist can arrive under several ids (a search hit on a fan or topic channel, a feature
+  // credit): keep the strongest entry per name and fold the others' signals into it.
+  const artistByName = new Map<string, HomeItem>();
+  for (const item of [...items.values()].filter((i) => i.kind === 'artist').sort((a, b) => b.score - a.score)) {
+    const name = item.title.trim().toLowerCase();
+    const keep = artistByName.get(name);
+    if (!keep) {
+      artistByName.set(name, item);
+      continue;
+    }
+    keep.score += item.score;
+    keep.lastAt = Math.max(keep.lastAt, item.lastAt);
+    keep.plays += item.plays;
+    keep.artworkUrl ??= item.artworkUrl;
+    items.delete(item.key);
+  }
   return items;
 }
 

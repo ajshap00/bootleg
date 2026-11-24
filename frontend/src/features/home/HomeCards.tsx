@@ -166,7 +166,8 @@ function initials(name: string): string {
 /** Square art filling the tile's height, flush with its left edge; the tile's radius clips it. */
 function TileArt({ item }: { item: HomeItem }) {
   return (
-    <div className="aspect-square shrink-0 self-stretch">
+    // Explicit size: Safari gives an aspect-ratio box with only a stretched height zero width.
+    <div className="size-14 shrink-0 lg:size-16">
       {item.playlist ? (
         <PlaylistArt playlist={item.playlist} shape="none" />
       ) : (
