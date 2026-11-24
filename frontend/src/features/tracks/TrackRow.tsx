@@ -2,6 +2,7 @@ import { memo, useRef } from 'react';
 import type { Label, Track } from '../../api/types';
 import { prepareStream } from '../../player/engine';
 import { trackDuration } from './duration';
+import { compactPlays, fullPlays } from './plays';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
@@ -42,6 +43,8 @@ export interface TrackRowProps extends TrackRowActions {
   className?: string;
   /** Desktop column layout (# | Title | Album | duration); omit for the compact row. */
   columns?: TrackColumns;
+  /** Play count (compact row only): "1.2B plays" under the title, a full-number column on desktop. */
+  plays?: number | null;
 }
 
 /** Mouse hover this long before a click starts the stream resolve early. */
@@ -65,6 +68,7 @@ function TrackRowImpl({
   onAddToPlaylist,
   onShare,
   columns,
+  plays,
 }: TrackRowProps) {
   const hoverTimer = useRef<number | undefined>(undefined);
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
@@ -90,6 +94,8 @@ function TrackRowImpl({
   };
   const shownLabels = track.labels.filter((l) => !hideLabels.includes(l));
   const duration = trackDuration(track.duration);
+  const playsShort = compactPlays(plays);
+  const playsFull = fullPlays(plays);
 
   return (
     <SwipeRow actionLabel="Queue" actionIcon="queue" className={className} onCommit={() => addToQueueWithUndo(track)}>
@@ -138,8 +144,16 @@ function TrackRowImpl({
                   <DownloadedMark track={track} />
                   <ExplicitBadge explicit={track.explicit} />
                   <span className="truncate text-caption text-fg-2">{track.artist}</span>
+                  {playsShort && (
+                    <span className="tabular shrink-0 text-caption text-fg-2 lg:hidden">· {playsShort}</span>
+                  )}
                 </span>
               </span>
+              {playsFull && (
+                <span className="tabular hidden w-32 shrink-0 text-right text-caption text-fg-2 lg:block" aria-label={playsShort ?? undefined}>
+                  {playsFull}
+                </span>
+              )}
               {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
               {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
               {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}

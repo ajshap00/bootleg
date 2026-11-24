@@ -36,7 +36,14 @@ function Summary({ result }: { result: SpotifyHistoryImport }) {
   const from = formatDay(result.range.from);
   const to = formatDay(result.range.to);
   const nothingNew = result.playsImported === 0;
-  const heading = !nothingNew ? 'History imported' : result.duplicates > 0 ? 'Already imported — nothing new' : 'No plays to import';
+  const skipsAdded = result.skipsAdded ?? 0;
+  const heading = !nothingNew
+    ? 'History imported'
+    : skipsAdded > 0
+      ? `${count(skipsAdded, 'skip')} added`
+      : result.duplicates > 0
+        ? 'Already imported — nothing new'
+        : 'No plays to import';
   return (
     <div role="status" className="flex flex-col gap-4 rounded-md border border-line bg-surface p-4">
       <div className="flex items-center gap-2">
@@ -56,8 +63,10 @@ function Summary({ result }: { result: SpotifyHistoryImport }) {
             {from} – {to}
           </p>
         )}
+        {skipsAdded > 0 && !nothingNew && <p>{count(skipsAdded, 'skip')} added (plays under 30 s you skipped: they never count as streams)</p>}
+        {skipsAdded > 0 && nothingNew && <p>Plays under 30 s you skipped. They never count as streams.</p>}
         <p>
-          {count(result.playsSkippedShort, 'short play')} (under 30 s) skipped
+          {count(result.playsSkippedShort, 'short play')} (under 30 s) left out
           {result.duplicates > 0 && ` · ${count(result.duplicates, 'play')} already imported`}
           {result.skippedOther > 0 && ` · ${count(result.skippedOther, 'podcast or other row', 'podcasts or other rows')} skipped`}
         </p>

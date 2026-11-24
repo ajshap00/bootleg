@@ -39,6 +39,24 @@ export interface TrackStat {
   albumKey: string | null;
 }
 
+/** A song in "what you actually love": its streams, and plays skipped within the first 10 s. */
+export interface LoveStat {
+  rank: number;
+  track: Track;
+  streams: number;
+  earlySkips: number;
+  /** earlySkips / (streams + earlySkips), 0..1 */
+  earlySkipRate: number;
+  artistKey: string;
+  albumKey: string | null;
+}
+
+export interface LoveStats {
+  range: StatRange;
+  loved: LoveStat[];
+  skipped: LoveStat[];
+}
+
 export interface ArtistStat {
   rank: number;
   key: string;
@@ -130,6 +148,7 @@ export const statsKeys = {
   artist: (key: string, r: RangeQuery, sort: StatSort) => ['stats', 'artist', key, rangeKey(r), sort] as const,
   album: (key: string, r: RangeQuery, sort: StatSort) => ['stats', 'album', key, rangeKey(r), sort] as const,
   genre: (genre: string, r: RangeQuery, sort: StatSort) => ['stats', 'genre', genre, rangeKey(r), sort] as const,
+  love: (r: RangeQuery) => ['stats', 'love', rangeKey(r)] as const,
 };
 
 /** While genres are still being looked up in the background, poll with a gentle backoff. */
@@ -175,5 +194,16 @@ export function useGenreStats(genre: string, range: RangeQuery, sort: StatSort) 
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === genre ? prev : undefined),
     staleTime: FIVE_MIN,
     refetchInterval: (q) => genrePoll(q.state.data?.genresPartial, q.state.dataUpdateCount),
+  });
+}
+
+export const LOVE_LIMIT = 20;
+
+export function useStatsLove(range: RangeQuery) {
+  return useQuery({
+    queryKey: statsKeys.love(range),
+    queryFn: () => api.get<LoveStats>('/api/stats/love', { query: { ...range, tz: TZ(), limit: LOVE_LIMIT } }),
+    placeholderData: keepPreviousData,
+    staleTime: FIVE_MIN,
   });
 }

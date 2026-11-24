@@ -59,6 +59,11 @@ async def aread(key: str, ttl: timedelta) -> Any | None:
     return await run_db(read_cache, key, ttl)
 
 
+async def aread_with_age(key: str) -> tuple[Any, timedelta] | None:
+    """`read_with_age` from async code."""
+    return await run_db(read_with_age, key)
+
+
 async def awrite(key: str, value: Any) -> None:
     """`write_cache` from async code; inside `refreshing` the key reads normally again."""
     await run_db(write_cache, key, value)

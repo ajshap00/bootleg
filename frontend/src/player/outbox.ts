@@ -13,9 +13,15 @@ export interface OutboxEntry {
   userId?: number;
 }
 
-/** Append, dropping the oldest entries beyond `max`. */
+const playIdOf = (e: OutboxEntry): unknown => e.body.playId;
+
+/**
+ * Append, dropping the oldest entries beyond `max`. A newer report of the same play (same
+ * `body.playId`: listened longer, or ended) replaces the queued one.
+ */
 export function enqueue(list: readonly OutboxEntry[], entry: OutboxEntry, max = OUTBOX_MAX): OutboxEntry[] {
-  const next = [...list, entry];
+  const id = playIdOf(entry);
+  const next = [...(typeof id === 'string' ? list.filter((e) => playIdOf(e) !== id) : list), entry];
   return next.length > max ? next.slice(next.length - max) : next;
 }
 

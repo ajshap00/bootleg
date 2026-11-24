@@ -8,13 +8,19 @@ export const springs = {
   snappy: { type: 'spring', stiffness: 700, damping: 40, mass: 0.8 },
   /** Default UI movement. */
   smooth: { type: 'spring', stiffness: 420, damping: 38, mass: 0.9 },
-  /** Sheets and panels. */
-  sheet: { type: 'spring', stiffness: 380, damping: 36, mass: 1 },
+  /** Sheets and panels: critically damped (damping = 2 * sqrt(stiffness * mass)), so they never overshoot. */
+  sheet: { type: 'spring', stiffness: 380, damping: 39, mass: 1 },
   /** Gentle overshoot for commits (swipe actions, toasts). */
   bouncy: { type: 'spring', stiffness: 520, damping: 28, mass: 0.8 },
-  /** Swipe carousels: critically damped, so a fling never overshoots past the next slot. */
-  swipe: { type: 'spring', stiffness: 400, damping: 42, mass: 1 },
+  /** Settling after a drag (sheet snap-back, mini player lift): critically damped, takes the finger's velocity. */
+  settle: { type: 'spring', stiffness: 400, damping: 40, mass: 1 },
 } as const satisfies Record<string, Transition>;
+
+/**
+ * Natural frequency of springs.settle (sqrt(stiffness / mass)), for the compositor-run version of
+ * the same spring (springFrames): about 400 ms from a sheet-sized offset to rest.
+ */
+export const SETTLE_OMEGA = 20;
 
 export const fade = {
   duration: durations.base,
@@ -68,9 +74,4 @@ export function useIsReducedMotion(): boolean {
 export const pageVariants = (): Variants => ({
   initial: { opacity: 0 },
   animate: { opacity: 1, transition: fade },
-});
-
-export const sheetVariants = (reduce: boolean): Variants => ({
-  hidden: reduce ? { opacity: 0 } : { y: '100%' },
-  visible: reduce ? { opacity: 1, transition: fade } : { y: 0, transition: springs.sheet },
 });

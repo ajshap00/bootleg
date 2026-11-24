@@ -8,6 +8,8 @@ import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, 
 import { gaplessLead, gaplessStep, silentWav } from './gapless';
 import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
+import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThreshold } from './listen';
+import type { EndReason, SavedPlay } from './listen';
 import { levelGainDb, sliderGain, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
 import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
@@ -17,7 +19,6 @@ import type { QueueItem } from './store';
 
 // A cold resolve is ~1 s, but the server's fallback path waits out a pre-roll ad (up to ~20 s).
 const STALL_MS = 30_000;
-const HISTORY_SECONDS = 30;
 const RESUME_MIN_DURATION = 600;
 const RESUME_INTERVAL_MS = 10_000;
 const PREPARE_TTL_MS = 20 * 60_000;
@@ -47,6 +48,8 @@ export function crossfadeAvailable(): boolean {
 const streamUrl = (videoId: string) => `/api/stream/${encodeURIComponent(videoId)}`;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+const newPlayId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
 interface Session {
   token: number;
   item: QueueItem | null;
@@ -54,9 +57,18 @@ interface Session {
   /** Segment end in media time, or null for whole-video tracks. */
   end: number | null;
   duration: number;
+  /** Seconds actually listened (`listen.seconds`). */
   playedSec: number;
+  listen: ListenClock;
   lastTime: number;
+  /** History: the client's id for this listen (made on its first report), so later reports update its row. */
+  playId: string;
+  /** History: reported as a stream (once it counted). */
   historyPosted: boolean;
+  /** History: the end of this listen was reported; nothing more is sent for it. */
+  historyEnded: boolean;
+  /** True until this session carries on a play from an earlier one (same queue item): see `carryPlay`. */
+  freshPlay: boolean;
   advanced: boolean;
   userSeeked: boolean;
   maxTime: number;
@@ -77,8 +89,12 @@ const emptySession = (): Session => ({
   end: null,
   duration: 0,
   playedSec: 0,
+  listen: new ListenClock(0, 0),
   lastTime: 0,
+  playId: '',
   historyPosted: false,
+  historyEnded: false,
+  freshPlay: true,
   advanced: false,
   userSeeked: false,
   maxTime: 0,
@@ -131,6 +147,8 @@ class Engine {
   private unlocked = false;
   /** Position restored from the previous launch, applied when the track first loads. */
   private restorePosition: { uid: string; position: number } | null = null;
+  /** History: the unfinished play of the queue item restored from the last launch, continued when it loads. */
+  private restoredPlay: SavedPlay | null = null;
   private failures = 0;
   private started = false;
   /** Date.now() of a pause the OS forced (call, Siri, other audio); cleared by any user play or pause. */
@@ -209,10 +227,15 @@ class Engine {
     }
     // Save the spot whenever the app may be killed next (swiped away from the app switcher).
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') this.savePosition(true);
-      else this.onReturn();
+      if (document.visibilityState === 'hidden') {
+        this.savePosition(true);
+        this.checkpointHistory();
+      } else this.onReturn();
     });
-    window.addEventListener('pagehide', () => this.savePosition(true));
+    window.addEventListener('pagehide', () => {
+      this.savePosition(true);
+      this.checkpointHistory();
+    });
     window.addEventListener('pageshow', () => this.onReturn());
     window.addEventListener('focus', () => this.onReturn());
     this.applyVolume();
@@ -235,11 +258,12 @@ class Engine {
     const dur = cur.track.segmentEnd != null ? Math.max(0, cur.track.segmentEnd - (cur.track.segmentStart ?? 0)) : cur.track.duration;
     let position = 0;
     try {
-      const saved = JSON.parse(localStorage.getItem(POSITION_KEY) ?? 'null') as { uid?: string; position?: number } | null;
+      const saved = JSON.parse(localStorage.getItem(POSITION_KEY) ?? 'null') as { uid?: string; position?: number; play?: unknown } | null;
       if (saved?.uid === cur.uid && typeof saved.position === 'number' && saved.position > 1 && saved.position < dur - 2) {
         position = saved.position;
         this.restorePosition = { uid: cur.uid, position };
       }
+      this.restoredPlay = parseSavedPlay(saved?.play, cur.uid);
     } catch {
       /* storage unavailable */
     }
@@ -256,7 +280,11 @@ class Engine {
     if (!item || (!force && now - this.lastSave < POSITION_SAVE_MS)) return;
     this.lastSave = now;
     try {
-      localStorage.setItem(POSITION_KEY, JSON.stringify({ uid: item.uid, position: Math.floor(useProgress.getState().position) }));
+      const s = this.session;
+      if (!s.playId && s.playedSec > 0) s.playId = newPlayId();
+      const play: SavedPlay | undefined =
+        s.playId && !s.historyEnded ? { uid: item.uid, playId: s.playId, seconds: s.playedSec, posted: s.historyPosted } : undefined;
+      localStorage.setItem(POSITION_KEY, JSON.stringify({ uid: item.uid, position: Math.floor(useProgress.getState().position), play }));
     } catch {
       /* storage unavailable */
     }
@@ -289,6 +317,7 @@ class Engine {
     const prevHandoff = this.handoff;
     this.handoff = null;
 
+    const carried = this.takePlay(item);
     this.session = {
       ...emptySession(),
       token,
@@ -296,9 +325,11 @@ class Engine {
       start,
       end,
       duration: end !== null ? Math.max(0, end - start) : track.duration,
+      listen: new ListenClock(start, Date.now()),
       lastTime: start,
       maxTime: start,
     };
+    this.carryPlay(carried);
     setProgress({ position: 0, duration: this.session.duration, buffered: 0 });
 
     const el = this.el;
@@ -374,7 +405,9 @@ class Engine {
     // in the match's source once it resolves (an element that is playing may change source freely).
     if (usePlayerStore.getState().playing) this.holdForResolve();
     else this.pauseEl(this.el);
+    const carried = this.takePlay(item);
     this.session = { ...emptySession(), token, item, duration: item.track.duration };
+    this.carryPlay(carried);
     setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
     usePlayerStore.getState().setStatus('loading');
     const stillWanted = () => this.resolvingToken === token && this.session.token === token;
@@ -404,6 +437,7 @@ class Engine {
     this.finishFade();
     this.clearTimers();
     this.handoff = null;
+    this.endHistory(replacedReason(this.session.listen, Date.now()));
     this.session = emptySession();
     setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
     const store = usePlayerStore.getState();
@@ -451,6 +485,7 @@ class Engine {
     this.clearTimers();
     this.stopSilence();
     this.pauseEl(this.el);
+    this.endHistory('stopped');
     this.session = emptySession();
     setProgress({ position: 0, duration: 0, buffered: 0 });
     usePlayerStore.getState().setStatus('idle');
@@ -788,7 +823,8 @@ class Engine {
     if (!s.item || this.resolvingToken !== null) return;
     const t = el.currentTime;
     const delta = t - s.lastTime;
-    if (delta > 0 && delta < 1.5) s.playedSec += delta;
+    s.listen.tick(t, Date.now(), !el.paused);
+    s.playedSec = s.listen.seconds;
     if (t > s.maxTime) s.maxTime = t;
     s.lastTime = t;
     if (delta > 0) {
@@ -797,7 +833,7 @@ class Engine {
       if (!el.paused) usePlayerStore.getState().setStatus('playing');
     }
     if (s.playedSec >= 2 && this.failures > 0) this.failures = 0;
-    if (s.playedSec >= HISTORY_SECONDS) this.postHistory();
+    if (s.playedSec >= streamThreshold(s.duration)) this.postHistory();
     this.publishPosition(el);
     this.savePosition(); // also here: in the background timeupdate keeps firing while the publish timer may not
     this.syncBuffered();
@@ -811,7 +847,7 @@ class Engine {
     const s = this.session;
     if (!s.item || s.advanced) return;
     s.advanced = true;
-    this.postHistory(true);
+    this.endHistory('finished');
     this.clearResume(s.item.track);
     usePlayerStore.getState().next(true);
   }
@@ -926,7 +962,7 @@ class Engine {
     if (!s.item || s.advanced || s.end === null) return;
     s.advanced = true;
     this.clearEndTimer();
-    this.postHistory(true);
+    this.endHistory('finished');
     this.clearResume(s.item.track);
     this.handoff = { videoId: s.item.track.videoId, end: s.end };
     usePlayerStore.getState().next(true);
@@ -971,7 +1007,7 @@ class Engine {
     this.play(other);
 
     s.advanced = true;
-    this.postHistory(true);
+    this.endHistory('finished');
     this.clearResume(s.item.track);
     const from = this.el;
     this.el = other;
@@ -1172,7 +1208,7 @@ class Engine {
           return;
         }
         s.advanced = true;
-        this.postHistory(true);
+        this.endHistory('finished');
         this.clearResume(s.item.track);
         const remaining = (s.end ?? effectiveDuration(s.item.track.duration, from.duration)) - from.currentTime;
         this.el = to;
@@ -1227,6 +1263,7 @@ class Engine {
     }
     // Offline and not downloaded (often learned only from this failure): same notice as a tap.
     if (isOffline() && !downloadedIdFor(item.track)) return this.skipNotDownloaded(item);
+    this.endHistory('stopped');
     this.session.advanced = true;
     toast(`Couldn't play ${item.track.title} — skipped`);
     this.failures += 1;
@@ -1242,15 +1279,81 @@ class Engine {
 
   // ----- reporting -----
 
-  private postHistory(ended = false): void {
+  /**
+   * History, one row per listen: reported once it counts as a stream, again when it ends (and as
+   * "stopped" whenever the page may die). The server merges reports by play id, keeping the most
+   * listened seconds and the final end reason, and decides what counts as a stream.
+   */
+  private historyBody(endReason: EndReason | null): Record<string, unknown> | null {
     const s = this.session;
-    if (!s.item || s.historyPosted) return;
-    if (!ended && s.playedSec < HISTORY_SECONDS) return;
-    if (ended && s.playedSec < 1) return;
-    s.historyPosted = true;
+    if (!s.item || s.historyEnded || s.playedSec <= 0) return null;
+    if (!s.playId) s.playId = newPlayId();
     const position = clamp(s.lastTime - s.start, 0, s.duration || Number.MAX_VALUE);
     const ctx = usePlayerStore.getState().context;
-    recordPlay({ track: s.item.track, position, contextRoute: ctx?.route ?? null, contextLabel: ctx?.label ?? null });
+    return {
+      track: s.item.track,
+      position,
+      contextRoute: ctx?.route ?? null,
+      contextLabel: ctx?.label ?? null,
+      playId: s.playId,
+      // A new play that began past the stream threshold (Connect hand-over, a spot whose earlier
+      // play is unknown here) also counts once it reaches the end.
+      resumed: s.freshPlay && isContinuation(s.listen, s.start, s.duration),
+      seconds: Math.round(s.playedSec * 10) / 10,
+      duration: s.duration || null,
+      endReason,
+    };
+  }
+
+  private postHistory(): void {
+    const s = this.session;
+    if (s.historyPosted || s.playedSec < streamThreshold(s.duration)) return;
+    const body = this.historyBody(null);
+    if (!body) return;
+    s.historyPosted = true;
+    recordPlay(body);
+  }
+
+  /**
+   * Before `item` replaces the session: the play to carry on, if it is the same queue item (a reload
+   * after an error or interruption, a resolve finishing) or the item whose unfinished play was saved
+   * at the last launch. Any other play ends here.
+   */
+  private takePlay(item: QueueItem): SavedPlay | null {
+    const restored = this.restoredPlay;
+    this.restoredPlay = null;
+    const s = this.session;
+    if (s.item?.uid === item.uid && !s.historyEnded && (s.playId || s.playedSec > 0)) {
+      if (!s.playId) s.playId = newPlayId();
+      return { uid: item.uid, playId: s.playId, seconds: s.playedSec, posted: s.historyPosted };
+    }
+    this.endHistory(s.item?.uid === item.uid ? 'stopped' : replacedReason(s.listen, Date.now()));
+    return restored?.uid === item.uid ? restored : null;
+  }
+
+  /** Keep updating a carried play: same play id, its seconds so far, already reported as a stream or not. */
+  private carryPlay(play: SavedPlay | null): void {
+    if (!play) return;
+    const s = this.session;
+    s.playId = play.playId;
+    s.listen.seconds = play.seconds;
+    s.playedSec = play.seconds;
+    s.historyPosted = play.posted;
+    s.freshPlay = false;
+  }
+
+  /** The listen is over: finished (ran to its end), skipped (another track picked), stopped (anything else). */
+  private endHistory(reason: EndReason): void {
+    const body = this.historyBody(reason);
+    if (!body) return;
+    this.session.historyEnded = true;
+    recordPlay(body);
+  }
+
+  /** The page may be killed next (hidden, pagehide): store how far this listen got. */
+  private checkpointHistory(): void {
+    const body = this.historyBody('stopped');
+    if (body) recordPlay(body, true);
   }
 
   private startResume(track: Track): void {

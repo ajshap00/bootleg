@@ -388,7 +388,7 @@ def test_artist_page_prewarms_the_unofficial_shelf(monkeypatch):
         await catalog.artist("UCmix", _Req(), prefetch=True)
         assert runs == []  # a prefetch builds the page only
         await catalog.artist("UCmix", _Req())
-        assert await unofficial_router.artist_unofficial("UCmix", _Req()) == []
+        assert await unofficial_router.artist_unofficial("UCmix", _Req()) == s.UnofficialShelf()
 
     asyncio.run(run())
     assert runs == ["Cole"]  # the shelf's request joined the prewarmed build

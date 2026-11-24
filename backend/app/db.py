@@ -94,14 +94,19 @@ def prune_external_cache(engine: Engine) -> int:
 
 # Columns added after the first release: create_all never alters an existing table.
 _ADDED_COLUMNS = {
-    "history": {"source": "VARCHAR", "seconds": "FLOAT", "context_route": "VARCHAR", "context_label": "VARCHAR"},
+    "history": {"source": "VARCHAR", "seconds": "FLOAT", "context_route": "VARCHAR", "context_label": "VARCHAR",
+                "stream": "BOOLEAN", "end_reason": "VARCHAR", "play_id": "VARCHAR"},
     "track_overrides": {"track_number": "INTEGER", "artwork_url": "VARCHAR", "created_at": "DATETIME"},
     "shares": {"accepted_playlist_id": "INTEGER"},
 }
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_history_user_played ON history (user_id, played_at)",
     # Covers the stats queries (GROUP BY track_id / day over a played_at range) without table reads.
-    "CREATE INDEX IF NOT EXISTS ix_history_stats ON history (user_id, played_at, track_id, seconds)",
+    # Replaces ix_history_stats, which predates the stream / end_reason columns.
+    "DROP INDEX IF EXISTS ix_history_stats",
+    "CREATE INDEX IF NOT EXISTS ix_history_stats2 ON history (user_id, played_at, track_id, seconds, stream, end_reason)",
+    # Live plays update their own row by the client's play id.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_history_play ON history (user_id, play_id) WHERE play_id IS NOT NULL",
     # Imported plays dedupe on (user, track, time); live plays are never constrained.
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_history_import ON history (user_id, track_id, played_at) "
     "WHERE source IS NOT NULL",

@@ -56,7 +56,7 @@ export function ArtistStatsPage() {
         actions={
           <>
             {artist.artistId && (
-              <PressableLink to={`/artist/${artist.artistId}`} state={{ art: artist.artworkUrl }} className={LINK_PILL}>
+              <PressableLink to={`/artist/${artist.artistId}`} state={{ art: artist.artworkUrl, name: artist.name }} className={LINK_PILL}>
                 <Icon name="artist" size={16} /> Artist page
               </PressableLink>
             )}

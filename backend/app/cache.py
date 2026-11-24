@@ -61,6 +61,9 @@ class TTLCache(Generic[T]):
                 self._items.pop(next(iter(self._items)))
         self._items[key] = (time.monotonic() + (self.ttl if ttl is None else ttl), value)
 
+    def pop(self, key: str) -> None:
+        self._items.pop(key, None)
+
     def clear(self) -> None:
         self._items.clear()
         self._inflight.clear()

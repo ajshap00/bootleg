@@ -10,11 +10,11 @@ import { PageHeader } from '../../ui/PageHeader';
 import { Pressable, PressableLink } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { cn } from '../../ui/cn';
-import { useStatsOverview } from './api';
-import type { StatsOverview } from './api';
-import { RangePicker, SortToggle, StatCard, Unit } from './controls';
+import { useStatsLove, useStatsOverview } from './api';
+import type { LoveStat, RangeQuery, StatsOverview } from './api';
+import { RangePicker, SectionTitle, SortToggle, StatCard, Unit } from './controls';
 import { formatListening, minutes } from './format';
-import { AlbumRankList, ArtistRankList, GenreRankList, ListSkeleton, RankedTrackList, SeeAll } from './lists';
+import { AlbumRankList, ArtistRankList, GenreRankList, ListSkeleton, LoveTrackList, RankedTrackList, SeeAll } from './lists';
 import { useStatsParams } from './range';
 import type { StatsParams } from './range';
 import { TimelineChart } from './TimelineChart';
@@ -124,6 +124,65 @@ function TopLists({ data, params, tab }: { data: StatsOverview; params: StatsPar
   );
 }
 
+const LOVE_PREVIEW = 5;
+
+function LoveList({ title, hint, items, empty, search, early = false }: { title: string; hint: string; items: LoveStat[]; empty: string; search: string; early?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const context: PlaybackContext = { kind: 'other', label: title, route: `/stats${search}` };
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="px-4 lg:px-3">
+        <h3 className="text-sub font-bold text-fg">{title}</h3>
+        <p className="text-caption text-fg-3">{hint}</p>
+      </div>
+      {items.length ? (
+        <>
+          <LoveTrackList items={open ? items : items.slice(0, LOVE_PREVIEW)} context={context} early={early} />
+          <SeeAll shown={LOVE_PREVIEW} total={items.length} expanded={open} onClick={() => setOpen((o) => !o)} />
+        </>
+      ) : (
+        <p className="px-4 py-6 text-caption text-fg-2 lg:px-3">{empty}</p>
+      )}
+    </div>
+  );
+}
+
+/** Most loved and often skipped songs in the range (same range as the rest of the page). */
+function LoveSection({ range, search }: { range: RangeQuery; search: string }) {
+  const q = useStatsLove(range);
+  const data = q.data;
+  return (
+    <section aria-labelledby="love-title" className="flex flex-col gap-2">
+      <SectionTitle>
+        <span id="love-title">What you actually love</span>
+      </SectionTitle>
+      {q.isError && !data ? (
+        <p className="px-4 text-caption text-fg-2 lg:px-0">Couldn&apos;t load this part. It will try again later.</p>
+      ) : !data ? (
+        <ListSkeleton rows={5} />
+      ) : (
+        <div className="grid gap-4 lg:-mx-3 lg:grid-cols-2 lg:gap-6">
+          <LoveList
+            title="Most loved"
+            hint="Your most streamed, with songs you skip in the first seconds moved down"
+            items={data.loved}
+            empty="Not enough plays yet: a song needs at least 3 streams."
+            search={search}
+          />
+          <LoveList
+            title="Often skipped early"
+            hint="Songs you skip within the first 10 seconds"
+            items={data.skipped}
+            empty="No song skipped early 3 times or more in this range. Spotify imports add early skips after a re-import."
+            early
+            search={search}
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 function StatsSkeleton() {
   return (
     <div className="flex flex-col gap-6" aria-hidden="true">
@@ -224,6 +283,7 @@ export function StatsPage() {
               <TopLists data={data} params={params} tab={tab} />
             </div>
           </section>
+          <LoveSection range={params.range} search={params.search} />
         </div>
       )}
     </div>

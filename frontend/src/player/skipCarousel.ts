@@ -1,8 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { animate, useMotionValue } from 'motion/react';
-import type { MotionValue } from 'motion/react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Track } from '../api/types';
-import { springs } from '../design/motion';
+import { SETTLE_OMEGA } from '../design/motion';
+import { springFrames } from '../design/springFrames';
 import { slotIsCurrent } from './connectQueue';
 import { transport, useConnect, useDisplayProgress, usePassive, useRemoteQueue } from './connect';
 import { PREV_RESTART_S, resolveNext, resolvePrev, usePlayerStore } from './store';
@@ -22,18 +21,18 @@ interface Entry {
   track: Track;
 }
 
-/** Past this share of the slot distance, or flung faster than SWIPE_VELOCITY (px/s), a release skips. */
-const COMMIT_SHARE = 0.25;
-const SWIPE_VELOCITY = 500;
-/** Drag towards a side with nothing to land on moves at this fraction of the finger. */
-const RUBBER = 0.25;
 /** A remote skip that brings no new track within this long settles back. */
 const PENDING_MS = 3000;
+/** Without `scrollend`, the strip counts as settled once it has not scrolled for this long. */
+const SETTLE_MS = 140;
+/** With nothing before the current slot, a swipe right this far (px) restarts the track, like the button. */
+const RESTART_SWIPE = 60;
+
+const hasScrollEnd = typeof window !== 'undefined' && 'onscrollend' in window;
 
 /**
- * The tracks `transport.next()` and `transport.prev()` would land on. `prev` is the entry before
- * the current one even while prev would restart instead (`restart`, more than PREV_RESTART_S in):
- * its slot stays mounted, so the cover that just slid out is still there when progress catches up.
+ * The tracks `transport.next()` and `transport.prevTrack()` would land on. `restart`: a remote device
+ * past PREV_RESTART_S, where previous restarts the track instead (so there is no previous slot).
  */
 function useNeighbours(): { current: Entry | null; prev: Entry | null; next: Entry | null; restart: boolean } {
   const passive = usePassive();
@@ -57,98 +56,179 @@ function useNeighbours(): { current: Entry | null; prev: Entry | null; next: Ent
 }
 
 export interface SkipCarousel {
-  /** Strip offset in the strip's own px: negative shows the next track, positive the previous. */
-  x: MotionValue<number>;
+  /** In strip order: previous (if any), current, next (if any). */
   slots: CarouselSlot[];
-  /** A gesture starts; false while a skip is still landing (the gesture should be ignored). */
-  grab: () => boolean;
-  /** Follow the finger 1:1, with resistance towards a side that has no track. */
-  drag: (offset: number) => void;
-  /** Finger lifted: skip or spring back. */
-  release: (velocity: number) => void;
+  /**
+   * Callback ref for the horizontal scroller. Expected markup: scroller (overflow-x auto, mandatory
+   * x snapping) > one `relative` row > one element per slot, in `slots` order, each a snap point at
+   * its start edge and holding a single child (what slides on a button skip).
+   */
+  scroller: (el: HTMLDivElement | null) => void;
+}
+
+const keysOf = (slots: CarouselSlot[]) => slots.map((s) => s.key).join('|');
+
+function slotEls(el: HTMLElement): HTMLElement[] {
+  return Array.from(el.firstElementChild?.children ?? []) as HTMLElement[];
+}
+
+/** Scroll offset that shows slot `i`. */
+function slotLeft(el: HTMLElement, i: number): number {
+  return slotEls(el)[i]?.offsetLeft ?? 0;
+}
+
+function place(el: HTMLElement, i: number): void {
+  const left = slotLeft(el, i);
+  if (Math.abs(el.scrollLeft - left) > 0.5) el.scrollLeft = left;
 }
 
 /**
  * Horizontal skip carousel shared by the Now Playing artwork and the mini player: the current track
- * between its neighbours, swiped left for next and right for previous through `transport` (so it
- * drives a Connect remote too). On a skip the strip slides one slot over; when the new track
- * arrives its slot is already in place, so the strip re-bases and keeps the release velocity.
- * `distance` gives the slot spacing in the strip's px.
+ * between its neighbours in a natively scrolling, snapping strip. The browser moves it (on iOS on
+ * the compositor, with native momentum) and no JS runs per frame. Once it settles on a neighbour,
+ * that skip goes through `transport` (so it drives a Connect remote too); when the new track
+ * arrives, its slot is already the one on screen, so the strip re-centres on it with no visible
+ * change. A skip from a button (or the track ending) slides the covers over by the same spring.
  */
-export function useSkipCarousel(reduce: boolean, distance: () => number): SkipCarousel {
-  const x = useMotionValue(0);
+export function useSkipCarousel(reduce: boolean): SkipCarousel {
   const { current, prev, next, restart } = useNeighbours();
-  const pending = useRef<{ target: number; timer: number } | null>(null);
-  const latest = useRef({ prev, next, restart, reduce, distance });
+  // While a finger is down or the strip is settling, the slots stay as they were: a track change
+  // meanwhile (the song ending, a remote update) must not reorder them under the finger.
+  const [held, setHeld] = useState<CarouselSlot[] | null>(null);
+  const slots = held ?? buildSlots(current, restart ? null : prev, next);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  /** The slots the DOM shows, as of the last commit. */
+  const shown = useRef(slots);
+  const placedOn = useRef<HTMLDivElement | null>(null);
+  /** A skip sent from a swipe, until its track arrives: `from` is the current key it left. */
+  const pending = useRef<{ from: string; timer: number } | null>(null);
+  const slides = useRef<Animation[]>([]);
+  const reduceRef = useRef(reduce);
 
-  // Before paint on a track change. A swipe's slot is now the centre one, so the strip shifts by one
-  // slot and carries on to rest from where it was. A skip from a button (or the track ending) that
-  // lands on a neighbour slides it in the same way, so every skip looks alike.
-  const currentKey = current?.uid;
+  // Every commit, before paint: keep the current track's slot on screen.
   useLayoutEffect(() => {
+    reduceRef.current = reduce;
+    const was = shown.current;
+    shown.current = slots;
+    if (!el || (el === placedOn.current && keysOf(was) === keysOf(slots))) return;
+    placedOn.current = el;
+    const centre = slots.findIndex((s) => s.pos === 0);
+    const key = slots[centre]?.key;
+    if (key === undefined) return;
     const p = pending.current;
-    const was = latest.current;
-    let shift = 0;
     if (p) {
-      pending.current = null;
+      // A remote skip not landed yet: stay on the slot the swipe went to.
+      if (key === p.from) return;
       window.clearTimeout(p.timer);
-      shift = -p.target;
-    } else if (currentKey && currentKey === was.next?.uid) shift = was.distance();
-    else if (currentKey && currentKey === was.prev?.uid) shift = -was.distance();
-    if (!shift && !p) return;
-    const velocity = x.getVelocity();
-    x.jump(reduce ? 0 : x.get() + shift);
-    if (!reduce) animate(x, 0, { ...springs.swipe, velocity });
-  }, [currentKey, reduce, x]);
-  // Declared after the effect above, which needs the neighbours from before the change.
-  useLayoutEffect(() => {
-    latest.current = { prev, next, restart, reduce, distance };
+      pending.current = null;
+      place(el, centre);
+      return;
+    }
+    // The new current track was a neighbour (button skip, track end): re-centre, then slide the
+    // covers from where they were, on the compositor.
+    const came = was.find((s) => s.key === key)?.pos ?? 0;
+    const oldKey = was.find((s) => s.pos === 0)?.key;
+    const oldIdx = slots.findIndex((s) => s.key === oldKey);
+    place(el, centre);
+    if (came === 0 || oldIdx < 0 || reduce) return;
+    const d = slotLeft(el, centre) - slotLeft(el, oldIdx);
+    const { frames, duration } = springFrames(d, 0, 0, { omega: SETTLE_OMEGA });
+    const keyframes = frames.map((x) => ({ transform: `translateX(${x}px)` }));
+    slides.current.forEach((a) => a.finish());
+    slides.current = slotEls(el).flatMap((s) => {
+      const layer = s.firstElementChild;
+      return layer ? [layer.animate(keyframes, { duration, easing: 'linear' })] : [];
+    });
   });
 
-  const [api] = useState((): Omit<SkipCarousel, 'slots' | 'x'> => ({
-    grab() {
-      if (pending.current) return false;
-      x.stop();
-      return true;
-    },
-    drag(offset) {
-      const { next, prev, restart } = latest.current;
-      const open = offset < 0 ? next : restart ? null : prev;
-      x.set(open ? offset : offset * RUBBER);
-    },
-    release(velocity) {
-      const offset = x.get();
-      const side = offset < 0 ? -1 : 1;
-      const { next, prev, restart } = latest.current;
-      const target = side < 0 ? next : restart ? null : prev;
-      // Thresholds scale with the resistance, so a restart (no previous track) takes the same swipe.
-      const k = target ? 1 : RUBBER;
-      const far = Math.abs(offset) > latest.current.distance() * COMMIT_SHARE * k;
-      const flung = velocity * side > SWIPE_VELOCITY * k;
-      const dir = offset !== 0 && (far || flung) ? side : 0;
-      if (dir === 0 || !target) {
-        // Nothing to slide to. Previous still restarts the track, like the button.
-        if (dir > 0) transport.prev();
-        if (latest.current.reduce) x.jump(0);
-        else animate(x, 0, { ...springs.swipe, velocity });
-        return;
+  useEffect(() => {
+    if (!el) return;
+    let touch: { x: number; y: number; left: number } | null = null;
+    /** Scrolled since the last settle. */
+    let moving = false;
+    let timer = 0;
+    const centreIndex = () => shown.current.findIndex((s) => s.pos === 0);
+    const settle = () => {
+      window.clearTimeout(timer);
+      if (touch) return;
+      moving = false;
+      const list = shown.current;
+      let at = -1;
+      let off = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const d = Math.abs(el.scrollLeft - slotLeft(el, i));
+        if (d < off) [at, off] = [i, d];
       }
-      const to = dir * latest.current.distance();
+      // Between snap points: the browser is still moving it.
+      if (off > 1) return;
+      const slot = list[at];
+      setHeld(null);
+      if (pending.current || !slot || slot.pos === 0) return;
+      const from = list[centreIndex()]?.key ?? '';
       pending.current = {
-        target: to,
+        from,
         timer: window.setTimeout(() => {
           pending.current = null;
-          animate(x, 0, springs.swipe);
+          el.scrollTo({ left: slotLeft(el, centreIndex()), behavior: reduceRef.current ? 'instant' : 'smooth' });
         }, PENDING_MS),
       };
-      // The slide starts before the transport call: a local skip re-renders (and re-bases) at once.
-      if (latest.current.reduce) x.jump(0);
-      else animate(x, to, { ...springs.swipe, velocity });
-      if (dir < 0) transport.next();
+      if (slot.pos > 0) transport.next();
       else transport.prevTrack();
-    },
-  }));
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (!t) return;
+      touch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, left: el.scrollLeft } : touch;
+      slides.current.forEach((a) => a.finish());
+      slides.current = [];
+      setHeld((h) => h ?? shown.current);
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length) return;
+      const start = touch;
+      const t = e.changedTouches[0];
+      touch = null;
+      // Nothing before the current slot (first track, or a remote past the restart point): a
+      // swipe right restarts the track, like the previous button.
+      if (start && t && centreIndex() === 0 && start.left <= 1 && el.scrollLeft <= 1) {
+        const dx = t.clientX - start.x;
+        if (dx > RESTART_SWIPE && dx > Math.abs(t.clientY - start.y) * 1.5) transport.prev();
+      }
+      if (!moving) settle();
+      else if (!hasScrollEnd) timer = window.setTimeout(settle, SETTLE_MS);
+    };
+    const onScroll = () => {
+      moving = true;
+      if (hasScrollEnd) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(settle, SETTLE_MS);
+    };
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('scroll', onScroll, { passive: true });
+    if (hasScrollEnd) el.addEventListener('scrollend', settle);
+    return () => {
+      window.clearTimeout(timer);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('scrollend', settle);
+    };
+  }, [el]);
 
+  useEffect(
+    () => () => {
+      if (pending.current) window.clearTimeout(pending.current.timer);
+    },
+    [],
+  );
+
+  return { slots, scroller: setEl };
+}
+
+function buildSlots(current: Entry | null, prev: Entry | null, next: Entry | null): CarouselSlot[] {
   const slots: CarouselSlot[] = [];
   const used = new Set<string>();
   const add = (e: Entry | null, pos: SlotPos) => {
@@ -157,8 +237,9 @@ export function useSkipCarousel(reduce: boolean, distance: () => number): SkipCa
     used.add(key);
     slots.push({ key, track: e.track, pos });
   };
+  // The current entry first, so it keeps the plain key when a neighbour is the same entry.
   add(current, 0);
   add(prev, -1);
   add(next, 1);
-  return { x, slots, ...api };
+  return slots.sort((a, b) => a.pos - b.pos);
 }

@@ -33,7 +33,7 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
       if (queue && at >= 0) usePlayerStore.getState().play(queue.slice(), at, context);
       else usePlayerStore.getState().play([top.track], 0, context);
     }
-    else if (v.to) void navigate(v.to);
+    else if (v.to) void navigate(v.to, top.type === 'artist' ? { state: { art: v.art, name: v.title } } : undefined);
   };
 
   const card = (

@@ -18,6 +18,7 @@ ever played (weighted by all-time plays), never from the range alone:
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -62,13 +63,15 @@ class Meta:
 
 @dataclass
 class TrackAgg:
-    """One track's plays in a period, as the per-track SQL query returns them."""
+    """One track's plays in a period, as the per-track SQL query returns them. Every field but
+    `early_skips` counts streams only (`listens.py`); a track only ever skipped has streams 0."""
 
     streams: int
-    timed: int  # plays that recorded seconds played (imports)
+    timed: int  # streams that recorded seconds played
     seconds_sum: float
     first: str = ""
     last: str = ""
+    early_skips: int = 0  # plays skipped with under 10 s heard (`listens.EARLY_SKIP_SECONDS`)
 
     def seconds(self, duration: float) -> float:
         """Seconds played: recorded seconds, plus the track's duration for each play without them."""
@@ -260,7 +263,7 @@ def roll_up(ident: Identity, metas: Mapping[str, Meta], per_track: Mapping[str, 
     artist_albums: defaultdict[str, set[str]] = defaultdict(set)
     for tid, agg in per_track.items():
         m = metas.get(tid)
-        if m is None or tid not in ident.artist_of:
+        if m is None or tid not in ident.artist_of or not agg.streams:
             continue
         secs = agg.seconds(m.duration)
         args = (agg.streams, secs, agg.first, agg.last)
@@ -280,6 +283,60 @@ def ranked(items: Mapping[str, Acc], sort: Sort, label: Callable[[str], str] = l
     if sort == "minutes":
         return sorted(items.items(), key=lambda kv: (-kv[1].seconds, -kv[1].streams, label(kv[0])))
     return sorted(items.items(), key=lambda kv: (-kv[1].streams, -kv[1].seconds, label(kv[0])))
+
+
+# ---------------------------------------------------------------- loved / skipped
+
+@dataclass
+class Outcomes:
+    """One song's plays in a period: streams, and plays skipped within the first seconds."""
+
+    streams: int = 0
+    early_skips: int = 0
+
+    @property
+    def early_skip_rate(self) -> float:
+        n = self.streams + self.early_skips
+        return self.early_skips / n if n else 0.0
+
+
+PRIOR_WEIGHT = 5.0  # pseudo-plays at the listener's average early-skip rate added to every song
+MIN_LOVED_STREAMS = 3  # a song needs this many streams to be "most loved"
+MIN_EARLY_SKIPS = 3  # ... and this many early skips to be "often skipped early"
+
+
+def love_rank(songs: Mapping[str, Outcomes], limit: int) -> tuple[list[tuple[str, Outcomes]], list[tuple[str, Outcomes]]]:
+    """(most loved, most often skipped early) songs, best first.
+
+    The only negative signal is an early skip: a play skipped with under 10 s heard. Leaving a song
+    after it became a stream (an interlude, a weak last verse) is not held against it, and plays
+    between 10 s and the stream threshold count for nothing either way.
+
+    The early-skip rate is Bayesian-smoothed toward the listener's own average p0 (early skips /
+    all streams-or-early-skips in the range): rate = (early + k*p0) / (streams + early + k), with
+    k = PRIOR_WEIGHT, so a song skipped once out of two plays is not judged a 50% skip.
+
+    - Most loved: streams * (1 - rate). Streams rank it; early skips pull it down in proportion.
+      Needs MIN_LOVED_STREAMS streams. With no early skips recorded at all, this is top streams.
+    - Often skipped early: rate * ln(early + 1). A high rate and many early skips both raise it;
+      needs MIN_EARLY_SKIPS early skips, so a song skipped once or twice cannot top it.
+    """
+    early = sum(o.early_skips for o in songs.values())
+    plays = sum(o.streams + o.early_skips for o in songs.values())
+    p0 = early / plays if plays else 0.0
+
+    def rate(o: Outcomes) -> float:
+        return (o.early_skips + PRIOR_WEIGHT * p0) / (o.streams + o.early_skips + PRIOR_WEIGHT)
+
+    loved = sorted(
+        ((k, o) for k, o in songs.items() if o.streams >= MIN_LOVED_STREAMS),
+        key=lambda kv: (-kv[1].streams * (1 - rate(kv[1])), -kv[1].streams, kv[0]),
+    )
+    skipped = sorted(
+        ((k, o) for k, o in songs.items() if o.early_skips >= MIN_EARLY_SKIPS),
+        key=lambda kv: (-rate(kv[1]) * math.log(kv[1].early_skips + 1), -kv[1].early_skips, kv[0]),
+    )
+    return loved[:limit], skipped[:limit]
 
 
 def genre_rollup(artists: Mapping[str, Acc], genres_of: Mapping[str, list[str]]) -> tuple[dict[str, Acc], dict[str, list[str]]]:

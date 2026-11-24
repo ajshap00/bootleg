@@ -43,18 +43,25 @@ def _track_artist(data: str) -> tuple[str, str]:
 
 
 def top_artists(session: Session, limit: int = MAX_ARTISTS) -> list[str]:
-    """Artist names, most wanted first: saved artists, then plays + LIKE_WEIGHT per liked track.
-    Tracks count per primary artist id, named by that id's most played artist text (a lone
-    "Tyler, The Creator" beats "Drake, Future" for Drake's id: YT joins credits with ", ");
-    tracks without an id count under the first credited name."""
-    saved: list[str] = []
-    for data in session.exec(select(SavedArtist.data).order_by(col(SavedArtist.created_at).desc())).all():
+    """Artist names, most wanted first (see `top_artist_entries`)."""
+    return [name for name, _ in top_artist_entries(session, limit)]
+
+
+def top_artist_entries(session: Session, limit: int = MAX_ARTISTS) -> list[tuple[str, str]]:
+    """(artist name, browse id or ""), most wanted first: saved artists, then plays + LIKE_WEIGHT
+    per liked track. Tracks count per primary artist id, named by that id's most played artist
+    text (a lone "Tyler, The Creator" beats "Drake, Future" for Drake's id: YT joins credits with
+    ", "); tracks without an id count under the first credited name."""
+    saved: list[tuple[str, str]] = []
+    for browse_id, data in session.exec(
+        select(SavedArtist.browse_id, SavedArtist.data).order_by(col(SavedArtist.created_at).desc())
+    ).all():
         try:
             name = (json.loads(data).get("name") or "").strip()
         except (ValueError, AttributeError):
             continue
         if name:
-            saved.append(name)
+            saved.append((name, browse_id))
     score: Counter[str] = Counter()
     texts: dict[str, Counter[str]] = {}
     plays = (
@@ -71,12 +78,13 @@ def top_artists(session: Session, limit: int = MAX_ARTISTS) -> list[str]:
             key = artist_id or "name:" + unofficial._key(text.split(", ")[0])
             score[key] += n * weight
             texts.setdefault(key, Counter())[text if artist_id else text.split(", ")[0]] += n * weight
-    out: list[str] = []
+    out: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for name in saved + [texts[k].most_common(1)[0][0] for k, _ in score.most_common()]:
+    played = [(texts[k].most_common(1)[0][0], "" if k.startswith("name:") else k) for k, _ in score.most_common()]
+    for name, browse_id in saved + played:
         if (k := unofficial._key(name)) and k not in seen:
             seen.add(k)
-            out.append(name)
+            out.append((name, browse_id))
     return out[:limit]
 
 

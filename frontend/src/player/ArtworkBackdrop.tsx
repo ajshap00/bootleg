@@ -60,10 +60,7 @@ export function AmbientWash() {
       // Off-black base, a shade lighter at the top, under the artwork wash.
       style={{ backgroundImage: 'linear-gradient(180deg, #18181e 0%, #121216 50%, #0e0e12 100%)' }}
     >
-      <div
-        className="absolute -inset-[12%] will-change-transform"
-        style={{ animation: 'ambient-drift 40s ease-in-out infinite alternate' }}
-      >
+      <div className="ambient-drift absolute -inset-[12%] will-change-transform">
         <ArtworkCrossfade layerStyle={washStyle} />
       </div>
       {/* Faint pool of the accent under the bottom chrome. */}

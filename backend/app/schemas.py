@@ -152,6 +152,8 @@ class ArtistPage(Camel):
     from_youtube: list[Track] = []
     unreleased: list[Track] = []  # always empty: see UnreleasedResults (GET /api/artist/{id}/unreleased)
     custom_albums: list[AlbumSummary] = []  # albums users named in track overrides (`custom:` ids)
+    # Served from the stored copy while a rebuild runs: the client asks again shortly. Never stored.
+    stale: bool = False
 
 
 class UnreleasedResults(Camel):
@@ -279,6 +281,22 @@ class TrackStat(Camel):
     album_key: str | None = None
 
 
+class LoveStat(Camel):
+    rank: int
+    track: Track
+    streams: int
+    early_skips: int  # plays skipped with under 10 s heard
+    early_skip_rate: float  # early_skips / (streams + early_skips), 0..1
+    artist_key: str
+    album_key: str | None = None
+
+
+class LoveStats(Camel):
+    range: StatRange
+    loved: list[LoveStat]
+    skipped: list[LoveStat]
+
+
 class ArtistStat(Camel):
     rank: int
     key: str
@@ -384,7 +402,8 @@ class ImportRange(Camel):
 
 class SpotifyHistoryImport(Camel):
     plays_imported: int
-    plays_skipped_short: int  # under 30 s
+    plays_skipped_short: int  # under 30 s and not an early skip: not kept
+    skips_added: int = 0  # early skips (under 10 s, skipped): kept as skips, never counted as streams
     skipped_other: int  # podcasts, videos, rows without a track
     duplicates: int  # already imported, repeated in the upload, or covered by Extended history
     tracks: int
@@ -456,6 +475,12 @@ class UnofficialRelease(Camel):
     title: str
     year: str | None = None
     artwork_url: str | None = None
+
+
+class UnofficialShelf(Camel):
+    """GET /api/artist/{id}/unofficial."""
+    releases: list[UnofficialRelease] = []
+    degraded: bool = False  # still building, or failed and due a retry: the client asks again
 
 
 class UnofficialTape(Camel):

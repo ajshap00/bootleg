@@ -1,8 +1,5 @@
-import { useRef, useState } from 'react';
-import type { MouseEvent, ReactNode } from 'react';
-import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from 'motion/react';
-import type { PanInfo } from 'motion/react';
-import { springs, useIsReducedMotion } from '../design/motion';
+import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { Icon } from './Icons';
 import type { IconName } from './Icons';
 import { cn } from './cn';
@@ -23,12 +20,16 @@ export interface SwipeRowProps {
   disabled?: boolean;
 }
 
-const FLICK_VELOCITY = 700;
+/** Released moving outward faster than this (px/ms), any travel commits. */
+const FLICK_VELOCITY = 0.7;
 
 /**
  * Swipe to reveal an action. Past the threshold it arms, ticks, and commits on release.
- * The row only moves in `direction`. The drag is direction-locked, so vertical scrolling is unaffected
- * until the finger clearly moves sideways.
+ *
+ * The row sits in a natively scrolling strip next to an empty slot of its own width, snapping back
+ * to the row: the browser moves it (on iOS on the compositor, with native rubber-banding and
+ * direction locking against the list's vertical scroll), and a passive scroll listener only fades
+ * the action in. Touch only: a mouse or trackpad never swipes (desktop rows have their menus).
  */
 export function SwipeRow({
   children,
@@ -41,95 +42,99 @@ export function SwipeRow({
   className,
   disabled,
 }: SwipeRowProps) {
-  const sign = direction === 'right' ? 1 : -1;
-  const reduce = useIsReducedMotion();
-  const x = useMotionValue(0);
-  const rowRef = useRef<HTMLDivElement>(null);
-  const widthRef = useRef(320);
-  const [armed, setArmed] = useState(false);
-  const armedRef = useRef(false);
-  const draggedRef = useRef(false);
-  // Opaque only while moved, so rows at rest show the ambient wash behind them.
-  const [moving, setMoving] = useState(false);
-
-  const commitAt = () => widthRef.current * threshold;
-  const reveal = useTransform(x, (v) => Math.min(1, Math.max(0, (v * sign) / commitAt())));
-  const iconScale = useTransform(reveal, [0, 0.4, 1], [0.5, 0.8, 1]);
-
-  useMotionValueEvent(x, 'change', (v) => {
-    const next = v * sign >= commitAt();
-    if (next !== armedRef.current) {
-      armedRef.current = next;
-      setArmed(next);
-      if (next) navigator.vibrate?.(8);
-    }
+  const strip = useRef<HTMLDivElement>(null);
+  const action = useRef<HTMLDivElement>(null);
+  const icon = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const commit = useRef(onCommit);
+  useEffect(() => {
+    commit.current = onCommit;
   });
+  // Opaque only while moved, so rows at rest show the ambient wash behind them (unless the caller set a bg).
+  const solid = /(^|\s)bg-/.test(className ?? '');
 
-  const onDragEnd = (_: PointerEvent, info: PanInfo) => {
-    const travel = x.get() * sign;
-    const commit = travel >= commitAt() || (info.velocity.x * sign > FLICK_VELOCITY && travel > 0);
-    if (commit) {
-      onCommit();
-      if (!reduce) navigator.vibrate?.(14);
-    }
-    void animate(x, 0, reduce ? { duration: 0.15 } : springs.bouncy).then(() => setMoving(false));
-    // Mouse/trackpad drags fire a click on release; swallow it, then re-arm next tick.
-    setTimeout(() => {
-      draggedRef.current = false;
-    }, 0);
-  };
-
-  const onClickCapture = (e: MouseEvent) => {
-    if (!draggedRef.current) return;
-    e.preventDefault();
-    e.stopPropagation();
-  };
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || disabled) return;
+    // Revealing scrolls towards the empty slot: negative scrollLeft for a right swipe (row-reverse strip).
+    const sign = direction === 'right' ? -1 : 1;
+    let touching = false;
+    let armed = false;
+    let last = { t: 0, travel: 0 };
+    let velocity = 0;
+    const travel = () => Math.max(0, el.scrollLeft * sign);
+    const onScroll = () => {
+      const t = travel();
+      const now = performance.now();
+      if (now > last.t) velocity = (t - last.travel) / (now - last.t);
+      last = { t: now, travel: t };
+      const reveal = Math.min(1, t / (el.clientWidth * threshold));
+      const next = reveal >= 1;
+      if (next !== armed) {
+        armed = next;
+        action.current?.toggleAttribute('data-armed', armed);
+        if (armed && touching) navigator.vibrate?.(8);
+      }
+      if (action.current) action.current.style.opacity = String(reveal);
+      if (icon.current) icon.current.style.transform = `scale(${armed ? 1.12 : 0.5 + 0.5 * reveal})`;
+      if (!solid) row.current?.classList.toggle('bg-bg', t > 0.5);
+    };
+    const onTouchStart = () => {
+      touching = true;
+      velocity = 0;
+      last = { t: performance.now(), travel: travel() };
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length || !touching) return;
+      touching = false;
+      const t = travel();
+      if (armed || (t > 0 && velocity > FLICK_VELOCITY)) {
+        commit.current();
+        navigator.vibrate?.(14);
+      }
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [direction, threshold, solid, disabled]);
 
   if (disabled) return <div className={className}>{children}</div>;
 
   return (
-    <div ref={rowRef} className="relative overflow-hidden rounded-sm">
-      <motion.div
+    <div className="relative overflow-hidden rounded-sm">
+      <div
+        ref={action}
         aria-hidden="true"
         className={cn(
-          'absolute inset-0 flex items-center transition-colors duration-150',
+          'absolute inset-0 flex items-center opacity-0 transition-colors duration-150',
           direction === 'right' ? 'justify-start pl-5' : 'justify-end pr-6',
-          tone === 'danger' ? 'bg-danger text-white' : cn('glass', armed ? 'bg-accent/35 text-fg' : 'text-fg-2'),
+          tone === 'danger' ? 'bg-danger text-white' : 'glass text-fg-2 data-armed:bg-accent/35 data-armed:text-fg',
         )}
-        style={{ opacity: reveal }}
       >
-        <motion.div
-          className="flex flex-col items-center gap-0.5"
-          style={{ scale: iconScale }}
-          animate={{ scale: armed ? 1.12 : 1 }}
-          transition={springs.bouncy}
-        >
+        <div ref={icon} className="flex flex-col items-center gap-0.5" style={{ transform: 'scale(0.5)' }}>
           <Icon name={actionIcon} size={22} />
           <span className="text-micro font-bold uppercase">{actionLabel}</span>
-        </motion.div>
-      </motion.div>
-      <motion.div
-        data-swipe-row=""
-        className={cn('relative', moving && 'bg-bg', className)}
-        style={{ x }}
-        drag="x"
-        dragDirectionLock
-        dragConstraints={{ left: 0, right: 0 }}
-        dragElastic={direction === 'right' ? { left: 0, right: 0.85 } : { left: 0.7, right: 0 }}
-        dragMomentum={false}
-        onDragStart={() => {
-          draggedRef.current = true;
-          widthRef.current = rowRef.current?.offsetWidth ?? widthRef.current;
-          setMoving(true);
-        }}
-        onDrag={() => {
-          if (x.get() * sign < 0) x.set(0);
-        }}
-        onDragEnd={onDragEnd}
-        onClickCapture={onClickCapture}
+        </div>
+      </div>
+      <div
+        ref={strip}
+        className={cn(
+          'no-scrollbar relative flex snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain [@media(pointer:fine)]:overflow-x-hidden',
+          direction === 'right' && 'flex-row-reverse',
+        )}
       >
-        {children}
-      </motion.div>
+        <div ref={row} data-swipe-row="" className={cn('relative w-full shrink-0 snap-start', className)}>
+          {children}
+        </div>
+        <div aria-hidden="true" className="w-full shrink-0" />
+      </div>
     </div>
   );
 }

@@ -89,6 +89,11 @@ class HistoryRow(SQLModel, table=True):
     # Live plays: what the queue was started from ("/playlist/12", "Road trip"), so home can credit playlists.
     context_route: str | None = None
     context_label: str | None = None
+    # Counts as a stream (`listens.is_stream`), decided at write time; NULL (older rows) counts.
+    stream: bool | None = None
+    end_reason: str | None = None  # "finished" | "skipped" | "stopped"; NULL = unknown
+    # Live plays: the client's id for one listen, so later updates (end of play) land on its row.
+    play_id: str | None = None
 
 
 class ResumeRow(SQLModel, table=True):

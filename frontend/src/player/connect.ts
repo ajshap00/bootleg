@@ -24,6 +24,7 @@ import type {
 import { toast } from '../ui/toast';
 import { adoptionFor, queueKeyOf, slotIsCurrent } from './connectQueue';
 import { getEngine } from './engine';
+import { isGestureActive, onGestureEnd } from './gesture';
 import { useProgress } from './progress';
 import type { ProgressState } from './progress';
 import { newQueueUid, usePlayerStore } from './store';
@@ -183,13 +184,26 @@ export function getDisplayProgress(): DisplayProgress {
   return { position: extrapolate(remote, skew), duration: trackDuration(remote.track), buffered: 0 };
 }
 
-/** Call `fn` whenever the displayed progress may have changed. */
+/**
+ * Call `fn` whenever the displayed progress may have changed. Held while the Now Playing sheet is
+ * being dragged (its frames come first); one catch-up call when the gesture ends.
+ */
 export function subscribeDisplayProgress(fn: () => void): () => void {
+  let missed = false;
+  const run = () => {
+    if (isGestureActive()) missed = true;
+    else fn();
+  };
   const unsubs = [
-    useProgress.subscribe(fn),
-    useRemoteProgress.subscribe(fn),
-    useConnect.subscribe(fn),
-    usePlayerStore.subscribe((s, p) => s.playing !== p.playing && fn()),
+    useProgress.subscribe(run),
+    useRemoteProgress.subscribe(run),
+    useConnect.subscribe(run),
+    usePlayerStore.subscribe((s, p) => s.playing !== p.playing && run()),
+    onGestureEnd(() => {
+      if (!missed) return;
+      missed = false;
+      fn();
+    }),
   ];
   return () => unsubs.forEach((u) => u());
 }

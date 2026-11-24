@@ -162,9 +162,18 @@ def _no_background_prewarms(monkeypatch):
 
     monkeypatch.setattr(catalog, "PREWARM_UNRELEASED", False)
     monkeypatch.setattr(catalog, "PREWARM_UNOFFICIAL", False)
+    monkeypatch.setattr(catalog, "PREWARM_YOUTUBE", False)
+    monkeypatch.setattr(catalog, "PERSIST_ARTIST_PAGES", False)  # tests that store pages turn it on
     monkeypatch.setattr(imports, "PREPARE_ON_RESOLVE", False)
     catalog.track_cache.clear()
     catalog.related_cache.clear()
     unofficial._mb_failed.clear()
     unofficial._refresh_after.clear()
     unreleased._raw_jobs.clear()
+    unreleased._failures.clear()
+    from app.routers import unofficial as unofficial_router
+
+    unofficial_router.shelf_cache.clear()
+    unofficial_router._failures.clear()
+    catalog._refresh_failed.clear()
+    catalog.artist_youtube_cache.clear()

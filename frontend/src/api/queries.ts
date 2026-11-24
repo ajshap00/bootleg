@@ -3,6 +3,7 @@ import type { RefObject } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { api, isApiError } from './client';
+import { notePending, pendingRetryDelay, pendingRun } from './pending';
 import type {
   AlbumPage,
   AlbumSummary,
@@ -17,7 +18,7 @@ import type {
   SongCredits,
   SoundCloudResults,
   Track,
-  UnofficialRelease,
+  UnofficialShelf,
   UnofficialTape,
   UnreleasedResults,
   User,
@@ -42,6 +43,7 @@ export const qk = {
   album: (id: string) => ['album', id] as const,
   artistUnofficial: (id: string) => ['artist', id, 'unofficial'] as const,
   artistUnreleased: (id: string) => ['artist', id, 'unreleased'] as const,
+  artistYoutube: (id: string) => ['artist', id, 'youtube'] as const,
   unofficial: (id: string) => ['unofficial', id] as const,
   ytPlaylist: (id: string) => ['ytplaylist', id] as const,
   artistImages: (ids: readonly string[]) => ['artist-images', ids.join(',')] as const,
@@ -70,7 +72,8 @@ const fetchers = {
   suggest: (q: string, signal?: AbortSignal) => api.get<string[]>('/api/search/suggest', { query: { q }, signal }),
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
-  artistUnofficial: (id: string) => api.get<UnofficialRelease[]>(`/api/artist/${enc(id)}/unofficial`),
+  artistUnofficial: (id: string) => api.get<UnofficialShelf>(`/api/artist/${enc(id)}/unofficial`),
+  artistYoutube: (id: string) => api.get<Track[]>(`/api/artist/${enc(id)}/youtube`),
   artistUnreleased: (id: string) => api.get<UnreleasedResults>(`/api/artist/${enc(id)}/unreleased`),
   unofficial: (id: string) => api.get<UnofficialTape>(`/api/unofficial/${enc(id)}`),
   ytPlaylist: (id: string) => api.get<AlbumPage>(`/api/ytplaylist/${enc(id)}`),
@@ -179,40 +182,84 @@ export function useArtistImages(ids: readonly string[]) {
   });
 }
 
+/**
+ * The artist page. A `stale` answer (the server's stored copy while it rebuilds, or a partial page
+ * after a slow YouTube call) paints at once, is refetched on mount and then with backoff, so the
+ * full page replaces it in place.
+ */
 export function useArtist(id: string | undefined) {
+  const key = qk.artist(id ?? '');
   return useQuery({
-    queryKey: qk.artist(id ?? ''),
-    queryFn: () => fetchers.artist(id as string),
+    queryKey: key,
+    queryFn: async () => {
+      const page = await fetchers.artist(id as string);
+      notePending(pendingKey(key), page.stale);
+      return page;
+    },
     enabled: !!id,
     placeholderData: keepPreviousData,
-    staleTime: TEN_MIN,
+    staleTime: (query) => (query.state.data?.stale ? 0 : TEN_MIN),
+    // A few tries only: each one past the server's 30 s retry may rebuild the page (YouTube calls).
+    refetchInterval: (query) => pendingRetryDelay(query.state.data?.stale, pendingRun(pendingKey(key)), STALE_TRIES),
   });
 }
 
-/** Slow the first time (MusicBrainz); kept separate so the artist page never waits on it. */
+/** Refetches of a `stale` artist page (2 + 4 + 8 + 16 + 30 + 30 s). */
+const STALE_TRIES = 6;
+
+/** The `pending.ts` counter key of a query. */
+export function pendingKey(key: readonly unknown[]): string {
+  return key.join('/');
+}
+
+/**
+ * Slow the first time (MusicBrainz); kept separate so the artist page never waits on it. While the
+ * server answers `degraded` (still building or retrying) it is asked again with backoff.
+ */
 export function useArtistUnofficial(id: string | undefined) {
+  const key = qk.artistUnofficial(id ?? '');
   return useQuery({
-    queryKey: qk.artistUnofficial(id ?? ''),
-    queryFn: () => fetchers.artistUnofficial(id as string),
+    queryKey: key,
+    queryFn: async () => {
+      const shelf = await fetchers.artistUnofficial(id as string);
+      notePending(pendingKey(key), shelf.degraded);
+      return shelf;
+    },
     enabled: !!id,
-    retry: false,
-    staleTime: 60 * 60_000,
+    retry: 2,
+    staleTime: (query) => (query.state.data?.degraded ? 0 : 60 * 60_000),
+    refetchInterval: (query) => pendingRetryDelay(query.state.data?.degraded, pendingRun(pendingKey(key))),
   });
 }
 
-/** Fan uploads; the first answer can be partial (degraded), so refetch at ~5 s and ~25 s. */
-export function useArtistUnreleased(id: string | undefined) {
+/** The "From YouTube" shelf: its search is slower than the page, so it loads on its own. */
+export function useArtistYoutube(id: string | undefined) {
   return useQuery({
-    queryKey: qk.artistUnreleased(id ?? ''),
-    queryFn: () => fetchers.artistUnreleased(id as string),
+    queryKey: qk.artistYoutube(id ?? ''),
+    queryFn: () => fetchers.artistYoutube(id as string),
     enabled: !!id,
     retry: 1,
     staleTime: TEN_MIN,
-    refetchInterval: (query) => {
-      if (!query.state.data?.degraded) return false;
-      const n = query.state.dataUpdateCount;
-      return n <= 1 ? 5_000 : n === 2 ? 20_000 : false;
+  });
+}
+
+/**
+ * Fan uploads. While the server answers `degraded` (a search still running or due a retry) the
+ * list is asked for again with backoff until it is complete.
+ */
+export function useArtistUnreleased(id: string | undefined) {
+  const key = qk.artistUnreleased(id ?? '');
+  return useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const found = await fetchers.artistUnreleased(id as string);
+      notePending(pendingKey(key), found.degraded);
+      return found;
     },
+    enabled: !!id,
+    retry: 2,
+    staleTime: (query) => (query.state.data?.degraded ? 0 : TEN_MIN),
+    refetchInterval: (query) => pendingRetryDelay(query.state.data?.degraded, pendingRun(pendingKey(key))),
   });
 }
 

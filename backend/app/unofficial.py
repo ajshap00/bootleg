@@ -106,6 +106,11 @@ async def list_releases(
     return sorted(out, key=lambda r: not r.year)
 
 
+def failed_recently(artist_name: str) -> bool:
+    """Whether this artist's MusicBrainz list failed within MB_FAILURE_TTL (lists come back empty)."""
+    return _mb_failed.get(_key(artist_name), 0.0) > time.monotonic()
+
+
 def _drop(awaitable: Awaitable) -> None:
     """An awaitable nobody will await: a coroutine is closed, a task's outcome is retrieved."""
     if inspect.iscoroutine(awaitable):

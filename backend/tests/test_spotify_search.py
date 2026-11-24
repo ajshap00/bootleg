@@ -184,7 +184,7 @@ def test_spotify_artist_opens_the_youtube_artist_page(login, client, fake_spotif
         searched.append(name)
         return [s.ArtistSummary(browse_id="UCelse", name="Someone Else")]
 
-    async def page(browse_id):
+    async def page(browse_id, **_kw):
         return s.ArtistPage(browse_id=browse_id, name="Someone Else")
 
     monkeypatch.setattr(yt, "search_artists", search_artists)

@@ -52,7 +52,7 @@ function useLinkProps(item: HomeItem) {
   return {
     ref,
     to: entityRoute(item),
-    state: { art: item.artworkUrl },
+    state: { art: item.artworkUrl, name: item.kind === 'artist' ? item.title : undefined },
     onPointerEnter: (e: PointerEvent) => {
       if (e.pointerType === 'mouse') void prefetch(qc, item, false);
     },

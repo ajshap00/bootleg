@@ -83,7 +83,7 @@ WHERE json_extract(data, '$.albumId') IS NOT NULL
   AND (id IN (SELECT track_id FROM likes WHERE user_id = :u)
        OR id IN (SELECT e.track_id FROM playlist_entries e JOIN playlists p ON p.id = e.playlist_id
                  WHERE p.user_id = :u)
-       OR id IN (SELECT track_id FROM history WHERE user_id = :u))
+       OR id IN (SELECT track_id FROM history WHERE user_id = :u AND COALESCE(stream, 1) = 1))
 LIMIT 400
 """)
 

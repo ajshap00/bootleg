@@ -13,7 +13,7 @@ function ArtistCardImpl({ artist, className }: { artist: ArtistSummary; classNam
       ref={ref}
       to={`/artist/${artist.browseId}`}
       onPointerEnter={onPointerEnter}
-      state={{ art: artist.artworkUrl }}
+      state={{ art: artist.artworkUrl, name: artist.name }}
       className={cn('flex w-full min-w-0 flex-col items-center gap-3 rounded-md text-center', className)}
     >
       <Artwork src={artist.artworkUrl} alt="" shape="full" className="w-full" />

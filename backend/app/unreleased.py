@@ -34,7 +34,10 @@ MIN_SEARCH_SECONDS = 2.5
 TOTAL_SECONDS = 5.0
 ARTIST_SECONDS = 2.5  # both tries of the artist lookup together
 RESULT_TTL = 600.0  # a finished search is reused for 10 min (late results serve the refetch)
-FAILURE_TTL = 60.0  # a failed search is not retried for a minute
+FAILURE_TTL = 20.0  # a failed search is not retried sooner (the client keeps asking meanwhile)
+# A search that failed this many times in a row counts as answered (nothing found), so the shelf
+# stops waiting for it; any success resets the count.
+MAX_SEARCH_FAILURES = 3
 RELEASED_TTL = timedelta(days=7)
 RELEASED_CACHE_VERSION = 1
 RELEASED_CONCURRENCY = 2
@@ -212,11 +215,18 @@ _results: dict[str, tuple[float, Any]] = {}  # key -> (expiry, result or BaseExc
 _running: dict[str, asyncio.Task] = {}
 
 
+_failures: BoundedDict[str, int] = BoundedDict(512)  # search key -> failures in a row
+
+
 def _remember(key: str, task: asyncio.Task) -> None:
     _running.pop(key, None)
     if task.cancelled():
         return
     exc = task.exception()
+    if exc:
+        _failures[key] = _failures.get(key, 0) + 1
+    else:
+        _failures.pop(key, None)
     _results[key] = (time.monotonic() + (FAILURE_TTL if exc else RESULT_TTL), exc or task.result())
     if len(_results) > 500:
         now = time.monotonic()
@@ -269,7 +279,8 @@ async def _candidates(name: str, box: float = SEARCH_SECONDS) -> tuple[list[s.Tr
                 continue
         else:
             res = f[0]
-            if isinstance(res, BaseException):  # failed within FAILURE_TTL: known, not retried yet
+            if isinstance(res, BaseException):  # failed within FAILURE_TTL: retried after it, up to a limit
+                degraded = degraded or _failures.get(key, 0) < MAX_SEARCH_FAILURES
                 continue
         pairs = res if kind == "sc" else [
             (t, yt.ytm_evidence(i) if kind == "ytm" else yt.flat_evidence(i))
@@ -451,4 +462,7 @@ async def _artist_unreleased(browse_id: str) -> tuple[list[s.Track], bool]:
     top_ids = {i.get("videoId") for i in (raw.get("songs") or {}).get("results") or [] if i.get("videoId")}
     # ~20 ms of fuzzy matching for a big artist: off the event loop.
     out = await asyncio.to_thread(select, tracks, browse_id, name, released, top_ids, evidence)
-    return out, searches_degraded or not complete
+    # Pending (the client asks again) while a search or the released-songs build is still running or
+    # due a retry; a finished but partial released set is the answer, not a reason to keep asking.
+    released_running = (job := _released_jobs.get(browse_id)) is not None and not job.done()
+    return out, searches_degraded or released_running

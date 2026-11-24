@@ -35,12 +35,38 @@ const currentUserId = (): number | undefined => queryClient.getQueryData<User | 
 let seq = 0;
 const newId = () => `${Date.now().toString(36)}-${(++seq).toString(36)}`;
 
-/** Record a play. Offline, or when the POST fails for lack of a server, it waits in the outbox. */
-export function recordPlay(body: Record<string, unknown>): void {
+/**
+ * Record a play (or a newer report of one, by `body.playId`). Offline, or when the POST fails for
+ * lack of a server, it waits in the outbox.
+ *
+ * `leaving`: the page may be about to die (hidden, pagehide). The report is stored first and sent
+ * with `keepalive`, so it survives the page either way; the next flush resends it if needed
+ * (the server merges reports of one play, so a repeat is harmless).
+ */
+export function recordPlay(body: Record<string, unknown>, leaving = false): void {
   // The server stamps played_at itself; playedAt keeps the real time for when it learns to read it.
   const entry: OutboxEntry = { id: newId(), body: { ...body, playedAt: new Date().toISOString() }, userId: currentUserId() };
   if (isOffline()) {
     write(enqueue(read(), entry, OUTBOX_MAX));
+    return;
+  }
+  if (leaving) {
+    write(enqueue(read(), entry, OUTBOX_MAX));
+    try {
+      void fetch('/api/history', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry.body),
+      })
+        .then((res) => {
+          if (res.ok || (res.status !== 401 && !isRetryable(res.status))) write(removeEntry(read(), entry.id));
+        })
+        .catch(() => undefined);
+    } catch {
+      /* the outbox has it */
+    }
     return;
   }
   api.post('/api/history', entry.body).catch((e: unknown) => {

@@ -2,7 +2,8 @@ import { Artwork } from "../../ui/Artwork";
 import { Skeleton, SkeletonTrackRow } from "../../ui/Skeleton";
 import { ShelfSkeleton } from "../cards";
 
-export function ArtistSkeleton({ browseId, artworkUrl }: { browseId?: string; artworkUrl?: string }) {
+/** `name`/`artworkUrl`: what the tapped card or row already knew, shown before the page arrives. */
+export function ArtistSkeleton({ browseId, artworkUrl, name }: { browseId?: string; artworkUrl?: string; name?: string }) {
   return (
     <div aria-busy="true" aria-label="Loading">
       <div className="relative h-[min(44vh,420px)] min-h-72 bg-surface-high">
@@ -17,7 +18,11 @@ export function ArtistSkeleton({ browseId, artworkUrl }: { browseId?: string; ar
           ) : (
             <Skeleton className="size-24 rounded-full lg:size-40" />
           )}
-          <Skeleton className="h-9 w-2/3 max-w-md" />
+          {name ? (
+            <h1 className="text-display font-extrabold text-balance text-fg lg:text-[48px] lg:leading-[52px]">{name}</h1>
+          ) : (
+            <Skeleton className="h-9 w-2/3 max-w-md" />
+          )}
           <Skeleton className="h-4 w-32" />
           <div className="mt-2 flex gap-3">
             <Skeleton className="h-12 w-28 rounded-full" />

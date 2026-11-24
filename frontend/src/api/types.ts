@@ -109,6 +109,8 @@ export interface ArtistPage {
   unreleased: Track[];
   /** albums users named in Edit Details and linked to this artist (`custom:` ids) */
   customAlbums?: AlbumSummary[];
+  /** served from the server's stored copy while it rebuilds the page: ask again shortly */
+  stale?: boolean;
 }
 
 /** A mixtape not on streaming services (MusicBrainz release group). GET /api/artist/{id}/unofficial */
@@ -117,6 +119,12 @@ export interface UnofficialRelease {
   title: string;
   year?: string | null;
   artworkUrl?: string | null;
+}
+
+/** GET /api/artist/{id}/unofficial. `degraded`: still loading or retrying, ask again (not "none"). */
+export interface UnofficialShelf {
+  releases: UnofficialRelease[];
+  degraded: boolean;
 }
 
 /** GET /api/unofficial/{id}: how to play it. */
@@ -344,6 +352,8 @@ export interface ImportRange {
 export interface SpotifyHistoryImport {
   playsImported: number;
   playsSkippedShort: number;
+  /** Plays under 30 s that ended in a skip: kept as skips, never counted as streams. */
+  skipsAdded: number;
   skippedOther: number;
   duplicates: number;
   tracks: number;

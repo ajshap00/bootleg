@@ -5,14 +5,17 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable
+from datetime import timedelta
 from typing import Annotated, TypeVar
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import ValidationError
 from sqlmodel import Session
 from ytmusicapi.exceptions import YTMusicUserError
 
 from .. import catalog_merge as cm
 from .. import custom_albums
+from .. import external_cache
 from .. import overrides as ov
 from .. import lyrics as lyrics_mod
 from .. import schemas as s
@@ -38,6 +41,7 @@ search_cache: TTLCache[s.SearchResults] = TTLCache(TEN_MIN)
 youtube_search_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
 soundcloud_search_cache: TTLCache[s.SoundCloudResults] = TTLCache(TEN_MIN)
 artist_cache: TTLCache[s.ArtistPage] = TTLCache(TEN_MIN)
+artist_youtube_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
 unreleased_cache: TTLCache[s.UnreleasedResults] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 # The last artist page served per id, kept past the cache TTL: Edit Details suggestions read the
@@ -52,6 +56,15 @@ LYRICS_MISS_TTL = 600  # a miss may be a provider hiccup, so retry sooner
 PREWARM_UNRELEASED = True
 # ... and the unofficial (mixtapes) shelf's build, shared with the shelf's own request.
 PREWARM_UNOFFICIAL = True
+# ... and the From YouTube shelf's search.
+PREWARM_YOUTUBE = True
+# Built artist pages are stored (external_cache) and served at once after a restart: fresh for
+# TEN_MIN, then served stale while an opened page rebuilds in the background, up to STORE_MAX_AGE.
+PERSIST_ARTIST_PAGES = True
+STORE_VERSION = 1
+STORE_MAX_AGE = timedelta(days=7)
+STALE_HOLD = 60  # a stale page being rebuilt is held in memory this long (the rebuild replaces it)
+REFRESH_BACKOFF = 300.0  # after a failed background rebuild, before the next one for that artist
 # Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
 # slower lookup keeps running in the background (filling its caches) and the page is cached briefly.
 # A complete-looking album (YT lists every track it counts) waits only ALBUM_CATALOG_WAIT.
@@ -195,15 +208,61 @@ def _in_background(task: asyncio.Task) -> None:
 
 
 _artist_builds: dict[str, asyncio.Task[s.ArtistPage]] = {}
+_refresh_failed: dict[str, float] = {}  # browse id -> no background rebuild before (monotonic)
 
 
-async def artist_page(browse_id: str) -> s.ArtistPage:
-    """Cached artist page; one whose full album/singles list failed, or whose catalog merge did not
-    finish in time, is retried soon. Concurrent misses (/artist, /unofficial, /artist-images) share
-    one build."""
+def store_key(browse_id: str) -> str:
+    return f"artist_page:v{STORE_VERSION}:{browse_id}"
+
+
+async def _stored_page(browse_id: str) -> tuple[s.ArtistPage, float] | None:
+    """(stored page, age in seconds) when one younger than STORE_MAX_AGE parses."""
+    if not PERSIST_ARTIST_PAGES:
+        return None
+    hit = await external_cache.aread_with_age(store_key(browse_id))
+    if hit is None or hit[1] > STORE_MAX_AGE:
+        return None
+    try:
+        return s.ArtistPage.model_validate(hit[0]), hit[1].total_seconds()
+    except ValidationError:
+        return None
+
+
+async def artist_page(browse_id: str, *, refresh: bool = False) -> s.ArtistPage:
+    """Cached artist page, else the stored one, else a build; one whose full album/singles list
+    failed, or whose catalog merge did not finish in time, is retried soon. Concurrent misses
+    (/artist, /unofficial, /artist-images) share one build.
+    A stored page older than TEN_MIN is served marked `stale`; `refresh` (someone opened the page)
+    also starts its rebuild in the background. Prefetches and shelves never do: home cards in view
+    would otherwise fan out to YouTube."""
     cached = artist_cache.get(browse_id)
     if cached is not None:
         return cached
+    if (stored := await _stored_page(browse_id)) is not None:
+        page, age = stored
+        last_artist_pages.setdefault(browse_id, page)
+        if age < TEN_MIN:
+            artist_cache.set(browse_id, page, TEN_MIN - age)
+            return page
+        page = page.model_copy(update={"stale": True})
+        if refresh and _refresh_failed.get(browse_id, 0.0) <= time.monotonic():
+            build = _build_task(browse_id)
+            build.add_done_callback(lambda t, k=browse_id: _note_refresh(k, t))
+            artist_cache.set(browse_id, page, STALE_HOLD)
+        return page
+    return await asyncio.shield(_build_task(browse_id))  # a dropped request must not cancel the shared build
+
+
+def _note_refresh(browse_id: str, task: asyncio.Task[s.ArtistPage]) -> None:
+    """A rebuild that failed or came back partial (throttled) is not tried again for REFRESH_BACKOFF."""
+    if task.cancelled() or task.exception() is not None or task.result().stale:
+        _refresh_failed[browse_id] = time.monotonic() + REFRESH_BACKOFF
+    else:
+        _refresh_failed.pop(browse_id, None)
+
+
+def _build_task(browse_id: str) -> asyncio.Task[s.ArtistPage]:
+    """The running build for `browse_id`, started when none is."""
     task = _artist_builds.get(browse_id)
     if task is None or task.get_loop() is not asyncio.get_running_loop():  # tests run several loops
         task = _task(_build_artist_page(browse_id))
@@ -216,11 +275,18 @@ async def artist_page(browse_id: str) -> s.ArtistPage:
                 t.exception()  # retrieved: a failure is raised to every waiter and never cached
 
         task.add_done_callback(done)
-    return await asyncio.shield(task)  # a dropped request must not cancel the shared build
+    return task
+
+
+async def rebuild_artist_page(browse_id: str) -> s.ArtistPage:
+    """Build (or join the build of) the page now, whatever is cached or stored (background warm-up)."""
+    return await asyncio.shield(_build_task(browse_id))
 
 
 async def _build_artist_page(browse_id: str) -> s.ArtistPage:
+    start = time.monotonic()
     raw_page = await unreleased_mod.fetch_artist_raw(browse_id)
+    lookup_ms = (time.monotonic() - start) * 1000
     raw, is_channel = raw_page
     early: asyncio.Task[list[dict] | None] | None = None
     early_titles: list[str] = []
@@ -243,10 +309,23 @@ async def _build_artist_page(browse_id: str) -> s.ArtistPage:
         _in_background(early)
     # The Songs playlist call failed: the page shelf (no durations) stood in. Retry soon rather
     # than serve 0:00 top songs for 10 minutes; the catalog merge above is unaffected.
-    artist_cache.set(browse_id, page, DEGRADED_TTL if degraded or songs_failed else None)
+    log.info("artist page %s: lookup %.0f ms, total %.0f ms%s", browse_id, lookup_ms,
+             (time.monotonic() - start) * 1000, " (degraded)" if degraded or songs_failed else "")
+    partial = degraded or songs_failed
     if page.albums or page.singles or browse_id not in last_artist_pages:
         last_artist_pages[browse_id] = page
-    return page
+    # A partial page is served marked `stale`, so the client asks again until the retry has the rest;
+    # a whole stored page beats it (the failed rebuild backs off, see `_note_refresh`).
+    served = page.model_copy(update={"stale": True}) if partial else page
+    if partial and (stored := await _stored_page(browse_id)) is not None:
+        served = stored[0].model_copy(update={"stale": True})
+    artist_cache.set(browse_id, served, DEGRADED_TTL if partial else None)
+    if PERSIST_ARTIST_PAGES and not partial:  # a partial page never replaces a whole one
+        try:
+            await external_cache.awrite(store_key(browse_id), page.model_dump(mode="json", exclude={"stale"}))
+        except Exception as exc:  # noqa: BLE001 - the page still serves from memory
+            log.warning("storing artist page %s failed: %s", browse_id, exc)
+    return served
 
 
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
@@ -263,7 +342,45 @@ async def artist(browse_id: str, request: Request, prefetch: bool = False) -> s.
     if not prefetch:
         _prewarm_unreleased(browse_id)
         _prewarm_unofficial(browse_id, request)
-    return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id)))
+        _prewarm_youtube(browse_id)
+    return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id, refresh=not prefetch)))
+
+
+@router.get("/artist/{browse_id}/youtube", response_model=list[s.Track])
+async def artist_youtube(browse_id: str) -> list[s.Track]:
+    """The artist page's "From YouTube" shelf, kept out of the page: its search takes ~1 s."""
+    return await ov.apply_overrides(await _youtube_results(browse_id))
+
+
+_youtube_jobs: dict[str, asyncio.Task[list[s.Track]]] = {}
+
+
+async def _youtube_results(browse_id: str) -> list[s.Track]:
+    """Cached shelf; concurrent misses share one search."""
+    cached = artist_youtube_cache.get(browse_id)
+    if cached is not None:
+        return cached
+    task = _youtube_jobs.get(browse_id)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
+        task = _task(_build_youtube(browse_id))
+        _youtube_jobs[browse_id] = task
+        task.add_done_callback(lambda t, k=browse_id: _youtube_jobs.pop(k) if _youtube_jobs.get(k) is t else None)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+    return await asyncio.shield(task)
+
+
+async def _build_youtube(browse_id: str) -> list[s.Track]:
+    page = await artist_page(browse_id)
+    if page.from_youtube:  # a plain channel: its uploads are the page itself
+        return page.from_youtube
+    tracks, failed = await yt.artist_from_youtube(browse_id, page.name, {t.id for t in page.top_songs})
+    artist_youtube_cache.set(browse_id, tracks, DEGRADED_TTL if failed else None)
+    return tracks
+
+
+def _prewarm_youtube(browse_id: str) -> None:
+    if PREWARM_YOUTUBE and artist_youtube_cache.get(browse_id) is None:
+        _in_background(_task(_youtube_results(browse_id)))
 
 
 def _prewarm_unreleased(browse_id: str) -> None:

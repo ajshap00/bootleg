@@ -676,11 +676,76 @@ async def suggest(query: str) -> list[str]:
 
 # ---------------------------------------------------------------- artist / album / playlist
 
+class _Capture:
+    """The shared client with its raw answers recorded: ytmusicapi drops the "345M plays" column of
+    an artist's songs, so the counts are read from the same responses (no extra call). Per call, so
+    concurrent threads never see each other's answers."""
+
+    def __init__(self, ytm: Any) -> None:
+        self._ytm = ytm
+        self.responses: list[Any] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._ytm, name)
+
+    def _send_request(self, *args: Any, **kwargs: Any) -> Any:
+        response = self._ytm._send_request(*args, **kwargs)
+        self.responses.append(response)
+        return response
+
+
+_PLAYS = re.compile(r"^([\d.,]+\s*[KMB]?)\s+plays?$", re.IGNORECASE)
+
+
+def _plays_by_video(responses: list[Any]) -> dict[str, str]:
+    """videoId -> play count text ("345M") from every song row in raw YT Music responses."""
+    out: dict[str, str] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            row = node.get("musicResponsiveListItemRenderer")
+            if isinstance(row, dict):
+                video_id = (row.get("playlistItemData") or {}).get("videoId")
+                for col in row.get("flexColumns") or []:
+                    runs = (((col.get("musicResponsiveListItemFlexColumnRenderer") or {}).get("text") or {}).get("runs")) or []
+                    for run in runs:
+                        m = _PLAYS.match(str(run.get("text") or "").strip())
+                        if video_id and m:
+                            out[video_id] = m.group(1)
+                return
+            for value in node.values():
+                walk(value)
+
+    walk(responses)
+    return out
+
+
+def _with_plays(items: list[dict[str, Any]], plays: dict[str, str]) -> list[dict[str, Any]]:
+    for item in items:
+        if not item.get("views") and (count := plays.get(item.get("videoId") or "")):
+            item["views"] = count
+    return items
+
+
 def _artist_songs_blocking(browse_id: str | None) -> list[dict[str, Any]]:
     if not browse_id:
         return []
     playlist_id = browse_id[2:] if browse_id.startswith("VL") else browse_id
-    return _ytmusic().get_playlist(playlist_id, limit=10).get("tracks", [])
+    ytm = _ytmusic()
+    cap = _Capture(ytm)
+    tracks = type(ytm).get_playlist(cap, playlist_id, limit=10).get("tracks", [])
+    return _with_plays(tracks, _plays_by_video(cap.responses))
+
+
+def _get_artist(ytm: Any, browse_id: str) -> dict[str, Any]:
+    """`get_artist` with the songs shelf's play counts kept (as `views`)."""
+    cap = _Capture(ytm)
+    raw = type(ytm).get_artist(cap, browse_id)
+    _with_plays((raw.get("songs") or {}).get("results") or [], _plays_by_video(cap.responses))
+    return raw
 
 
 def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
@@ -693,7 +758,7 @@ def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
     """
     ytm = _ytmusic()
     try:
-        return ytm.get_artist(browse_id), False
+        return _get_artist(ytm, browse_id), False
     except (KeyError, IndexError, TypeError) as artist_exc:
         try:
             user = ytm.get_user(browse_id)
@@ -704,7 +769,7 @@ def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
         # Neither layout parsed: a real artist page on a client gone bad looks exactly like this.
         if _renew_ytmusic(f"artist page {browse_id} did not parse"):
             try:
-                return _ytmusic().get_artist(browse_id), False
+                return _get_artist(_ytmusic(), browse_id), False
             except (KeyError, IndexError, TypeError):
                 pass
         raise ApiError(404, "not an artist page", "not_an_artist") from artist_exc
@@ -774,21 +839,27 @@ def _newest_first(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(items, key=key)
 
 
-async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str, Any]], bool]:
+# The artist page's Songs playlist and full album/singles lists each get this long; a throttled
+# call can take 6-9 s, and the page then serves its own shelves (marked degraded, retried soon).
+ARTIST_PART_SECONDS = 3.0
+
+
+async def _artist_releases(block: dict[str, Any] | None, seconds: float | None = None) -> tuple[list[dict[str, Any]], bool]:
     """All of an artist's albums (or singles), newest first, and whether the full list failed.
 
-    The artist page shows only ~10 releases; the full list comes from `get_artist_albums`.
+    The artist page shows only ~10 releases; the full list comes from `get_artist_albums`, within
+    `seconds` when given (the artist page; the released-songs build waits for the whole list).
     """
     block = block or {}
     shown = block.get("results") or []
     if not block.get("browseId") or not block.get("params"):
         return _newest_first(_collapse_editions(shown)), False
     try:
-        full = await _call(
+        full = await asyncio.wait_for(_call(
             "Artist albums failed",
             lambda: _ytmusic().get_artist_albums(block["browseId"], block["params"], limit=None),
-        )
-    except ExtractionError:
+        ), seconds)
+    except (ExtractionError, TimeoutError):
         return _newest_first(shown), True
     return _newest_first(_collapse_editions(_merge_releases(shown, full))), False
 
@@ -806,36 +877,25 @@ async def artist_with_status(
         page = s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
         return page, False, False
     name = raw.get("name") or ""
-    known = {attribution.norm(name): (name, browse_id)}
     songs_block = raw.get("songs") or {}
 
     async def top_songs_task() -> tuple[list[s.Track], bool]:
         try:
-            full = await _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId"))
+            full = await asyncio.wait_for(
+                _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId")), ARTIST_PART_SECONDS)
             song_items = [i for i in full if i.get("videoId")]
-        except ExtractionError:
+        except (ExtractionError, TimeoutError):
             song_items = []
         failed = bool(songs_block.get("browseId")) and not song_items
         if not song_items:
             song_items = songs_block.get("results") or []
         return [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25], failed
 
-    async def from_youtube_task() -> list[s.Track]:
-        try:
-            entries = await _call("YouTube search failed", _ytdlp_search_blocking, f"{name} mixtape", 15)
-        except ExtractionError:
-            entries = []
-        tracks = [t for t in (track_from_flat(e) for e in entries) if t]
-        evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
-        return await attribution.attribute(tracks, evidence, known=known)
-
-    (top_songs, songs_failed), from_yt_all, ((albums_items, albums_failed), (singles_items, singles_failed)) = await asyncio.gather(
+    (top_songs, songs_failed), ((albums_items, albums_failed), (singles_items, singles_failed)) = await asyncio.gather(
         top_songs_task(),
-        from_youtube_task(),
-        asyncio.gather(_artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))),
+        asyncio.gather(_artist_releases(raw.get("albums"), ARTIST_PART_SECONDS),
+                       _artist_releases(raw.get("singles"), ARTIST_PART_SECONDS)),
     )
-    known_ids = {t.id for t in top_songs}
-    from_yt = [t for t in from_yt_all if t.id not in known_ids]
     albums = [a for a in (_album_summary(i, name, "album") for i in albums_items) if a]
     singles = [a for a in (_album_summary(i, name, "single") for i in singles_items) if a]
     thumbs = raw.get("thumbnails")
@@ -852,9 +912,21 @@ async def artist_with_status(
         top_songs=top_songs,
         albums=albums,
         singles=singles,
-        from_youtube=from_yt,
     )
     return page, albums_failed or singles_failed, songs_failed
+
+
+async def artist_from_youtube(browse_id: str, name: str, top_ids: set[str]) -> tuple[list[s.Track], bool]:
+    """(plain-YouTube uploads for "<artist> mixtape", attributed; whether the search failed).
+    Not part of the artist page: the search takes ~1 s, longer than the rest of the page."""
+    try:
+        entries = await _call("YouTube search failed", _ytdlp_search_blocking, f"{name} mixtape", 15)
+    except ExtractionError:
+        return [], True
+    tracks = [t for t in (track_from_flat(e) for e in entries) if t and t.id not in top_ids]
+    evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
+    known = {attribution.norm(name): (name, browse_id)}
+    return await attribution.attribute(tracks, evidence, known=known), False
 
 
 async def album(browse_id: str) -> s.AlbumPage:

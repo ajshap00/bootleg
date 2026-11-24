@@ -198,6 +198,7 @@ def test_late_search_is_kept_for_the_refetch(login, client, monkeypatch):
     login()
     monkeypatch.setattr(yt, "_ytmusic", lambda: SlowYTM())
     monkeypatch.setattr(unreleased, "SEARCH_SECONDS", 0.3)
+    monkeypatch.setattr(unreleased, "MAX_SEARCH_FAILURES", 1)  # SoundCloud is down in tests: no retries left
     gate = {"open": False}
 
     def slow_ytdlp(query, count=20):

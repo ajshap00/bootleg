@@ -36,3 +36,11 @@ test('entriesFor keeps only the given user\'s plays (unattributed ones are dropp
   const list = [{ ...entry('a'), userId: 1 }, { ...entry('b'), userId: 2 }, entry('c')];
   assert.deepEqual(entriesFor(list, 1).map((e) => e.id), ['a']);
 });
+
+test('enqueue replaces a queued report of the same play', () => {
+  const play = (id: string, playId: string, seconds: number) => ({ id, body: { playId, seconds } });
+  let list = enqueue([], play('a', 'p1', 30));
+  list = enqueue(list, play('b', 'p2', 5));
+  list = enqueue(list, play('c', 'p1', 190));
+  assert.deepEqual(list.map((e) => e.id), ['b', 'c']);
+});

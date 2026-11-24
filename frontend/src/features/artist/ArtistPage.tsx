@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { qk, useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
-import { Skeleton } from "../../ui/Skeleton";
+import { pendingKey, qk, useArtist, useArtistUnofficial, useArtistUnreleased, useArtistYoutube } from "../../api/queries";
+import { pendingRetryDelay, pendingRun } from "../../api/pending";
+import { SkeletonTrackRow, Skeleton } from "../../ui/Skeleton";
 import { playOrToggle } from "../../player/playSource";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
@@ -23,17 +24,28 @@ export function ArtistPage() {
   const pageId = fromSpotify ? undefined : id;
   const unofficial = useArtistUnofficial(pageId);
   const unreleasedQ = useArtistUnreleased(pageId);
+  const youtubeQ = useArtistYoutube(pageId);
   const unreleased = unreleasedQ.data?.tracks ?? [];
-  const navigate = useNavigate();
-  const art = (useLocation().state as { art?: string } | null)?.art;
+  const releases = unofficial.data?.releases ?? [];
+  // A shelf still loading (first answer, or the server says it is still searching / retrying)
+  // keeps its skeleton; "nothing" only once the server says the result is complete.
   const qc = useQueryClient();
+  const answers = (key: readonly unknown[]) => pendingRun(pendingKey(key));
+  const unreleasedLoading = shelfLoading(unreleasedQ, unreleased.length, answers(qk.artistUnreleased(pageId ?? "")));
+  const unofficialLoading = shelfLoading(unofficial, releases.length, answers(qk.artistUnofficial(pageId ?? "")));
+  const revealUnreleased = useRevealAfter(unreleasedLoading);
+  const revealUnofficial = useRevealAfter(unofficialLoading);
+  const navigate = useNavigate();
+  // What the tapped card or row already knew: the header paints before the page arrives.
+  const linkState = useLocation().state as { art?: string; name?: string } | null;
+  const art = linkState?.art;
   const resolved = fromSpotify && !q.isPlaceholderData ? q.data : undefined;
   useDocumentTitle(q.isPlaceholderData || fromSpotify ? undefined : q.data?.name);
   useEffect(() => {
     if (!resolved || resolved.browseId === id) return;
     qc.setQueryData(qk.artist(resolved.browseId), resolved);
-    void navigate(`/artist/${encodeURIComponent(resolved.browseId)}`, { replace: true, state: { art } });
-  }, [resolved, id, art, navigate, qc]);
+    void navigate(`/artist/${encodeURIComponent(resolved.browseId)}`, { replace: true, state: linkState });
+  }, [resolved, id, linkState, navigate, qc]);
   useRecordVisit(pageId && q.data && !q.isPlaceholderData ? { kind: "artist", id: pageId, title: q.data.name, artworkUrl: q.data.artworkUrl } : null);
 
   if (q.isError)
@@ -43,7 +55,8 @@ export function ArtistPage() {
       </div>
     );
   // keepPreviousData would otherwise show the previous artist under a new id.
-  if (!q.data || q.isPlaceholderData || fromSpotify) return <ArtistSkeleton browseId={id} artworkUrl={art} />;
+  if (!q.data || q.isPlaceholderData || fromSpotify)
+    return <ArtistSkeleton browseId={id} artworkUrl={art} name={linkState?.name} />;
 
   const artist = q.data;
   const route = `/artist/${id ?? ""}`;
@@ -53,7 +66,8 @@ export function ArtistPage() {
     route,
   };
   const unreleasedIds = new Set(unreleased.map((t) => t.videoId));
-  const fromYoutube = artist.fromYoutube.filter(
+  // A plain channel's uploads come with the page; an artist's search loads on its own.
+  const fromYoutube = (artist.fromYoutube.length > 0 ? artist.fromYoutube : (youtubeQ.data ?? [])).filter(
     (t) => !unreleasedIds.has(t.videoId),
   );
   const play = () => playOrToggle(artist.topSongs.slice(), 0, context);
@@ -64,25 +78,31 @@ export function ArtistPage() {
       {artist.topSongs.length > 0 && (
         <TopSongs tracks={artist.topSongs} context={context} />
       )}
-      {unreleasedQ.isPending && (
-        <div className="flex flex-col gap-3 px-4 lg:px-8" aria-busy="true" aria-label="Loading unreleased songs">
-          <Skeleton className="h-7 w-40" />
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-12 w-full" />
-          ))}
+      {unreleasedLoading && (
+        <div className="flex flex-col gap-1" aria-busy="true" aria-label="Loading unreleased songs">
+          <div className="flex min-h-11 items-end px-4 lg:px-8">
+            <Skeleton className="h-5 w-36" />
+          </div>
+          <div className="px-1 lg:px-5">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <SkeletonTrackRow key={i} />
+            ))}
+          </div>
         </div>
       )}
-      {unreleased.length > 0 && (
-        <TopSongs
-          tracks={unreleased}
-          context={{
-            kind: "artist",
-            label: `${artist.name} · Unreleased`,
-            route,
-          }}
-          title="Unreleased"
-          showViews
-        />
+      {!unreleasedLoading && unreleased.length > 0 && (
+        <div className={revealUnreleased ? "shelf-reveal" : undefined}>
+          <TopSongs
+            tracks={unreleased}
+            context={{
+              kind: "artist",
+              label: `${artist.name} · Unreleased`,
+              route,
+            }}
+            title="Unreleased"
+            showViews
+          />
+        </div>
       )}
       {artist.albums.length > 0 && (
         <ReleaseShelf
@@ -100,12 +120,13 @@ export function ArtistPage() {
           renderItem={(a) => <AlbumCard key={a.browseId} album={a} />}
         />
       )}
-      {unofficial.isPending ? (
+      {unofficialLoading ? (
         <ShelfSkeleton count={6} />
       ) : (
-        unofficial.data &&
-        unofficial.data.length > 0 && (
-          <UnofficialShelf releases={unofficial.data} storageKey={`${id}:unofficial`} />
+        releases.length > 0 && (
+          <div className={revealUnofficial ? "shelf-reveal" : undefined}>
+            <UnofficialShelf releases={releases} storageKey={`${id}:unofficial`} />
+          </div>
         )
       )}
       {artist.customAlbums && artist.customAlbums.length > 0 && (
@@ -128,4 +149,27 @@ export function ArtistPage() {
       )}
     </div>
   );
+}
+
+interface ShelfQuery {
+  isPending: boolean;
+  isError: boolean;
+  data?: { degraded?: boolean };
+}
+
+/**
+ * Skeleton while the first answer is on its way, and while the server says the shelf is still
+ * loading and nothing has arrived yet (the query keeps asking, see `pendingRetryDelay`). Partial
+ * results show at once; later ones join them in place.
+ */
+function shelfLoading(q: ShelfQuery, shown: number, answers: number): boolean {
+  if (q.isPending) return !q.isError;
+  return shown === 0 && pendingRetryDelay(q.data?.degraded, answers) !== false;
+}
+
+/** True once `loading` was seen: a shelf that arrives after its skeleton fades in, a cached one does not. */
+function useRevealAfter(loading: boolean): boolean {
+  const [seen, setSeen] = useState(loading);
+  if (loading && !seen) setSeen(true);
+  return seen;
 }

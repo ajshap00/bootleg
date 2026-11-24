@@ -11,7 +11,7 @@ import { Skeleton } from '../../ui/Skeleton';
 import { VirtualList } from '../../ui/VirtualList';
 import { cn } from '../../ui/cn';
 import { TrackRow } from '../tracks';
-import type { AlbumStat, ArtistStat, GenreStat, StatSort, TrackStat } from './api';
+import type { AlbumStat, ArtistStat, GenreStat, LoveStat, StatSort, TrackStat } from './api';
 import { statsPath } from './paths';
 import { formatMinutes, formatStreams, genreLabel, minutes } from './format';
 
@@ -198,6 +198,41 @@ export function RankedTrackList({
     <ol>
       {items.map((t, i) => (
         <li key={t.track.id}>{row(t, i)}</li>
+      ))}
+    </ol>
+  );
+}
+
+/** Loved: streams first, early skips under them. Skipped early: "skipped early N×", the rate under it. */
+function LoveCounts({ item, early }: { item: LoveStat; early: boolean }) {
+  const pct = `${Math.round(item.earlySkipRate * 100)}% early skips`;
+  return (
+    <span className="flex shrink-0 flex-col items-end pl-2 leading-tight">
+      <span className="tabular text-caption font-semibold text-fg">
+        {early ? `skipped early ${item.earlySkips.toLocaleString()}×` : formatStreams(item.streams)}
+      </span>
+      <span className="tabular text-micro text-fg-3">{early ? formatStreams(item.streams) : item.earlySkips ? pct : 'never skipped early'}</span>
+      {early && <span className="tabular text-micro text-fg-3">{pct}</span>}
+    </span>
+  );
+}
+
+/** Most loved / often skipped early songs: tap plays through the list; TrackRow supplies the ⋯ menu. */
+export function LoveTrackList({ items, context, early = false }: { items: LoveStat[]; context: PlaybackContext; early?: boolean }) {
+  const tracks = useMemo(() => items.map((t) => t.track), [items]);
+  const onPlayAt = useCallback(
+    (i: number) => usePlayerStore.getState().play(tracks.slice(), i, context),
+    [tracks, context],
+  );
+  return (
+    <ol>
+      {items.map((t, i) => (
+        <li key={t.track.id} className="flex items-center pl-1 lg:pl-0">
+          <Rank n={t.rank} />
+          <div className="min-w-0 flex-1">
+            <TrackRow track={t.track} index={i} onPlayAt={onPlayAt} trailing={<LoveCounts item={t} early={early} />} />
+          </div>
+        </li>
       ))}
     </ol>
   );

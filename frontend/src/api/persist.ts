@@ -18,7 +18,7 @@ const KEEP_IN_MEMORY = 24 * 60 * 60_000;
  */
 const BUSTER = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src ?? 'dev';
 const WRITE_DELAY_MS = 1000;
-/** Most recent entries kept per catalog family, so the store stays a few MB at most. */
+/** Most recent entries kept per catalog family (artist pages and each artist shelf apart), so the store stays a few MB at most. */
 const CAP = 40;
 
 /** Query-key roots worth restoring: per-user library data plus recently opened catalog pages. */
@@ -72,8 +72,11 @@ function snapshot(client: QueryClient): DehydratedState {
     .filter((q) => {
       const r = String(q.queryKey[0]);
       if (!CAPPED_ROOTS.includes(r)) return true;
-      const n = (seen.get(r) ?? 0) + 1;
-      seen.set(r, n);
+      // An artist's page and its shelves (['artist', id, 'unreleased']) count apart: a page must
+      // not lose its place to the shelves of the same visits.
+      const family = r === 'artist' ? `${r}/${String(q.queryKey[2] ?? '')}` : r;
+      const n = (seen.get(family) ?? 0) + 1;
+      seen.set(family, n);
       return n <= CAP;
     });
   return { ...state, queries };

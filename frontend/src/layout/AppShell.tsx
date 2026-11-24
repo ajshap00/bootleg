@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { AmbientWash } from '../player/ArtworkBackdrop';
 import { useIsOffline } from '../api/connectivity';
+import { FpsHud } from '../ui/FpsHud';
 import { Icon } from '../ui/Icons';
 import { ToastHost } from '../ui/ToastHost';
 import { cn } from '../ui/cn';
@@ -84,6 +85,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
   return (
     <div className="app-shell">
       <AmbientWash />
+      <FpsHud />
       {desktop ? (
         <Sidebar playlists={sidebarPlaylists} onCreatePlaylist={onCreatePlaylist} />
       ) : (

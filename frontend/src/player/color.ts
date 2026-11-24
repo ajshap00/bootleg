@@ -202,7 +202,7 @@ let started = false;
 let warmTimer: number | undefined;
 /** Wait before warming the next track's colours, so the image does not compete with the stream start. */
 const WARM_DELAY_MS = 2000;
-/** About the length of the skip carousel's slide (springs.swipe). */
+/** About the length of a skip carousel's settle. */
 const APPLY_DELAY_MS = 400;
 
 /** Follow the current track's artwork and publish its colors as CSS variables on :root. */

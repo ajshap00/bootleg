@@ -3,6 +3,7 @@ import type { LyricLine } from '../../api/types';
 import { getEngine } from '../../player/engine';
 import { graphLatency } from '../../player/eq';
 import { getDisplayProgress, isPassive, subscribeDisplayProgress, useDisplayPlaying, usePassive } from '../../player/connect';
+import { isGestureActive } from '../../player/gesture';
 import { activeIndex, clampLatency, lyricTime, readDelay, writeDelay } from './timing';
 
 /** Audio latency to hold lines back by: the local EQ graph's buffering, none while another device plays. */
@@ -35,7 +36,8 @@ export function useActiveLine(lines: LyricLine[], delay: number): number {
       const unsubscribe = subscribeDisplayProgress(notify);
       if (!playing) return unsubscribe;
       let raf = requestAnimationFrame(function tick() {
-        notify();
+        // The sheet's drag frames come first; the line catches up when it lets go.
+        if (!isGestureActive()) notify();
         raf = requestAnimationFrame(tick);
       });
       return () => {

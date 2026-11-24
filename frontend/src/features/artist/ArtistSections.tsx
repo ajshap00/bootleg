@@ -47,6 +47,7 @@ export function TopSongs({
           <li key={`${t.id}:${i}`}>
             <TrackRow
               track={t}
+              plays={showViews ? undefined : t.views}
               onPlay={() =>
                 usePlayerStore.getState().play(tracks.slice(), i, context)
               }

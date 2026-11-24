@@ -82,7 +82,7 @@ def test_account_data_format_uses_hash_ids(login, client):
     login()
     rows = [short("Song", "Artist"), short("Song", "artist", at=NOW - timedelta(hours=3)), short("Skip", "Artist", ms=5000)]
     rep = upload(client, ("StreamingHistory_music_0.json", rows)).json()
-    assert rep["playsImported"] == 2 and rep["playsSkippedShort"] == 1 and rep["tracks"] == 1
+    assert rep["playsImported"] == 2 and rep["skipsAdded"] == 0 and rep["playsSkippedShort"] == 1 and rep["tracks"] == 1
     ids = {h["track"]["id"] for h in client.get("/api/history").json()}
     assert len(ids) == 1 and next(iter(ids)).startswith("spotify:h:")
 

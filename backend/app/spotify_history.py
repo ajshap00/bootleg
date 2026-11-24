@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any
 
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import bindparam, delete, func, insert, select, text, update
 from sqlmodel import Session
 
 from . import attribution
@@ -36,6 +36,7 @@ from . import schemas as s
 from .db import get_engine, run_db
 from .errors import ApiError
 from .external_cache import write_cache
+from .listens import EARLY_SKIP_SECONDS, EndReason, spotify_end_reason
 from .models import HistoryRow, TrackRow, utcnow
 from .tracks_repo import iso
 from .unofficial_match import norm
@@ -43,6 +44,7 @@ from .unofficial_match import norm
 log = logging.getLogger("bootleg.spotify_history")
 
 MIN_MS = 30_000  # Spotify's own threshold for counting a stream
+EARLY_SKIP_MS = int(EARLY_SKIP_SECONDS * 1000)
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # all uploaded files together (full exports carry video history too)
 MAX_JSON = 1024 * 1024 * 1024  # history JSON read, uploads and zip entries together
 # One history file, held in memory and parsed (json.loads needs several times its size). Spotify
@@ -71,12 +73,19 @@ class Play:
     album: str | None
     seconds: float
     marker: str
+    end_reason: EndReason | None = None
+
+    @property
+    def stream(self) -> bool:
+        """Spotify's own rule, 30 s. Imports never use the half-of-a-short-track rule: a song only
+        ever skipped has its length estimated from those skips, which would make every skip a stream."""
+        return self.seconds * 1000 >= MIN_MS
 
 
 @dataclass
 class Parsed:
-    plays: list[Play]
-    short: int = 0  # under 30 s
+    plays: list[Play]  # streams, and early skips (skipped with under 10 s heard)
+    short: int = 0  # other plays under 30 s: dropped
     other: int = 0  # podcasts, videos, unreadable rows
 
 
@@ -170,10 +179,11 @@ def parse_rows(rows: Any, into: Parsed) -> None:
                 title, artist = row.get("master_metadata_track_name"), row.get("master_metadata_album_artist_name")
                 ms, when, marker = row.get("ms_played"), _utc(row["ts"]), EXTENDED
                 album, uri = row.get("master_metadata_album_album_name"), row.get("spotify_track_uri")
+                reason = spotify_end_reason(row.get("reason_end"), row.get("skipped"))
             elif "endTime" in row:  # Account data
                 title, artist = row.get("trackName"), row.get("artistName")
                 ms, when, marker = row.get("msPlayed"), _utc(row["endTime"], "%Y-%m-%d %H:%M"), SHORT
-                album, uri = None, None
+                album, uri, reason = None, None, None
             else:
                 raise ValueError
             if not isinstance(title, str) or not title.strip() or not isinstance(artist, str) or not artist.strip():
@@ -182,12 +192,15 @@ def parse_rows(rows: Any, into: Parsed) -> None:
             if not isinstance(ms, (int, float)) or not math.isfinite(ms):  # stdlib json reads NaN/Infinity
                 raise ValueError
             if ms < MIN_MS:
-                into.short += 1
-                continue
+                # Only early skips are kept (skipped with under 10 s heard). Account data gives no
+                # reason, so its short plays cannot be told apart and are dropped.
+                if reason != "skipped" or ms >= EARLY_SKIP_MS:
+                    into.short += 1
+                    continue
             title, artist = title.strip()[:MAX_TEXT], artist.strip()[:MAX_TEXT]
             into.plays.append(Play(when, _track_id(uri, artist, title), title, artist,
                                    album.strip()[:MAX_TEXT] if isinstance(album, str) and album.strip() else None,
-                                   round(ms / 1000, 3), marker))
+                                   round(ms / 1000, 3), marker, reason))
         except (KeyError, ValueError, TypeError, AttributeError):
             into.other += 1
 
@@ -234,10 +247,12 @@ def _extended_span(session: Session, user_id: int) -> tuple[datetime, datetime] 
     return (lo, hi) if lo is not None else None
 
 
-def _count(session: Session, user_id: int) -> int:
+def _count(session: Session, user_id: int, stream: bool) -> int:
+    """Imported streams (or, with stream False, imported skips) of the user."""
     return session.execute(
         select(func.count()).select_from(HistoryRow)
-        .where(HistoryRow.user_id == user_id, HistoryRow.source.in_(MARKERS))  # type: ignore[union-attr]
+        .where(HistoryRow.user_id == user_id, HistoryRow.source.in_(MARKERS),  # type: ignore[union-attr]
+               func.coalesce(HistoryRow.stream, True) == stream)
     ).scalar_one()
 
 
@@ -251,6 +266,22 @@ def _stored_keys(session: Session, user_id: int, plays: list[Play]) -> set[tuple
         .where(HistoryRow.user_id == user_id, HistoryRow.played_at >= min(times), HistoryRow.played_at <= max(times))  # type: ignore[operator]
     ).all()
     return {(tid, at.replace(tzinfo=None)) for tid, at in rows}
+
+
+def _fill_reasons(session: Session, user_id: int, plays: list[Play]) -> int:
+    """Set the end reason of stored imported plays that have none (imported by older versions)."""
+    table = HistoryRow.__table__  # type: ignore[attr-defined]
+    stmt = (
+        update(table)
+        .where(table.c.user_id == user_id, table.c.source.isnot(None), table.c.end_reason.is_(None),
+               table.c.track_id == bindparam("b_track"), table.c.played_at == bindparam("b_at"))
+        .values(end_reason=bindparam("b_reason"))
+    )
+    params = [{"b_track": p.track_id, "b_at": p.played_at, "b_reason": p.end_reason} for p in plays if p.end_reason]
+    filled = 0
+    for i in range(0, len(params), CHUNK):
+        filled += session.execute(stmt, params[i:i + CHUNK]).rowcount or 0
+    return filled
 
 
 def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
@@ -286,8 +317,14 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
         lengths: dict[str, list[float]] = {}
         for p in unique:
             info.setdefault(p.track_id, p)
-            lengths.setdefault(p.track_id, []).append(p.seconds)
-        estimates = {tid: estimate_duration(v) for tid, v in lengths.items()}
+            lengths.setdefault(p.track_id, [])
+            if p.stream:  # a skip says nothing about the song's length
+                lengths[p.track_id].append(p.seconds)
+        skip_lengths: dict[str, float] = {}
+        for p in unique:
+            if not p.stream:
+                skip_lengths[p.track_id] = max(p.seconds, skip_lengths.get(p.track_id, 0.0))
+        estimates = {tid: estimate_duration(v) if v else skip_lengths[tid] for tid, v in lengths.items()}
         known = attribution.resolve_names([p.artist for p in info.values()])
         now = utcnow()
         track_rows = []
@@ -302,33 +339,38 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
             session.execute(insert(TrackRow).prefix_with("OR IGNORE"), track_rows[i:i + CHUNK])
             session.commit()
 
-        before = _count(session, user_id)
+        before = (_count(session, user_id, True), _count(session, user_id, False))
         rows = [
             {"user_id": user_id, "track_id": p.track_id, "played_at": p.played_at, "position": None,
-             "source": p.marker, "seconds": p.seconds}
+             "source": p.marker, "seconds": p.seconds, "stream": p.stream, "end_reason": p.end_reason}
             for p in unique
         ]
         # One transaction: the Account-data plays the Extended ones replace are deleted first (an
         # Extended play can collide with one on the unique (user, track, time) index), and a
         # failed import rolls the delete back with the inserts, so no play is lost either way.
-        deleted = 0
+        deleted = [0, 0]  # streams, skips
         if ext:
-            deleted = session.execute(delete(HistoryRow).where(
-                HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
-                HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],  # type: ignore[index]
-            )).rowcount
-        # The plays this import adds, for the songs / artists it reports (a re-upload adds none).
+            for i, is_stream in enumerate((True, False)):
+                deleted[i] = session.execute(delete(HistoryRow).where(
+                    HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
+                    HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],  # type: ignore[index]
+                    func.coalesce(HistoryRow.stream, True) == is_stream,
+                )).rowcount
+        # The streams this import adds, for the songs / artists it reports (a re-upload adds none).
         stored = _stored_keys(session, user_id, unique)
-        new = [p for p in unique if (p.track_id, p.played_at.replace(tzinfo=None)) not in stored]
+        new = [p for p in unique if p.stream and (p.track_id, p.played_at.replace(tzinfo=None)) not in stored]
         for i in range(0, len(rows), CHUNK):
             session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
-        imported = _count(session, user_id) - before + deleted
+        imported = _count(session, user_id, True) - before[0] + deleted[0]
+        skips_added = _count(session, user_id, False) - before[1] + deleted[1]
+        # Plays imported before end reasons were kept get theirs from the re-upload.
+        _fill_reasons(session, user_id, unique)
         session.commit()
-    duplicates += len(unique) - imported
+    duplicates += len(unique) - imported - skips_added
 
     times = [p.played_at for p in plays]
     return s.SpotifyHistoryImport(
-        plays_imported=imported, plays_skipped_short=parsed.short, skipped_other=parsed.other,
+        plays_imported=imported, plays_skipped_short=parsed.short, skips_added=skips_added, skipped_other=parsed.other,
         duplicates=duplicates, tracks=len({p.track_id for p in new}),
         artists=len({_key(p.artist) for p in new}),
         range=s.ImportRange(**{"from": iso(min(times)) if times else None, "to": iso(max(times)) if times else None}),

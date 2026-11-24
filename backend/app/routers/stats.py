@@ -5,18 +5,21 @@ timeline, both on the covering index `(user_id, played_at, track_id, seconds)`);
 roll-ups are pure (`stats_agg`). Request paths never reach the network: artist attribution and
 genres are cache reads; missing genres are queued for the background worker (`genres.py`).
 
-Metrics: a stream is one history row. Seconds: imported Spotify plays store the seconds actually
-played (`ms_played`); live plays store no listened time (the client posts once, at the 30 s
-threshold, so `position` is ~30 s), so a live play counts the track's full duration.
+Metrics: a stream is one history row that counts as a stream (`listens.py`: 30 s, or half of a
+track under a minute); skips are stored too but never counted here, except early skips (under
+10 s) by "what you love".
+Seconds: imported Spotify plays and live plays from current clients store the seconds actually
+listened; live plays from older clients store none and count the track's full duration.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import ColumnElement
+from sqlalchemy import ColumnElement, and_, case
 from sqlmodel import Session, col, func, select
 
 from .. import genres, overrides
@@ -24,6 +27,7 @@ from .. import schemas as s
 from .. import stats_agg as sa
 from ..auth import CurrentUser, current_user
 from ..db import get_engine, run_db
+from ..listens import early_skip_cond, stream_cond
 from ..models import HistoryRow, TrackRow
 from ..tracks_repo import iso, parse_track
 
@@ -106,17 +110,25 @@ def _iso_or_empty(v: Any) -> str:
 
 
 def _per_track(session: Session, user_id: int, p: Period) -> dict[str, sa.TrackAgg]:
+    """Every track played in the period, skip-only ones included (streams 0)."""
+    stream = stream_cond()
+
+    def count(cond: ColumnElement[bool]) -> Any:
+        return func.coalesce(func.sum(case((cond, 1), else_=0)), 0)
+
     q = (
         select(
-            HistoryRow.track_id, func.count(), func.count(col(HistoryRow.seconds)),
-            func.coalesce(func.sum(HistoryRow.seconds), 0.0), func.min(HistoryRow.played_at), func.max(HistoryRow.played_at),
+            HistoryRow.track_id, count(stream), count(and_(stream, col(HistoryRow.seconds).is_not(None))),
+            func.coalesce(func.sum(case((stream, HistoryRow.seconds))), 0.0),
+            func.min(case((stream, HistoryRow.played_at))), func.max(case((stream, HistoryRow.played_at))),
+            count(early_skip_cond()),
         )
         .where(*_where(user_id, p))
         .group_by(HistoryRow.track_id)
     )
     return {
-        tid: sa.TrackAgg(n, timed, secs, _iso_or_empty(first), _iso_or_empty(last))
-        for tid, n, timed, secs, first, last in session.exec(q).all()
+        tid: sa.TrackAgg(n, timed, secs, _iso_or_empty(first), _iso_or_empty(last), early)
+        for tid, n, timed, secs, first, last, early in session.exec(q).all()
     }
 
 
@@ -147,7 +159,7 @@ def _daily(
     out: dict[date, sa.Acc] = {}
     chunks = [None] if track_ids is None else [track_ids[i:i + 500] for i in range(0, len(track_ids), 500)]
     for chunk in chunks:
-        conds = _where(user_id, p)
+        conds = [*_where(user_id, p), stream_cond()]
         if chunk is not None:
             conds.append(col(HistoryRow.track_id).in_(chunk))
         q1 = select(day, func.count(), func.coalesce(func.sum(HistoryRow.seconds), 0.0)).where(*conds).group_by(day)
@@ -315,7 +327,7 @@ async def overview(
 def _artist_stats(user_id: int, key: str, p: Period, sort: sa.Sort) -> tuple[s.ArtistStats, list[str]] | None:
     with Session(get_engine()) as session:
         ctx = _context(session, user_id, p)
-        if key not in ctx.ident.artists:
+        if not any(a.streams for tid, a in ctx.all_time.items() if ctx.ident.artist_of.get(tid) == key):
             return None
         daily = _daily(session, user_id, p, ctx.metas, _track_ids(ctx, lambda t: ctx.ident.artist_of.get(t) == key))
     roll = ctx.roll
@@ -352,7 +364,7 @@ async def artist_stats(key: str, user: CurrentUser, p: PeriodDep, sort: SortQ = 
 def _album_stats(user_id: int, key: str, p: Period, sort: sa.Sort) -> s.AlbumStats | None:
     with Session(get_engine()) as session:
         ctx = _context(session, user_id, p)
-        if key not in ctx.ident.albums:
+        if not any(a.streams for tid, a in ctx.all_time.items() if ctx.ident.album_of.get(tid) == key):
             return None
         daily = _daily(session, user_id, p, ctx.metas, _track_ids(ctx, lambda t: ctx.ident.album_of.get(t) == key))
     roll = ctx.roll
@@ -360,7 +372,7 @@ def _album_stats(user_id: int, key: str, p: Period, sort: sa.Sort) -> s.AlbumSta
     # Only this album's tracks: the same song can also sit on a single or another album.
     songs: dict[str, sa.Acc] = {}
     for tid, agg in ctx.in_range.items():
-        if ctx.ident.album_of.get(tid) == key and tid in ctx.metas:
+        if ctx.ident.album_of.get(tid) == key and tid in ctx.metas and agg.streams:
             songs.setdefault(ctx.ident.song_of[tid], sa.Acc()).add(agg.streams, agg.seconds(ctx.metas[tid].duration))
     every = [a for tid, a in ctx.all_time.items() if ctx.ident.album_of.get(tid) == key]
     return s.AlbumStats(
@@ -423,3 +435,44 @@ async def genre_stats(genre: str, user: CurrentUser, p: PeriodDep, sort: SortQ =
     out, missing = await run_db(_genre_stats, user.id, genre, p, sort)  # type: ignore[arg-type]
     out.genres_partial = bool(genres.schedule(missing))
     return out
+
+
+# ---------------------------------------------------------------- what you actually love
+
+LOVE_LIMIT = 50
+
+
+def _love_items(ctx: Ctx, items: list[tuple[str, sa.Outcomes]]) -> list[s.LoveStat]:
+    out: list[s.LoveStat] = []
+    for k, o in items:
+        tid = ctx.ident.song_track[k]
+        track = parse_track(ctx.metas[tid].data)
+        if track is None:
+            continue
+        out.append(s.LoveStat(
+            rank=len(out) + 1, track=track, streams=o.streams, early_skips=o.early_skips,
+            early_skip_rate=round(o.early_skip_rate, 4), artist_key=ctx.ident.artist_of[tid], album_key=ctx.ident.album_of.get(tid),
+        ))
+    return out
+
+
+def _love(user_id: int, p: Period, limit: int) -> s.LoveStats:
+    with Session(get_engine()) as session:
+        ctx = _context(session, user_id, p)
+    songs: defaultdict[str, sa.Outcomes] = defaultdict(sa.Outcomes)
+    for tid, agg in ctx.in_range.items():
+        if tid not in ctx.metas or tid not in ctx.ident.song_of:
+            continue
+        o = songs[ctx.ident.song_of[tid]]
+        o.streams += agg.streams
+        o.early_skips += agg.early_skips
+    loved, skipped = sa.love_rank(songs, limit)
+    return s.LoveStats(range=p.model(), loved=_love_items(ctx, loved), skipped=_love_items(ctx, skipped))
+
+
+@router.get("/love", response_model=s.LoveStats)
+async def love(
+    user: CurrentUser, p: PeriodDep, limit: Annotated[int, Query(ge=1, le=LOVE_LIMIT)] = 20
+) -> s.LoveStats:
+    """Most loved (most streamed, early skips counted against) and most often skipped-early songs in the range."""
+    return await run_db(_love, user.id, p, limit)  # type: ignore[arg-type]

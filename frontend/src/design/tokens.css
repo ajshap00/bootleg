@@ -403,6 +403,14 @@
   }
 }
 
+.ambient-drift {
+  animation: ambient-drift 40s ease-in-out infinite alternate;
+}
+/* Held while the Now Playing sheet is dragged (player/gesture.ts), so its frames have the GPU. */
+:root[data-gesture] .ambient-drift {
+  animation-play-state: paused;
+}
+
 /* Busy indicators (spin/pulse) keep running: reduced motion softens motion, not state feedback. */
 @media (prefers-reduced-motion: reduce) {
   *:not(.animate-spin):not(.animate-pulse),
@@ -430,6 +438,21 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .home-reveal {
+    animation: none;
+  }
+}
+
+/* A late shelf (unreleased, mixtapes) fades in where its skeleton was. */
+@keyframes shelf-in {
+  from {
+    opacity: 0;
+  }
+}
+.shelf-reveal {
+  animation: shelf-in 320ms var(--ease-out) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-reveal {
     animation: none;
   }
 }
