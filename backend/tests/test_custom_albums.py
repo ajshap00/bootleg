@@ -3,8 +3,10 @@ overrides for songs and albums."""
 import pytest
 from conftest import track
 
+from app import genius
 from app import itunes
 from app import schemas as s
+from app import soundcloud_service as sc
 from app import spotify_catalog as spc
 from app.config import settings
 from app.routers import catalog
@@ -324,6 +326,7 @@ def test_artwork_free_search(login, client, monkeypatch):
     monkeypatch.setattr(spc, "enabled", lambda: True)
     monkeypatch.setattr(spc, "search", sp_search)
     monkeypatch.setattr(itunes, "_get", apple_get)
+    monkeypatch.setattr(genius, "_get", lambda *a, **k: _empty())  # SoundCloud: conftest refuses
     url = "/api/track-overrides/artwork/search"
     assert client.get(url, params={"q": "y"}).status_code == 422
     assert client.get(url, params={"q": "x" * 201}).status_code == 422
@@ -343,3 +346,67 @@ def test_artwork_free_search(login, client, monkeypatch):
     monkeypatch.setattr(spc, "search", boom)
     got = client.get(url, params={"q": "Another thing"}).json()
     assert got and all(g["source"] == "apple" for g in got)
+
+
+async def _empty():
+    return {}
+
+
+def test_artwork_free_search_fan_art(login, client, monkeypatch):
+    """Unreleased albums: SoundCloud sets (most liked first) and Genius albums supply the fan art,
+    results naming every searched word lead, and identical images appear once."""
+    login()
+    calls = {"sc": [], "genius": 0}
+    fan = "https://i1.sndcdn.com/artworks-fan-large.jpg"
+
+    async def sp_search(query):
+        return {"albums": [{"art": "https://i.scdn.co/image/off", "title": "Yebo", "artist": "Someone"}],
+                "tracks": [], "artists": []}
+
+    async def apple_get(path, params=None):
+        return {"results": []}
+
+    async def sc_search(kind, query, limit=20):
+        calls["sc"].append(kind)
+        if kind == "playlists":
+            return [{"title": "YEBU", "user": {"username": "few"}, "likes_count": 2,
+                     "artwork_url": "https://i1.sndcdn.com/artworks-few-large.jpg"},
+                    {"title": "YEBU", "user": {"username": "Kanye West"}, "likes_count": 900, "artwork_url": fan},
+                    {"title": "Yebu", "user": {"username": "x"}, "artwork_url": None,
+                     "tracks": [{"artwork_url": "https://i1.sndcdn.com/artworks-inner-large.jpg"}]},
+                    {"title": "Empty", "user": {"username": "y"}, "artwork_url": None}]
+        return [{"title": "So Soon - Kanye West / YEBU", "user": {"username": "z"}, "artwork_url": fan}]
+
+    async def genius_get(client_, path, params=None):
+        calls["genius"] += 1
+        assert path == "search/album"
+        cover = lambda h: {"cover_art_url": h, "name": "YEBU", "primary_artist_names": "Kanye West"}  # noqa: E731
+        return {"sections": [{"hits": [
+            {"result": cover("https://images.genius.com/abc.1000x1000x1.png")},
+            {"result": cover("https://images.genius.com/small.300x300x1.png")},
+            {"result": cover("https://assets.genius.com/images/default_cover_image.png")}]}]}
+
+    monkeypatch.setattr(spc, "enabled", lambda: True)
+    monkeypatch.setattr(spc, "search", sp_search)
+    monkeypatch.setattr(itunes, "_get", apple_get)
+    monkeypatch.setattr(sc, "search_raw", sc_search)
+    monkeypatch.setattr(genius, "_get", genius_get)
+    url = "/api/track-overrides/artwork/search"
+    got = client.get(url, params={"q": "Yebu"}).json()
+    sources = [g["source"] for g in got]
+    assert sources[-1] == "spotify" and "Yebo" in got[-1]["label"]  # no searched word: last
+    soundcloud = [g for g in got if g["source"] == "soundcloud"]
+    assert [g["label"] for g in soundcloud] == ["YEBU \u00b7 Kanye West", "YEBU \u00b7 few", "Yebu \u00b7 x"]
+    assert "t500x500" in soundcloud[0]["url"] and "inner-t500x500" in soundcloud[2]["url"]
+    assert len({g["url"] for g in got}) == len(got)  # the track reusing the set's art is dropped
+    assert [g["label"] for g in got if g["source"] == "genius"] == ["YEBU \u00b7 Kanye West"]
+    assert got[0]["source"] == "soundcloud" and got[1]["source"] == "genius"
+    client.get(url, params={"q": "yebu"})
+    assert calls == {"sc": ["playlists", "tracks"], "genius": 1}  # cached by normalized text
+
+    async def sc_down(kind, query, limit=20):
+        raise sc.SoundCloudError("down")
+
+    monkeypatch.setattr(sc, "search_raw", sc_down)
+    got = client.get(url, params={"q": "something else"}).json()
+    assert {g["source"] for g in got} == {"spotify", "genius"}

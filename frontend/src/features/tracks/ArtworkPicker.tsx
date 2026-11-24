@@ -13,7 +13,7 @@ import type { ArtworkTarget } from './editDetails';
 
 const SOURCE_LABEL: Record<ArtworkSuggestion['source'], string> = {
   original: 'Original', album: 'Album', spotify: 'Spotify', apple: 'Apple Music', youtube: 'YouTube',
-  artist: 'Artist release', track: 'Song',
+  artist: 'Artist release', track: 'Song', soundcloud: 'SoundCloud', genius: 'Genius',
 };
 
 /**

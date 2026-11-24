@@ -488,7 +488,7 @@ class AlbumSuggestion(Camel):
 class ArtworkSuggestion(Camel):
     url: str  # served form (`/api/img…`)
     label: str
-    source: Literal["original", "album", "spotify", "apple", "youtube", "artist", "track"]
+    source: Literal["original", "album", "spotify", "apple", "youtube", "artist", "track", "soundcloud", "genius"]
 
 
 class AlbumOverrideBody(Camel):

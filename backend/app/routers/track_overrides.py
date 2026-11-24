@@ -11,7 +11,7 @@ import json
 import re
 import secrets
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlmodel import Session, select
 
 from .. import album_suggest, custom_albums, overrides
@@ -89,12 +89,13 @@ async def album_suggestions(
 
 
 @router.get("/artwork/search", response_model=list[s.ArtworkSuggestion])
-async def artwork_search(q: str = Query(..., min_length=2, max_length=200)) -> list[s.ArtworkSuggestion]:
-    """Free-text artwork search over Spotify and Apple (up to 30 deduped results)."""
+async def artwork_search(request: Request,
+                         q: str = Query(..., min_length=2, max_length=200)) -> list[s.ArtworkSuggestion]:
+    """Free-text artwork search over Spotify, Apple, SoundCloud and Genius (up to 30 deduped results)."""
     text = " ".join(q.split())
     if len(text) < 2:
         raise ApiError(422, "search text is too short")
-    return await art.free_search(text)
+    return await art.free_search(text, request.app.state.http)
 
 
 @router.get("/artwork", response_model=list[s.ArtworkSuggestion])

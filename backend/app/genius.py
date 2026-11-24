@@ -1,7 +1,8 @@
 """Genius public JSON (genius.com/api): the only module that calls it for discographies (lyrics.py
 scrapes lyrics pages separately). An artist's projects and a project's tracklist, cached 7 days.
 
-Used only as corroboration for unofficial releases: a Genius project alone never lists a tape."""
+Used as corroboration for unofficial releases (a Genius project alone never lists a tape) and as a
+source of fan-made album art in the free artwork search."""
 from __future__ import annotations
 
 import asyncio
@@ -82,6 +83,12 @@ def _year(album: dict[str, Any]) -> str | None:
 def project(album: dict[str, Any]) -> dict[str, Any]:
     return {"id": album.get("id"), "title": album.get("name") or "", "year": _year(album),
             "artist": (album.get("artist") or {}).get("name") or "", "cover": album.get("cover_art_url") or ""}
+
+
+async def search_albums(client: httpx.AsyncClient, query: str) -> list[dict[str, Any]]:
+    """The raw album hits of a Genius album search (uncached: callers cache what they keep)."""
+    found = await _get(client, "search/album", {"q": query})
+    return [h.get("result") or {} for sec in found.get("sections") or [] for h in sec.get("hits") or []]
 
 
 async def artist_projects(client: httpx.AsyncClient, name: str) -> list[dict[str, Any]]:

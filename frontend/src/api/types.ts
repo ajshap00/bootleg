@@ -181,7 +181,7 @@ export interface AlbumSuggestion {
 export interface ArtworkSuggestion {
   url: string;
   label: string;
-  source: 'original' | 'album' | 'spotify' | 'apple' | 'youtube' | 'artist' | 'track';
+  source: 'original' | 'album' | 'spotify' | 'apple' | 'youtube' | 'artist' | 'track' | 'soundcloud' | 'genius';
 }
 
 /** /api/track-overrides/album-art/{albumId} */
