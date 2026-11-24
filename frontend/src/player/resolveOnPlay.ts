@@ -1,5 +1,7 @@
 import { api, isApiError } from '../api/client';
+import { queryClient } from '../api/queryClient';
 import type { Track } from '../api/types';
+import { withArtwork } from './resolvedArt';
 
 export { isResolveOnPlay, isResolveOnPlayId } from './resolvedTrack';
 
@@ -26,7 +28,22 @@ export function resolveTrack(id: string): Promise<Track | null> {
         throw e;
       })
       .finally(() => clearTimeout(timer));
+    void p.then((match) => match?.artworkUrl && showArtwork(id, match.artworkUrl), () => undefined);
     cache.set(id, p);
   }
   return p;
+}
+
+/** Lists that show stored tracks (stats, history, likes, playlists). */
+const TRACK_LISTS = new Set(['stats', 'history', 'library', 'playlists']);
+
+/**
+ * The server stores a match's artwork on a resolve-on-play track that had none: show it in the
+ * cached lists now instead of after their next refetch.
+ */
+function showArtwork(id: string, art: string): void {
+  queryClient.setQueriesData(
+    { predicate: (q) => TRACK_LISTS.has(String(q.queryKey[0])) },
+    (data: unknown) => (data === undefined ? data : withArtwork(data, id, art)),
+  );
 }

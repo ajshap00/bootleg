@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 
 from pydantic import ValidationError
+from sqlalchemy import text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
@@ -159,3 +160,18 @@ def playlist_full(session: Session, pl: Playlist) -> s.Playlist:
     ]
     summary = playlist_summary(session, pl)
     return s.Playlist(**summary.model_dump(), entries=out, duration=sum(e.track.duration for e in out))
+
+
+def fill_missing_artwork(session: Session, track_ids: Iterable[str], art: str) -> list[str]:
+    """Set `artworkUrl` on stored resolve-on-play tracks that have none; returns the ids changed.
+    Fill-only: id, videoId, source and every other field stay; user overrides apply at read time."""
+    ids = [i for i in dict.fromkeys(track_ids) if i.startswith(RESOLVE_PREFIXES)]
+    if not ids or not art:
+        return []
+    marks = ", ".join(f":i{n}" for n in range(len(ids)))
+    changed = session.execute(text(
+        "UPDATE tracks SET data = json_set(data, '$.artworkUrl', :art) "
+        f"WHERE id IN ({marks}) AND json_extract(data, '$.artworkUrl') IS NULL RETURNING id"
+    ), {"art": art, **{f"i{n}": i for n, i in enumerate(ids)}}).scalars().all()
+    session.commit()
+    return list(changed)

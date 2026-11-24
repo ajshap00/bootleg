@@ -41,6 +41,10 @@ function describe({ title, error, message, kind, offline }: Pick<ErrorStateProps
   if (offline || (isApiError(error) && error.error === 'offline')) {
     return { title: title ?? "You're offline", message: title ? "You're offline." : 'This needs a connection. Your downloaded music is in your Library.', retry: false, offline: true };
   }
+  // The server is up but Spotify rate limited it (503 spotify_paused): catalog pages come back later.
+  if (status === 503 && isApiError(error) && error.error === 'spotify_paused') {
+    return { title: title ?? 'Spotify is temporarily unavailable', message: 'Try again later.', retry: true };
+  }
   // client.ts: network failures are status 0; a proxy's 502-504 has no JSON body (code http_error).
   const unreachable =
     status === 0 || (status !== null && status >= 502 && status <= 504 && isApiError(error) && error.error === 'http_error');

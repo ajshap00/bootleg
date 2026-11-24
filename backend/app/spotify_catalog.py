@@ -16,6 +16,9 @@ import base64
 import logging
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from typing import Any
 
@@ -48,9 +51,34 @@ class SpotifyError(Exception):
     """Spotify is not configured, unreachable, rate limited or answered an error. Never cached."""
 
 
+class SpotifyPaused(SpotifyError):
+    """Spotify rate limited this app: every call fails at once until the Retry-After has passed."""
+
+
 _state: dict[str, Any] = {"loop": None, "http": None, "sem": None, "lock": None}
 _token: dict[str, Any] = {"value": None, "expires": 0.0}
-_paused_until = 0.0
+_paused_until = 0.0  # monotonic
+# A long Retry-After is stored as wall-clock time, so a restart keeps waiting instead of calling again.
+PAUSE_KEY = "spotify:paused-until"
+PAUSE_TTL = timedelta(days=30)
+_pause_loaded = False
+# Calls made inside `background()` (`spotify_enrich`) skip while a user request ran within
+# USER_GRACE seconds, are never retried, and any 429 holds them back for at least BACKGROUND_MIN_PAUSE.
+USER_GRACE = 10.0
+BACKGROUND_MIN_PAUSE = 15 * 60.0
+_last_user_call = -1e9
+_background_paused_until = 0.0
+_background: ContextVar[bool] = ContextVar("spotify_background", default=False)
+
+
+@contextmanager
+def background() -> Iterator[None]:
+    """Spotify calls inside are a background job's: they yield to users and stop on any 429."""
+    token = _background.set(True)
+    try:
+        yield
+    finally:
+        _background.reset(token)
 
 
 def enabled() -> bool:
@@ -84,12 +112,62 @@ async def _access_token(force: bool = False) -> str:
         return _token["value"]
 
 
-async def _get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def paused_for() -> float:
+    """Seconds left of a rate-limit pause (0 when none)."""
+    return max(0.0, _paused_until - time.monotonic())
+
+
+def limited_for() -> float:
+    """Seconds before background callers may call Spotify again after a rate limit (0 when none)."""
+    now = time.monotonic()
+    return max(0.0, _paused_until - now, _background_paused_until - now)
+
+
+def background_paused_for() -> float:
+    """`limited_for`, or the rest of the grace period after a user request."""
+    return max(limited_for(), _last_user_call + USER_GRACE - time.monotonic())
+
+
+def _pause(seconds: float, path: str) -> None:
+    """Pause every Spotify call for `seconds` and remember it across restarts."""
     global _paused_until
+    _paused_until = max(_paused_until, time.monotonic() + seconds)
+    log.warning("Spotify rate limited (%s): Retry-After %.0f s, pausing every Spotify call until then", path, seconds)
+    try:
+        external_cache.write_cache(PAUSE_KEY, {"until": time.time() + seconds})
+    except Exception as exc:  # noqa: BLE001 - the in-memory pause still holds
+        log.warning("could not store the Spotify pause: %s", exc)
+
+
+async def load_pause() -> None:
+    """Once per process: pick up a pause a previous run stored."""
+    global _pause_loaded, _paused_until
+    if _pause_loaded:
+        return
+    _pause_loaded = True
+    try:
+        hit = await run_db(external_cache.read_cache, PAUSE_KEY, PAUSE_TTL)
+    except Exception as exc:  # noqa: BLE001 - no stored pause then
+        log.warning("could not read the stored Spotify pause: %s", exc)
+        return
+    left = float((hit or {}).get("until") or 0) - time.time()
+    if left > 0:
+        _paused_until = max(_paused_until, time.monotonic() + left)
+        log.info("Spotify still rate limited from an earlier run: %.0f s left", left)
+
+
+async def _get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    global _last_user_call, _background_paused_until
+    background = _background.get()
     if not enabled():
         raise SpotifyError("Spotify is not configured")
+    await load_pause()
     if time.monotonic() < _paused_until:
-        raise SpotifyError("Spotify rate limit: paused")
+        raise SpotifyPaused("Spotify rate limit: paused")
+    if background and background_paused_for() > 0:
+        raise SpotifyPaused("Spotify: background calls wait (user request or rate limit)")
+    if not background:
+        _last_user_call = time.monotonic()
     st = _loop_state()
     q = {**(params or {}), "market": MARKET}
     refreshed = waited = False
@@ -111,11 +189,18 @@ async def _get(path: str, params: dict[str, Any] | None = None) -> dict[str, Any
                     wait = float(resp.headers.get("Retry-After") or 1)
                 except ValueError:
                     wait = 1.0
+                if background:  # never retried: back off for a long while
+                    _background_paused_until = time.monotonic() + max(wait, BACKGROUND_MIN_PAUSE)
+                    if wait > MAX_RETRY_AFTER:
+                        await run_db(_pause, wait, path)
+                    log.warning("Spotify rate limited a background call (%s): Retry-After %.0f s", path, wait)
+                    raise SpotifyPaused(f"Spotify {path} answered 429")
                 if wait <= MAX_RETRY_AFTER and not waited:
                     waited = True
                     await asyncio.sleep(wait)
                     continue
-                _paused_until = time.monotonic() + wait
+                await run_db(_pause, wait, path)
+                raise SpotifyPaused(f"Spotify {path} answered 429")
             if resp.status_code == 404:
                 return {}
             raise SpotifyError(f"Spotify {path} answered {resp.status_code}")

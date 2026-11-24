@@ -357,6 +357,8 @@ async def _album(browse_id: str) -> s.AlbumPage:
     if cm.provider_for(browse_id):  # a catalog-only album (one YT hides) from an artist page
         try:
             page = await cm.catalog_album_page(browse_id)
+        except spc.SpotifyPaused as exc:
+            raise ApiError(503, "Spotify is temporarily unavailable, try later", "spotify_paused") from exc
         except cm.ERRORS as exc:
             raise ApiError(502, "album catalog unavailable") from exc
         if page is None:

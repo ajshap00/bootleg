@@ -32,7 +32,7 @@ from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
 from ..models import Playlist
 from ..overrides import apply_overrides
-from ..tracks_repo import load_tracks, playlist_full
+from ..tracks_repo import fill_missing_artwork, load_tracks, playlist_full
 from .playlists import insert_tracks
 
 router = APIRouter(prefix="/api/import", dependencies=[Depends(current_user)])
@@ -174,19 +174,32 @@ async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
     """Cached cascade: a match is reused for 30 days. "No match" is kept only in memory for MISS_TTL
     (MISS_FAILED_TTL after a failed search), and results after a failed search are not stored:
     YT Music answers empty under load, and that must not stick."""
+    return (await match_row_ex(row, mode))[0]
+
+
+async def cached_match(row: sm.CsvRow, mode: str = "full") -> MatchResult | None:
+    """The stored match for `row`, without searching (None when not cached)."""
+    cached = await run_db(read_cache, sm.cache_key(row, mode), CACHE_TTL)
+    if cached is None:
+        return None
+    return MatchResult(
+        s.Track.model_validate(cached["match"]) if cached["match"] else None,
+        cached["confidence"],
+        [s.Track.model_validate(t) for t in cached["alternatives"]],
+    )
+
+
+async def match_row_ex(row: sm.CsvRow, mode: str = "full") -> tuple[MatchResult, bool]:
+    """`match_row`, plus whether a search failed this time (always False for a cached answer)."""
     if row.local and not sm.local_usable(row):
-        return MatchResult()
+        return MatchResult(), False
     key = sm.cache_key(row, mode)
     expiry = _match_misses.get(key)
     if expiry is not None and time.monotonic() < expiry:
-        return MatchResult()
-    cached = await run_db(read_cache, key, CACHE_TTL)
+        return MatchResult(), False
+    cached = await cached_match(row, mode)
     if cached is not None:
-        return MatchResult(
-            s.Track.model_validate(cached["match"]) if cached["match"] else None,
-            cached["confidence"],
-            [s.Track.model_validate(t) for t in cached["alternatives"]],
-        )
+        return cached, False
     result, failed = await cascade(row, mode)
     if result.match and not failed:
         await run_db(write_cache, key, {
@@ -196,7 +209,7 @@ async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
         })
     elif result.match is None:
         _match_misses[key] = time.monotonic() + (MISS_FAILED_TTL if failed else MISS_TTL)
-    return result
+    return result, failed
 
 
 # ---------------------------------------------------------------- YouTube
@@ -354,6 +367,8 @@ async def resolve_source(track_id: str) -> sm.CsvRow | None:
         meta = await spc.track(sp_id)
     except spc.SpotifyError as exc:
         if not listed:
+            if isinstance(exc, spc.SpotifyPaused):
+                raise ApiError(503, "Spotify is temporarily unavailable, try later", "spotify_paused") from exc
             raise ApiError(502, "Spotify catalog unavailable") from exc
         meta = listed  # no ISRC this time; title, artist and length still match
     return _row_from_catalog(meta or listed) if (meta or listed) else None
@@ -366,14 +381,23 @@ async def resolve_track(track_id: str) -> s.Track:
     row = await resolve_source(track_id)
     if row is None:
         raise ApiError(404, "unknown track")
-    result = await match_row(row)
-    if result.match is None or result.confidence < sm.REVIEW_THRESHOLD:
-        raise ApiError(404, "no playable match found")
-    cands = [t for t in [result.match, *result.alternatives] if not t.video_id.startswith(RESOLVE_PREFIXES)]
-    best = cm.pick_playable(row, cands, sm.REVIEW_THRESHOLD)
+    best = pick_match(row, await match_row(row))
     if best is None:
         raise ApiError(404, "no playable match found")
     return best
+
+
+def pick_match(row: sm.CsvRow, result: MatchResult) -> s.Track | None:
+    """The playable match the resolve path accepts for `row`, or None (not confident enough)."""
+    if result.match is None or result.confidence < sm.REVIEW_THRESHOLD:
+        return None
+    cands = [t for t in [result.match, *result.alternatives] if not t.video_id.startswith(RESOLVE_PREFIXES)]
+    return cm.pick_playable(row, cands, sm.REVIEW_THRESHOLD)
+
+
+def _fill_art(track_id: str, art: str) -> list[str]:
+    with Session(get_engine()) as session:
+        return fill_missing_artwork(session, [track_id], art)
 
 
 # A tap resolves the match, then the client asks for its stream: start that stream resolve now.
@@ -393,6 +417,11 @@ def _warm_stream(video_id: str) -> None:
 async def _resolve_and_warm(track_id: str) -> s.Track:
     best = await resolve_track(track_id)
     _warm_stream(best.video_id)
+    if best.artwork_url:  # a stored row without artwork takes the match's (fill-only)
+        try:
+            await run_db(_fill_art, track_id, best.artwork_url)
+        except Exception as exc:  # noqa: BLE001 - playback must not fail over artwork
+            log.warning("artwork fill for %s failed: %s", track_id, exc)
     return await apply_overrides(best)
 
 
