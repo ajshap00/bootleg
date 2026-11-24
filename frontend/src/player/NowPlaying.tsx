@@ -128,8 +128,18 @@ function Overlay() {
           <span className="size-11" />
         </div>
 
+        {/* Art and the queue/lyrics panel swap with a crossfade and a short rise (no artwork morph). */}
+        <AnimatePresence mode="popLayout" initial={false}>
         {view === 'art' ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center py-4" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
+          <motion.div
+            key="art"
+            className="flex min-h-0 flex-1 items-center justify-center py-4"
+            onPointerDown={startDrag}
+            style={{ touchAction: 'none' }}
+            initial={{ opacity: 0, scale: reduce ? 1 : 0.94 }}
+            animate={{ opacity: 1, scale: 1, transition: reduce ? fadeFast : springs.smooth }}
+            exit={{ opacity: 0, scale: reduce ? 1 : 0.96, transition: fadeFast }}
+          >
             <motion.div
               animate={{ scale: playing ? 1 : 0.86 }}
               transition={reduce ? fadeFast : springs.smooth}
@@ -137,9 +147,15 @@ function Overlay() {
             >
               <Artwork src={track.artworkUrl} shape="lg" className="size-full" priority />
             </motion.div>
-          </div>
+          </motion.div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col pt-3">
+          <motion.div
+            key="panel"
+            className="flex min-h-0 flex-1 flex-col pt-3"
+            initial={{ opacity: 0, y: reduce ? 0 : 24 }}
+            animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.smooth }}
+            exit={{ opacity: 0, y: reduce ? 0 : 12, transition: fadeFast }}
+          >
             <div className="flex shrink-0 items-center gap-3 pb-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
               <Artwork src={track.artworkUrl} shape="sm" size={52} priority />
               <div className="flex min-w-0 flex-col items-start">
@@ -160,16 +176,24 @@ function Overlay() {
             >
               {view === 'queue' ? <Queue rowBg="bg-elevated" /> : <LyricsView />}
             </motion.div>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         <motion.div
           className="shrink-0 pt-3 pb-4"
           initial={{ opacity: 0, y: reduce ? 0 : 20 }}
           animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : { ...springs.sheet, delay: 0.05 } }}
         >
+          <AnimatePresence initial={false}>
           {view === 'art' && (
-            <div className="mb-2 flex items-center gap-2">
+            <motion.div
+              key="title"
+              className="flex items-center gap-2 overflow-hidden"
+              initial={{ opacity: 0, height: 0, marginBottom: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginBottom: 8, transition: reduce ? fadeFast : springs.smooth }}
+              exit={{ opacity: 0, height: 0, marginBottom: 0, transition: fadeFast }}
+            >
               <div className="flex min-w-0 flex-1 flex-col items-start">
                 <div className="flex max-w-full items-center gap-2">
                   <TrackTitleLink track={track} closeOverlay className="-my-1 min-w-0 py-1 text-title font-bold text-fg" />
@@ -183,8 +207,9 @@ function Overlay() {
                 </div>
               </div>
               <LikeButton track={track} size={26} className="shrink-0" />
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
           <ConnectStatus className="mb-1" />
           <Scrubber showTimes />
           <div className="mt-1 flex items-center justify-between">
