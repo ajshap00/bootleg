@@ -44,8 +44,12 @@ album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 # artist's releases from it and never trigger a YT call.
 last_artist_pages: BoundedDict[str, s.ArtistPage] = BoundedDict(256)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
+track_cache: TTLCache[s.Track] = TTLCache(TEN_MIN)
+related_cache: TTLCache[list[s.Track]] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
 LYRICS_MISS_TTL = 600  # a miss may be a provider hiccup, so retry sooner
+# The artist page starts the Unreleased shelf's lookup in the background (tests turn this off).
+PREWARM_UNRELEASED = True
 # Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
 # slower lookup keeps running in the background (filling its caches) and the page is cached briefly.
 # A complete-looking album (YT lists every track it counts) waits only ALBUM_CATALOG_WAIT.
@@ -155,11 +159,17 @@ def _newest_first(albums: list[s.AlbumSummary]) -> list[s.AlbumSummary]:
     return sorted(albums, key=lambda a: -int(a.year) if (a.year or "").isdigit() else 1)
 
 
-async def _with_catalog_albums(page: s.ArtistPage) -> s.ArtistPage:
+async def _with_catalog_albums(
+    page: s.ArtistPage, early: asyncio.Task[list[dict] | None] | None, early_titles: list[str]
+) -> s.ArtistPage:
     """Add official studio albums the YT page hides (region blocks: Drake's "Views", Kendrick's
-    "DAMN."), from the catalog. Raises CatalogUnavailable when every provider failed."""
+    "DAMN."), from the catalog. `early`: the lookup started from the raw page's first releases
+    (`early_titles`); when those confirmed no catalog artist, the full list gets its own try.
+    Raises CatalogUnavailable when every provider failed."""
     shown = [a.title for a in page.albums + page.singles]
-    rows = await cm.artist_catalog(page.name, shown)
+    rows = await early if early is not None else None
+    if not rows and (early is None or shown != early_titles):
+        rows = await cm.artist_catalog(page.name, shown)
     if not rows:
         return page
     added = cm.missing_albums(rows, shown)
@@ -167,34 +177,92 @@ async def _with_catalog_albums(page: s.ArtistPage) -> s.ArtistPage:
     return page.model_copy(update={"albums": _newest_first(page.albums + added)}) if added else page
 
 
+def _raw_release_titles(raw: dict) -> list[str]:
+    """Titles of the ~10 albums and singles the raw artist page shows."""
+    return [i.get("title") or "" for key in ("albums", "singles") for i in (raw.get(key) or {}).get("results") or []]
+
+
+def _in_background(task: asyncio.Task) -> None:
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never "exception never retrieved"
+
+
+_artist_builds: dict[str, asyncio.Task[s.ArtistPage]] = {}
+
+
 async def artist_page(browse_id: str) -> s.ArtistPage:
     """Cached artist page; one whose full album/singles list failed, or whose catalog merge did not
-    finish in time, is retried soon."""
+    finish in time, is retried soon. Concurrent misses (/artist, /unofficial, /artist-images) share
+    one build."""
     cached = artist_cache.get(browse_id)
-    if cached is None:
-        cached, degraded, songs_failed = await yt.artist_with_status(browse_id)
-        # A channel page has no releases; a failed YT grid would make every hidden album look missing.
-        if not degraded and (cached.albums or cached.singles):
-            done, merged = await _within(ARTIST_CATALOG_WAIT, _task(_with_catalog_albums(cached)))
-            cached = merged or cached
-            degraded = not done
-        # The Songs playlist call failed: the page shelf (no durations) stood in. Retry soon rather
-        # than serve 0:00 top songs for 10 minutes; the catalog merge above is unaffected.
-        artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded or songs_failed else None)
-        if cached.albums or cached.singles or browse_id not in last_artist_pages:
-            last_artist_pages[browse_id] = cached
-    return cached
+    if cached is not None:
+        return cached
+    task = _artist_builds.get(browse_id)
+    if task is None or task.get_loop() is not asyncio.get_running_loop():  # tests run several loops
+        task = _task(_build_artist_page(browse_id))
+        _artist_builds[browse_id] = task
+
+        def done(t: asyncio.Task[s.ArtistPage], k: str = browse_id) -> None:
+            if _artist_builds.get(k) is t:
+                del _artist_builds[k]
+            if not t.cancelled():
+                t.exception()  # retrieved: a failure is raised to every waiter and never cached
+
+        task.add_done_callback(done)
+    return await asyncio.shield(task)  # a dropped request must not cancel the shared build
+
+
+async def _build_artist_page(browse_id: str) -> s.ArtistPage:
+    raw_page = await unreleased_mod.fetch_artist_raw(browse_id)
+    raw, is_channel = raw_page
+    early: asyncio.Task[list[dict] | None] | None = None
+    early_titles: list[str] = []
+    if not is_channel:
+        early_titles = _raw_release_titles(raw)
+        if early_titles:  # the catalog lookup runs alongside the YT fan-out below
+            early = _task(cm.artist_catalog(raw.get("name") or "", early_titles))
+    try:
+        page, degraded, songs_failed = await yt.artist_with_status(browse_id, raw_page)
+    except BaseException:
+        if early is not None:
+            _in_background(early)  # finishes on its own (fills the catalog caches)
+        raise
+    # A channel page has no releases; a failed YT grid would make every hidden album look missing.
+    if not degraded and (page.albums or page.singles):
+        done, merged = await _within(ARTIST_CATALOG_WAIT, _task(_with_catalog_albums(page, early, early_titles)))
+        page = merged or page
+        degraded = not done
+    elif early is not None:
+        _in_background(early)
+    # The Songs playlist call failed: the page shelf (no durations) stood in. Retry soon rather
+    # than serve 0:00 top songs for 10 minutes; the catalog merge above is unaffected.
+    artist_cache.set(browse_id, page, DEGRADED_TTL if degraded or songs_failed else None)
+    if page.albums or page.singles or browse_id not in last_artist_pages:
+        last_artist_pages[browse_id] = page
+    return page
 
 
 @router.get("/artist/{browse_id}", response_model=s.ArtistPage)
-async def artist(browse_id: str) -> s.ArtistPage:
+async def artist(browse_id: str, prefetch: bool = False) -> s.ArtistPage:
+    """`prefetch`: a card scrolled into view or was hovered; the page is built and cached, but the
+    Unreleased shelf (five searches) is only started for a page someone opens."""
     if browse_id.startswith(spc.PREFIX):
         # A Spotify artist from search: the YT artist page of that name (never a Spotify-only page).
         yt_id = await ss.youtube_artist_id(browse_id) if spc.parse_id(browse_id) else None
         if not yt_id:
             raise not_found("artist")
-        return await _with_custom_albums(await ov.apply_overrides(await artist_page(yt_id)))
+        browse_id = yt_id
+    if not prefetch:
+        _prewarm_unreleased(browse_id)
     return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id)))
+
+
+def _prewarm_unreleased(browse_id: str) -> None:
+    """Start the Unreleased shelf alongside the artist page, so it is ready when the shelf mounts.
+    Its artist lookup joins the page's (one YT call) and its run is shared with the shelf's request."""
+    if PREWARM_UNRELEASED and unreleased_cache.get(browse_id) is None:
+        _in_background(_task(_unreleased_results(browse_id)))
 
 
 async def _with_custom_albums(page: s.ArtistPage) -> s.ArtistPage:
@@ -207,13 +275,18 @@ async def _with_custom_albums(page: s.ArtistPage) -> s.ArtistPage:
 
 @router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)
 async def artist_unreleased(browse_id: str) -> s.UnreleasedResults:
+    return await _with_linked(browse_id, await _unreleased_results(browse_id))
+
+
+async def _unreleased_results(browse_id: str) -> s.UnreleasedResults:
+    """Cached shelf; concurrent misses share one run (`unreleased.artist_unreleased`)."""
     cached = unreleased_cache.get(browse_id)
     if cached is None:
         tracks, degraded = await unreleased_mod.artist_unreleased(browse_id)
         cached = s.UnreleasedResults(tracks=tracks, degraded=degraded)
         ttl = UNRELEASED_DEGRADED_TTL if degraded else DEGRADED_TTL if not tracks else None
         unreleased_cache.set(browse_id, cached, ttl)
-    return await _with_linked(browse_id, cached)
+    return cached
 
 
 async def _with_linked(browse_id: str, found: s.UnreleasedResults) -> s.UnreleasedResults:
@@ -311,17 +384,20 @@ async def _album_with_catalog(browse_id: str) -> tuple[s.AlbumPage, bool]:
     if page.kind == "playlist":
         early.cancel()
         return page, True
-    wait = ALBUM_INCOMPLETE_WAIT if page.track_count > len(page.tracks) else ALBUM_CATALOG_WAIT
+    # YT lists every track it counts: a catalog lookup that outlives its wait finishes in the
+    # background and the page is still cached in full.
+    listed_all = page.track_count <= len(page.tracks)
+    wait = ALBUM_CATALOG_WAIT if listed_all else ALBUM_INCOMPLETE_WAIT
     started = asyncio.get_running_loop().time()
     done, mapped = await _within(wait, early)
     if not done:
-        return page, False
+        return page, listed_all
     known, cat = mapped or (True, None)
     if not known:
         left = max(ALBUM_CATALOG_WAIT, wait - (asyncio.get_running_loop().time() - started))
         done, cat = await _within(left, _task(cm.album_for_page(page)))
         if not done:
-            return page, False
+            return page, listed_all
     return (cm.merge_tracks(page, cat) if cat else page), True
 
 
@@ -335,17 +411,19 @@ async def ytplaylist(playlist_id: str) -> s.AlbumPage:
 
 @router.get("/track/{video_id}", response_model=s.Track)
 async def track(video_id: str) -> s.Track:
-    return await ov.apply_overrides(await (sc.track(video_id) if video_id.startswith("sc:") else yt.track(video_id)))
+    found = await track_cache.get_or_set(
+        video_id, lambda: sc.track(video_id) if video_id.startswith("sc:") else yt.track(video_id))
+    return await ov.apply_overrides(found)
 
 
 @router.get("/related/{video_id}", response_model=list[s.Track])
 async def related(video_id: str) -> list[s.Track]:
     if video_id.startswith("sc:"):
         try:
-            return await ov.apply_overrides(await sc.related(video_id))
+            return await ov.apply_overrides(await related_cache.get_or_set(video_id, lambda: sc.related(video_id)))
         except sc.SoundCloudError:  # autoplay just stops instead of erroring
             return []
-    return await ov.apply_overrides(await yt.related(video_id))
+    return await ov.apply_overrides(await related_cache.get_or_set(video_id, lambda: yt.related(video_id)))
 
 
 @router.get("/lyrics", response_model=s.Lyrics)
@@ -359,8 +437,10 @@ async def lyrics(
     key = f"{videoId}|{title}|{artist}"
     cached = lyrics_cache.get(key)
     if cached is None:
-        cached = await lyrics_mod.find_lyrics(request.app.state.http, videoId, title, artist, duration) or False
-        lyrics_cache.set(key, cached, None if cached else LYRICS_MISS_TTL)
+        found, complete = await lyrics_mod.lookup_lyrics(request.app.state.http, videoId, title, artist, duration)
+        cached = found or False
+        # Plain text after a provider timed out may have a synced version next time: retry sooner.
+        lyrics_cache.set(key, cached, None if found and (found.synced or complete) else LYRICS_MISS_TTL)
     if cached is False:
         raise not_found("lyrics")
     return cached  # type: ignore[return-value]

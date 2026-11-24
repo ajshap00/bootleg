@@ -32,7 +32,7 @@ async function load(qc: QueryClient, e: Entity): Promise<Loaded | null> {
       await prefetchYtPlaylist(qc, e.id);
       return albumLoaded(qc.getQueryData<AlbumPage>(qk.ytPlaylist(e.id)), route);
     case 'artist': {
-      await prefetchArtist(qc, e.id);
+      await prefetchArtist(qc, e.id, { intent: true });
       const a = qc.getQueryData<ArtistPage>(qk.artist(e.id));
       return a ? { tracks: a.topSongs, context: { kind: 'artist', label: a.name, route } } : null;
     }

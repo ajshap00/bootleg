@@ -40,15 +40,21 @@ test('tapping a line seeks so that line is active and heard from its start', () 
   for (const [latency, delay] of [[0, 0], [0.3, 0], [0, 1.5], [0.2, -0.75]]) {
     const pos = seekPositionFor(14, latency, delay);
     assert.equal(activeIndex(lines, lyricTime(pos, latency, delay)), 1);
-    assert.equal(pos - latency - delay, 14);
+    const heard = pos - latency - delay; // line time reaching the speaker right after the seek
+    assert.ok(heard <= 14 + 1e-9, 'first word not skipped');
+    assert.ok(heard >= 14 - LYRIC_LEAD_S - 1e-9, 'no more than the lead early');
   }
+  // Latency within the lead: seek straight to the line.
+  assert.equal(seekPositionFor(14, 0.2, 0), 14);
+  assert.ok(Math.abs(seekPositionFor(14, 0.4, 0) - (14 + 0.4 - LYRIC_LEAD_S)) < 1e-9);
   assert.equal(seekPositionFor(0.2, 0, -1), 0);
 });
 
 test('latency reports outside 0..0.5 s are not trusted', () => {
   assert.equal(clampLatency(0.12), 0.12);
   assert.equal(clampLatency(-1), 0);
-  assert.equal(clampLatency(3), 0.5);
+  assert.equal(clampLatency(3), 0); // bogus: ignored, not capped
+  assert.equal(clampLatency(0.5), 0.5);
   assert.equal(clampLatency(NaN), 0);
 });
 

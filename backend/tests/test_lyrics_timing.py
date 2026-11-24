@@ -5,7 +5,6 @@ import httpx
 
 from app import lyrics as L
 from app import schemas as s
-from app import youtube_service
 from app.lyrics_providers import lrcmux, netease
 from app.lyrics_providers.lrc import parse_lrc
 
@@ -47,13 +46,16 @@ def patch(monkeypatch, **results):
         monkeypatch.setattr(L, name, nothing)
     monkeypatch.setattr(lrcmux, "fetch", make("lrcmux"))
     monkeypatch.setattr(netease, "fetch", make("netease"))
-    monkeypatch.setattr(youtube_service, "lyrics", lambda vid: make("ytmusic")(None, None, None))
+    async def from_ytmusic(video_id):
+        return await make("ytmusic")(None, None, None), None
+
+    monkeypatch.setattr(L, "from_ytmusic", from_ytmusic)
 
 
 def find(duration=200.0):
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as c:
-            return await L.find_lyrics(c, "vid", "Song", "Art", duration)
+            return await L.find_lyrics(c, "dQw4w9WgXcQ", "Song", "Art", duration)
 
     return asyncio.run(go())
 

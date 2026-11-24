@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from urllib.parse import quote
 
@@ -16,6 +17,7 @@ from . import soundcloud_service as sc
 from . import unofficial_match as um
 from . import wikipedia
 from . import youtube_service as yt
+from .cache import BoundedDict
 from .db import run_db
 from .overrides import album_key
 from .routers import mixtape
@@ -34,27 +36,40 @@ def artwork(rgid: str) -> str:
     return s.proxy_url(f"https://coverartarchive.org/release-group/{rgid}/front-250") or ""
 
 
+MB_FAILURE_TTL = 60.0  # a failed MusicBrainz list is not retried (~10 s of backoff) for a minute
+_mb_failed: BoundedDict[str, float] = BoundedDict(256)  # artist key -> retry after (monotonic)
+
+
 async def list_releases(
     client: httpx.AsyncClient, artist_name: str, official_titles: list[str]
 ) -> list[s.UnofficialRelease]:
-    try:
-        mbid = await mb.find_artist(client, artist_name)
-        if not mbid:
-            return []
-        groups = await mb.list_mixtapes(client, mbid)
-    except mb.MusicBrainzError as exc:
-        log.warning("unofficial list for %r failed: %s", artist_name, exc)
+    """MusicBrainz calls stay serialized (its rate gate); Genius starts at once and Wikipedia as
+    soon as the MusicBrainz artist is known, alongside the remaining MusicBrainz browses."""
+    failed_key = _key(artist_name)
+    if _mb_failed.get(failed_key, 0.0) > time.monotonic():
         return []
-    wiki_titles, free_titles = None, []
+    side: list[asyncio.Future] = []
+    projects_task = asyncio.ensure_future(_genius_projects(client, artist_name))
+    side.append(projects_task)
     try:
-        if wikipedia.enabled():
-            qid = await mb.wikidata_id(client, mbid)
-            wiki_titles = await wikipedia.mixtape_list(client, qid)
-            free_titles = await wikipedia.free_list(client, qid)
-    except (mb.MusicBrainzError, wikipedia.WikipediaError) as exc:  # fall back to MusicBrainz status alone
-        log.warning("Wikipedia mixtape list for %r failed: %s", artist_name, exc)
-    kept = um.filter_release_groups(groups, official_titles, wiki_titles)
-    extra, projects = await asyncio.gather(_extra_groups(client, mbid), _genius_projects(client, artist_name))
+        try:
+            mbid = await mb.find_artist(client, artist_name)
+            if not mbid:
+                return []
+            wiki_task = asyncio.ensure_future(_wiki_titles(client, artist_name, mbid))
+            extra_task = asyncio.ensure_future(_extra_groups(client, mbid))
+            side += [wiki_task, extra_task]
+            groups = await mb.list_mixtapes(client, mbid)
+        except mb.MusicBrainzError as exc:
+            log.warning("unofficial list for %r failed: %s", artist_name, exc)
+            _mb_failed[failed_key] = time.monotonic() + MB_FAILURE_TTL
+            return []
+        wiki_titles, free_titles = await wiki_task
+        kept = um.filter_release_groups(groups, official_titles, wiki_titles)
+        extra, projects = await asyncio.gather(extra_task, projects_task)
+    finally:
+        for task in side:
+            task.cancel()  # no-op for finished ones; an early return drops the rest
     own_projects = [p["title"] for p in projects if um.norm(p.get("artist")) == um.norm(artist_name)]
     extras = um.extra_releases(extra, own_projects + (wiki_titles or []), official_titles, [g["title"] for g in kept])
     # Any MusicBrainz group title (even a dropped one) is not offered again from Genius.
@@ -120,6 +135,18 @@ async def _genius_projects(client: httpx.AsyncClient, artist_name: str) -> list[
     except genius.GeniusError as exc:
         log.warning("Genius projects for %r failed: %s", artist_name, exc)
         return []
+
+
+async def _wiki_titles(client: httpx.AsyncClient, artist_name: str, mbid: str) -> tuple[list[str] | None, list[str]]:
+    """(Wikipedia mixtape titles or None, free/promo titles); (None, []) when off or failing."""
+    if not wikipedia.enabled():
+        return None, []
+    try:
+        qid = await mb.wikidata_id(client, mbid)
+        return await wikipedia.mixtape_list(client, qid), await wikipedia.free_list(client, qid)
+    except (mb.MusicBrainzError, wikipedia.WikipediaError) as exc:  # fall back to MusicBrainz status alone
+        log.warning("Wikipedia mixtape list for %r failed: %s", artist_name, exc)
+        return None, []
 
 
 class ReleaseNotFound(Exception):

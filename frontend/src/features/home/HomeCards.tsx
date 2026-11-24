@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
-import { prefetchAlbum, prefetchArtist, prefetchYtPlaylist } from '../../api/queries';
+import { prefetchAlbum, prefetchArtist, prefetchOnView, prefetchYtPlaylist, usePrefetchOnVisible } from '../../api/queries';
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { Pressable, PressableLink } from '../../ui/Pressable';
@@ -29,21 +29,34 @@ function subtitle(item: HomeItem): string {
   return [KIND_LABEL[item.kind], item.subtitle].filter(Boolean).join(' · ');
 }
 
-/** Hover prefetch only: prefetching every card scrolled into view would fan out on home load. */
-function prefetch(qc: QueryClient, item: HomeItem): void {
-  if (item.kind === 'album') void prefetchAlbum(qc, item.id);
-  else if (item.kind === 'artist') void prefetchArtist(qc, item.id);
-  else if (item.kind === 'ytplaylist') void prefetchYtPlaylist(qc, item.id);
+/** `intent`: a press (the page is about to open), not a hover or a card in view (see `prefetchArtist`). */
+function prefetch(qc: QueryClient, item: HomeItem, intent: boolean): Promise<void> {
+  if (item.kind === 'album') return prefetchAlbum(qc, item.id);
+  if (item.kind === 'artist') return prefetchArtist(qc, item.id, { intent });
+  if (item.kind === 'ytplaylist') return prefetchYtPlaylist(qc, item.id);
+  return Promise.resolve();
 }
 
+const noHover = () => typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches;
+
+/**
+ * Mouse: prefetch on hover. Any pointer down: prefetch with intent, before the tap lands.
+ * Touch (no hover): also the cards that scroll into view, through the capped view queue so home
+ * load never fans out.
+ */
 function useLinkProps(item: HomeItem) {
   const qc = useQueryClient();
+  const ref = useRef<HTMLAnchorElement | null>(null);
+  const [touch] = useState(noHover);
+  usePrefetchOnVisible(ref, () => prefetchOnView(() => prefetch(qc, item, false)), touch);
   return {
+    ref,
     to: entityRoute(item),
     state: { art: item.artworkUrl },
     onPointerEnter: (e: PointerEvent) => {
-      if (e.pointerType === 'mouse') prefetch(qc, item);
+      if (e.pointerType === 'mouse') void prefetch(qc, item, false);
     },
+    onPointerDown: () => void prefetch(qc, item, true),
   };
 }
 

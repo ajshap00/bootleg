@@ -151,12 +151,31 @@ def _reap(fut: asyncio.Future[StreamInfo]) -> None:
         fut.exception()  # mark retrieved: no "exception was never retrieved" warning
 
 
+_loudness_tasks: dict[str, asyncio.Task[None]] = {}
+
+
+async def _patch_loudness(video_id: str, url: str) -> None:
+    """Fill in the loudness a yt-dlp resolve lacks, so the next /prepare levels the track."""
+    try:
+        loudness = await youtube_service.fetch_loudness(video_id)
+        if loudness is None:
+            return
+        current = await url_cache.get(video_id)
+        if current is not None and current.url == url and current.loudness_db is None:
+            await url_cache.put(video_id, dataclasses.replace(current, loudness_db=loudness))
+    finally:
+        _loudness_tasks.pop(video_id, None)
+
+
 async def _resolve_and_cache(video_id: str) -> StreamInfo:
     if video_id.startswith("sc:"):
         info = await sc_stream.progressive_info(video_id)
     else:
         info = await youtube_service.resolve_stream(video_id)
     await url_cache.put(video_id, info)
+    if info.loudness_db is None and not video_id.startswith("sc:") and video_id not in _loudness_tasks:
+        # In the background: never delays this stream.
+        _loudness_tasks[video_id] = asyncio.create_task(_patch_loudness(video_id, info.url))
     return info
 
 

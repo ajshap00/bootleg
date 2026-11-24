@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app import youtube_service as ys
+from app.youtube_service import fetch_loudness as real_fetch_loudness  # conftest stubs the module attribute
 
 VID = "abc12345678"
 UA = ys._VISIONOS_FALLBACK["context"]["client"]["userAgent"]
@@ -114,6 +115,34 @@ def test_missing_or_bad_loudness_is_unknown(yt):
 
 def test_ytdlp_resolve_has_no_loudness(yt):
     assert resolve(yt, YouTube(status="LOGIN_REQUIRED")).loudness_db is None
+
+
+def test_ytdlp_win_keeps_the_loudness_of_an_unusable_direct_answer(yt):
+    webm_only = YouTube([fmt(251, 'audio/webm; codecs="opus"')], audio_config={"loudnessDb": 4.5})
+    info = resolve(yt, webm_only)
+    assert info.url.endswith("&ydl=1") and info.loudness_db == 4.5
+
+
+def test_fetch_loudness_makes_one_direct_call(yt):
+    yt["yt"] = YouTube(audio_config={"loudnessDb": -2.5})
+    assert asyncio.run(real_fetch_loudness(VID)) == -2.5
+    assert asyncio.run(real_fetch_loudness(VID)) == -2.5  # remembered: no second call
+    assert len(yt["yt"].players) == 1
+
+
+def test_fetch_loudness_failure_is_unknown(yt):
+    yt["yt"] = YouTube(status="LOGIN_REQUIRED")
+    assert asyncio.run(real_fetch_loudness(VID)) is None
+    yt["yt"] = YouTube(http_status=403)
+    assert asyncio.run(real_fetch_loudness(VID)) is None
+
+
+def test_format_string_prefers_aac_mp4_over_webm():
+    branches = ys.YDL_FORMAT.split("/")
+    webm_ok = branches.index("bestaudio[protocol=https]")
+    assert webm_ok == len(branches) - 1
+    assert all("ext=m4a" in b or "ext=mp4" in b for b in branches[:webm_ok])
+    assert branches[0] == "bestaudio[ext=m4a][protocol=https]"
 
 
 def test_visitor_id_is_cached(yt):

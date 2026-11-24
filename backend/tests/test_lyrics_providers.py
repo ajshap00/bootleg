@@ -1,11 +1,12 @@
 import asyncio
 import json
+import time
+from types import SimpleNamespace
 
 import httpx
 
 from app import lyrics as L
 from app import schemas as s
-from app import youtube_service
 from app.lyrics_providers import lrcmux, netease
 
 # Shapes recorded from the live APIs (trimmed).
@@ -140,8 +141,9 @@ def lyr(source, synced=False):
     return s.Lyrics(synced=SYNCED if synced else None, plain="a", source=source)
 
 
-def patch_sources(monkeypatch, **behaviours):
-    """behaviours: name -> (delay_seconds, result or Exception). Records call order."""
+def patch_sources(monkeypatch, yt_type=None, **behaviours):
+    """behaviours: name -> (delay_seconds, result or Exception). Records call order.
+    `yt_type`: the YT Music video type the watched track reports (L.YT_ATV for an audio track)."""
     calls = []
 
     def make(name):
@@ -160,16 +162,28 @@ def patch_sources(monkeypatch, **behaviours):
     monkeypatch.setattr(L, "from_lrclib_search", make("lrclib_search"))
     monkeypatch.setattr(lrcmux, "fetch", make("lrcmux"))
     monkeypatch.setattr(netease, "fetch", make("netease"))
-    monkeypatch.setattr(youtube_service, "lyrics", make("ytmusic"))
+    yt = make("ytmusic")
+
+    async def from_ytmusic(video_id):
+        return await yt(video_id), yt_type
+
+    monkeypatch.setattr(L, "from_ytmusic", from_ytmusic)
     monkeypatch.setattr(L, "from_genius", make("genius"))
     monkeypatch.setattr(L, "from_azlyrics", make("azlyrics"))
     return calls
 
 
-def find():
+YT_ID = "dQw4w9WgXcQ"
+
+
+def find(video_id=YT_ID):
+    return lookup(video_id).lyrics
+
+
+def lookup(video_id=YT_ID):
     async def go():
         async with client(lambda req: httpx.Response(500)) as c:
-            return await L.find_lyrics(c, "vid", "Blinding Lights", "The Weeknd", 200.0)
+            return await L.lookup_lyrics(c, video_id, "Blinding Lights", "The Weeknd", 200.0)
 
     return run(go())
 
@@ -177,7 +191,7 @@ def find():
 def test_lrclib_synced_short_circuits(monkeypatch):
     calls = patch_sources(monkeypatch, lrclib=(0, lyr("lrclib", synced=True)))
     assert find().source == "lrclib"
-    assert calls == ["lrclib"]
+    assert not {"lrclib_search", "lrcmux", "netease", "genius"} & set(calls)
 
 
 def test_plain_lrclib_keeps_looking_for_synced(monkeypatch):
@@ -191,7 +205,6 @@ def test_order_beats_arrival(monkeypatch):
         monkeypatch,
         lrcmux=(0.2, lyr("lrcmux", synced=True)),
         netease=(0, lyr("netease", synced=True)),
-        ytmusic=(0, lyr("ytmusic", synced=True)),
     )
     assert find().source == "lrcmux"
 
@@ -224,3 +237,71 @@ def test_genius_then_azlyrics_only_when_nothing_found(monkeypatch):
     calls = patch_sources(monkeypatch, azlyrics=(0, lyr("azlyrics")), genius=(0, ValueError("x")))
     assert find().source == "azlyrics"
     assert calls[-2:] == ["genius", "azlyrics"]
+
+
+def test_exact_ytmusic_audio_track_beats_lrclib_fast_path(monkeypatch):
+    calls = patch_sources(
+        monkeypatch, yt_type=L.YT_ATV, lrclib=(0, lyr("lrclib", synced=True)), ytmusic=(0.05, lyr("ytmusic", synced=True))
+    )
+    assert find().source == "ytmusic"
+    assert "lrcmux" not in calls
+
+
+def test_lrclib_hit_does_not_wait_long_for_slow_ytmusic(monkeypatch):
+    monkeypatch.setattr(L, "YT_GRACE", 0.1)
+    patch_sources(monkeypatch, yt_type=L.YT_ATV, lrclib=(0, lyr("lrclib", synced=True)), ytmusic=(5, lyr("ytmusic", synced=True)))
+    started = time.monotonic()
+    assert find().source == "lrclib"
+    assert time.monotonic() - started < 1
+
+
+def test_ytmusic_music_video_does_not_beat_lrclib(monkeypatch):
+    patch_sources(
+        monkeypatch, yt_type="MUSIC_VIDEO_TYPE_OMV", lrclib=(0, lyr("lrclib", synced=True)), ytmusic=(0, lyr("ytmusic", synced=True))
+    )
+    assert find().source == "lrclib"
+
+
+def test_exact_ytmusic_beats_other_synced_providers(monkeypatch):
+    patch_sources(
+        monkeypatch, yt_type=L.YT_ATV, lrcmux=(0, lyr("lrcmux", synced=True)), ytmusic=(0.05, lyr("ytmusic", synced=True))
+    )
+    assert find().source == "ytmusic"
+
+
+def test_ytmusic_only_asked_for_plain_youtube_ids(monkeypatch):
+    for video_id in (f"{YT_ID}@30", "spotify:4uLU6hMCjMI75M1A2tKUQC", "itunes:123", "sc:12345", None):
+        calls = patch_sources(monkeypatch, ytmusic=(0, lyr("ytmusic", synced=True)))
+        find(video_id)
+        assert "ytmusic" not in calls, video_id
+
+
+def test_lookup_reports_incomplete_when_a_provider_times_out(monkeypatch):
+    monkeypatch.setattr(L, "PROVIDER_TIMEOUT", 0.1)
+    patch_sources(monkeypatch, lrclib=(0, lyr("lrclib")), netease=(1, lyr("netease", synced=True)))
+    got = lookup()
+    assert got.lyrics.source == "lrclib" and got.lyrics.synced is None
+    assert got.complete is False
+
+
+def test_lookup_complete_when_every_provider_answered(monkeypatch):
+    patch_sources(monkeypatch, lrclib=(0, lyr("lrclib")))
+    got = lookup()
+    assert got.lyrics.source == "lrclib" and got.complete is True
+
+
+def test_ytmusic_blocking_reports_the_watched_track_video_type(monkeypatch):
+    from app import youtube_service
+
+    class FakeYtm:
+        def get_watch_playlist(self, video_id, limit=1):
+            return {"lyrics": "MPLYt_x", "tracks": [{"videoId": "other", "videoType": "MUSIC_VIDEO_TYPE_OMV"},
+                                                    {"videoId": YT_ID, "videoType": L.YT_ATV}]}
+
+        def get_lyrics(self, browse_id, timestamps=False):
+            return {"lyrics": [SimpleNamespace(text="Hello", start_time=1500)]}
+
+    monkeypatch.setattr(youtube_service, "_ytmusic", FakeYtm)
+    found, video_type = L._ytmusic_blocking(YT_ID)
+    assert video_type == L.YT_ATV
+    assert found.synced[0].t == 1.5 and found.source == "ytmusic"

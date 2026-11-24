@@ -49,9 +49,12 @@ class StateBody(s.Camel):
     context: ContextBody | None = None
     position: float = Field(default=0, ge=0)
     playing: bool = False
-    rate: float = Field(default=1.0, gt=0, le=4)
+    # 0 while loading or buffering: `playing` stays the user's intent, but the position holds still.
+    rate: float = Field(default=1.0, ge=0, le=4)
     shuffle: bool = False
     repeat: Literal["off", "all", "one"] = "off"
+    # Server-clock ms when `position` was read on the publisher; the hub clamps it (see publish).
+    at: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _ids_match_queue(self) -> StateBody:

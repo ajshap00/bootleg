@@ -20,14 +20,18 @@ export function lyricTime(position: number, latency: number, delay: number): num
   return position - latency + LYRIC_LEAD_S - delay;
 }
 
-/** Song position to seek to so line time `t` is heard as its line lights up. */
+/**
+ * Song position to seek to so line `t` lights up as its first word is heard. The line lights
+ * LYRIC_LEAD_S before it is heard, so only latency beyond that lead needs skipping ahead for;
+ * seeking past `t` by the full latency would cut off the first word.
+ */
 export function seekPositionFor(t: number, latency: number, delay: number): number {
-  return Math.max(0, t + latency + delay);
+  return Math.max(0, t + delay + Math.max(0, latency - LYRIC_LEAD_S));
 }
 
-/** Reported output latency, trusted only within 0..MAX_LATENCY_S. */
+/** Reported output latency, trusted only within 0..MAX_LATENCY_S; a bogus larger report counts as 0. */
 export function clampLatency(latency: number): number {
-  return Number.isFinite(latency) ? Math.min(MAX_LATENCY_S, Math.max(0, latency)) : 0;
+  return Number.isFinite(latency) && latency > 0 && latency <= MAX_LATENCY_S ? latency : 0;
 }
 
 /** Index of the last line whose time has passed, or -1 before the first line. */

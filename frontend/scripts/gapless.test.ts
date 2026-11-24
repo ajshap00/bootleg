@@ -1,7 +1,7 @@
 // Unit tests for the gapless handoff timing (src/player/gapless.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GAPLESS_LEAD_S, gaplessStep, silentWav } from '../src/player/gapless.ts';
+import { DESKTOP_GAPLESS_LEAD_S, GAPLESS_LEAD_S, gaplessLead, gaplessStep, silentWav } from '../src/player/gapless.ts';
 
 test('nothing happens far from the end', () => {
   assert.deepEqual(gaplessStep(120), { kind: 'none' });
@@ -22,6 +22,16 @@ test('close to the end the start is timed to land the lead before the end', () =
 test('within the lead the next track starts', () => {
   assert.deepEqual(gaplessStep(GAPLESS_LEAD_S), { kind: 'start' });
   assert.deepEqual(gaplessStep(0.05), { kind: 'start' });
+});
+
+test('iOS keeps its 0.2 s lead; desktop starts the next track only ~20 ms early', () => {
+  assert.equal(gaplessLead(true), 0.2);
+  assert.ok(gaplessLead(false) <= 0.03);
+  assert.equal(gaplessLead(false), DESKTOP_GAPLESS_LEAD_S);
+  const step = gaplessStep(1, DESKTOP_GAPLESS_LEAD_S);
+  assert.ok(step.kind === 'schedule' && Math.abs(step.inMs - 980) < 1e-6);
+  assert.deepEqual(gaplessStep(0.1, DESKTOP_GAPLESS_LEAD_S), { kind: 'schedule', inMs: (0.1 - DESKTOP_GAPLESS_LEAD_S) * 1000 });
+  assert.deepEqual(gaplessStep(0.02, DESKTOP_GAPLESS_LEAD_S), { kind: 'start' });
 });
 
 test('an ended or unknown position is left to the ended event', () => {

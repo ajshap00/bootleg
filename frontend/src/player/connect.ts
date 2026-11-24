@@ -282,12 +282,15 @@ function schedulePublish(claim: boolean): void {
   });
 }
 
-function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; queueKey: string } {
+/** `at`: server-clock ms when `position` was read (older servers ignore it). */
+type PublishBody = ConnectPublish & { at?: number };
+
+function buildBody(s: PlayerState, playing: boolean): { body: PublishBody; queueKey: string } {
   const { items, index } = flattenQueue(s);
   const upcomingTotal = s.current ? s.nextUp.length + Math.max(0, s.queue.length - 1 - s.index) : 0;
   const queueKey = queueKeyOf(items);
   // Full body every time: the server overwrites every field except `queue` on each PUT.
-  const body: ConnectPublish = {
+  const body: PublishBody = {
     deviceId: useConnect.getState().deviceId,
     seq: nextSeq(),
     track: s.current?.track ?? null,
@@ -295,9 +298,14 @@ function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; qu
     nextUpCount: Math.min(s.nextUp.length, Math.max(0, items.length - index - 1)),
     upcomingTotal,
     context: s.context ? { kind: s.context.kind, label: s.context.label, route: s.context.route ?? null } : null,
-    position: Math.max(0, useProgress.getState().position),
+    // Read from the element now: the progress store lags up to 250 ms.
+    position: Math.max(0, getEngine().livePosition()),
     playing,
-    rate: 1,
+    // `playing` is the user's intent; while the audio loads or buffers the position holds still,
+    // so passive devices must not count on.
+    rate: playing && (s.status === 'loading' || s.status === 'buffering') ? 0 : 1,
+    // When `position` was read, in server time, so the hub can discount the upload delay.
+    at: Math.round(Date.now() + useConnect.getState().skew),
     shuffle: s.shuffle,
     repeat: s.repeat,
   };
@@ -780,7 +788,8 @@ export function startConnect(): void {
   usePlayerStore.subscribe((s, p) => {
     const playStart = s.playing && (!p.playing || s.loadToken !== p.loadToken);
     if (s.playing && !p.playing && useConnect.getState().tapToPlay) useConnect.setState({ tapToPlay: false });
-    const settled = s.status !== p.status && (s.status === 'playing' || s.status === 'paused');
+    // Every real status change: loading/buffering stops passive devices counting, playing/paused resumes.
+    const settled = s.status !== p.status && s.status !== 'idle';
     if (
       playStart ||
       settled ||

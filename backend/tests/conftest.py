@@ -139,3 +139,30 @@ def track(video_id: str = "abc12345678", title: str = "Song", artist: str = "Art
     }
     base.update(extra)
     return base
+
+
+@pytest.fixture(autouse=True)
+def _no_loudness_fetch(monkeypatch):
+    """The background loudness /player call never reaches YouTube; tests that need it patch this again."""
+    from app import youtube_service
+
+    async def unknown(_video_id):
+        return None
+
+    monkeypatch.setattr(youtube_service, "fetch_loudness", unknown)
+    youtube_service._loudness_seen.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_background_prewarms(monkeypatch):
+    """Prewarms that would reach YouTube in the background stay off unless a test turns them on;
+    the per-process memories they share are emptied between tests."""
+    from app import unofficial, unreleased
+    from app.routers import catalog, imports
+
+    monkeypatch.setattr(catalog, "PREWARM_UNRELEASED", False)
+    monkeypatch.setattr(imports, "PREPARE_ON_RESOLVE", False)
+    catalog.track_cache.clear()
+    catalog.related_cache.clear()
+    unofficial._mb_failed.clear()
+    unreleased._raw_jobs.clear()

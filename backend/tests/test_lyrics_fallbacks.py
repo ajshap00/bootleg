@@ -205,13 +205,12 @@ def lrclib_and_genius(lrclib_results, genius_hits, seen):
 
 
 def find_offline(monkeypatch, handler, title, artist, duration):
-    from app import youtube_service
     from app.lyrics_providers import lrcmux, netease
 
     async def none(*a, **k):
         return None
 
-    for mod, name in ((lrcmux, "fetch"), (netease, "fetch"), (youtube_service, "lyrics"), (L, "from_azlyrics")):
+    for mod, name in ((lrcmux, "fetch"), (netease, "fetch"), (L, "from_ytmusic"), (L, "from_azlyrics")):
         monkeypatch.setattr(mod, name, none)
 
     async def go():

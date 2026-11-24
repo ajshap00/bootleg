@@ -31,6 +31,9 @@ FORGET_SECONDS = 600.0  # disconnected, inactive devices drop off the device lis
 MAX_CONNECTIONS = 10  # open event streams per user; the oldest is closed beyond this
 MAX_QUEUE = 200
 MAX_COMMANDS = 32  # per connection; a client this far behind is dead anyway
+# A publisher's `at` (when it read `position`) is trusted only this far before arrival: it removes
+# the upload delay, but a badly skewed clock must not shift positions.
+MAX_PUBLISH_AGE_MS = 2000
 
 
 class ConnectError(Exception):
@@ -265,7 +268,9 @@ class ConnectHub:
         p.rate = float(body.get("rate", 1.0))
         p.shuffle = bool(body.get("shuffle"))
         p.repeat = body.get("repeat", "off")
-        p.updated_at = now_ms()
+        arrived = now_ms()
+        at = body.get("at")
+        p.updated_at = at if isinstance(at, int) and arrived - MAX_PUBLISH_AGE_MS <= at <= arrived else arrived
         u.version += 1
         u.last_publish = time.monotonic()
         self._arm(user_id, u, self._time_left(u))

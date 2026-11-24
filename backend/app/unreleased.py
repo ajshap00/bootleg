@@ -376,7 +376,33 @@ async def released_titles(browse_id: str, raw: dict[str, Any], name: str, wait: 
 # ---------------------------------------------------------------- endpoint
 
 _raw_cache: BoundedDict[str, tuple[float, tuple[dict[str, Any], bool]]] = BoundedDict(256)
+_raw_jobs: dict[str, asyncio.Task[tuple[dict[str, Any], bool]]] = {}
 _inflight: dict[str, asyncio.Task[tuple[list[s.Track], bool]]] = {}
+
+
+def _raw_job(browse_id: str) -> asyncio.Task[tuple[dict[str, Any], bool]]:
+    """The running artist lookup for `browse_id`, started when none is: the artist page and this
+    shelf share one YT call. A success is kept in `_raw_cache`; a failure is not."""
+    task = _raw_jobs.get(browse_id)
+    if task is not None and task.get_loop() is asyncio.get_running_loop():
+        return task
+    task = asyncio.ensure_future(yt._call("Artist lookup failed", yt._artist_or_channel_blocking, browse_id))
+    _raw_jobs[browse_id] = task
+
+    def done(t: asyncio.Task[tuple[dict[str, Any], bool]]) -> None:
+        if _raw_jobs.get(browse_id) is t:
+            del _raw_jobs[browse_id]
+        if not t.cancelled() and t.exception() is None:
+            _raw_cache[browse_id] = (time.monotonic() + RESULT_TTL, t.result())
+
+    task.add_done_callback(done)
+    return task
+
+
+async def fetch_artist_raw(browse_id: str) -> tuple[dict[str, Any], bool]:
+    """A fresh `(raw artist page, is_channel)` for the artist page (joins a lookup already running);
+    it also serves this shelf's next request from `_raw_cache`."""
+    return await asyncio.shield(_raw_job(browse_id))
 
 
 async def _artist_raw(browse_id: str, seconds: float) -> tuple[dict[str, Any], bool]:
@@ -384,21 +410,18 @@ async def _artist_raw(browse_id: str, seconds: float) -> tuple[dict[str, Any], b
     if hit and hit[0] > time.monotonic():
         return hit[1]
     try:
-        raw = await asyncio.wait_for(yt._call("Artist lookup failed", yt._artist_or_channel_blocking, browse_id),
-                                     seconds)
+        return await asyncio.wait_for(asyncio.shield(_raw_job(browse_id)), seconds)
     except TimeoutError as exc:
         raise yt.ExtractionError("Artist lookup failed", "timed out") from exc
-    _raw_cache[browse_id] = (time.monotonic() + RESULT_TTL, raw)
-    return raw
 
 
 async def artist_unreleased(browse_id: str) -> tuple[list[s.Track], bool]:
     """(tracks, degraded). Concurrent calls for one artist share a run."""
     task = _inflight.get(browse_id)
-    if task is None:
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
         task = asyncio.create_task(_artist_unreleased(browse_id))
         _inflight[browse_id] = task
-        task.add_done_callback(lambda _t: _inflight.pop(browse_id, None))
+        task.add_done_callback(lambda t: _inflight.pop(browse_id) if _inflight.get(browse_id) is t else None)
     return await asyncio.shield(task)
 
 

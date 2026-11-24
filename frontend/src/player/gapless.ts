@@ -4,13 +4,21 @@
  * iOS (notably over CarPlay) mutes the first fraction of a second of audio that starts after a
  * silent gap, so a track that only starts once the previous one has ended loses its first beat.
  * The engine loads the next track into its second element ahead of time and starts it a moment
- * before the current one ends, so the audio output never goes quiet.
+ * before the current one ends, so the audio output never goes quiet. Elsewhere the overlap is cut
+ * to a hair: a longer one doubles the music at the seam of a continuous album.
  */
 
 /** Remaining time at which the next track's source is loaded into the idle element. */
 export const GAPLESS_PRELOAD_S = 20;
-/** Remaining time at which the next track starts (a short overlap with the current one). */
+/** Remaining time at which the next track starts on iOS (a short overlap with the current one). */
 export const GAPLESS_LEAD_S = 0.2;
+/** The same off iOS: just enough to cover play() settling, without an audible doubled seam. */
+export const DESKTOP_GAPLESS_LEAD_S = 0.02;
+
+/** The start lead for this device. */
+export function gaplessLead(ios: boolean): number {
+  return ios ? GAPLESS_LEAD_S : DESKTOP_GAPLESS_LEAD_S;
+}
 /** Below this the start is timed with its own timeout: position checks run only every ~250 ms. */
 const SCHEDULE_S = 1.25;
 
@@ -21,11 +29,11 @@ export type GaplessStep =
   | { kind: 'schedule'; inMs: number }
   | { kind: 'start' };
 
-/** What to do with `remaining` seconds left in the current track. */
-export function gaplessStep(remaining: number): GaplessStep {
+/** What to do with `remaining` seconds left in the current track, starting `lead` seconds early. */
+export function gaplessStep(remaining: number, lead = GAPLESS_LEAD_S): GaplessStep {
   if (!(remaining > 0) || remaining > GAPLESS_PRELOAD_S) return { kind: 'none' };
   if (remaining > SCHEDULE_S) return { kind: 'preload' };
-  if (remaining > GAPLESS_LEAD_S) return { kind: 'schedule', inMs: (remaining - GAPLESS_LEAD_S) * 1000 };
+  if (remaining > lead) return { kind: 'schedule', inMs: (remaining - lead) * 1000 };
   return { kind: 'start' };
 }
 

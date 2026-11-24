@@ -23,6 +23,7 @@ from .. import spotify_catalog as spc
 from .. import spotify_match as sm
 from .. import spotify_enrich
 from .. import spotify_history as sh
+from .. import stream
 from .. import youtube_service as yt
 from ..auth import CurrentUser, DbSession, current_user
 from ..cache import BoundedDict
@@ -375,10 +376,30 @@ async def resolve_track(track_id: str) -> s.Track:
     return best
 
 
+# A tap resolves the match, then the client asks for its stream: start that stream resolve now.
+PREPARE_ON_RESOLVE = True  # tests turn this off (it would reach YouTube)
+_warming: set[asyncio.Task] = set()
+
+
+def _warm_stream(video_id: str) -> None:
+    if not PREPARE_ON_RESOLVE:
+        return
+    task = asyncio.ensure_future(stream.get_stream_info(video_id))
+    _warming.add(task)
+    task.add_done_callback(_warming.discard)
+    task.add_done_callback(lambda t: t.cancelled() or t.exception())  # the play request retries on its own
+
+
+async def _resolve_and_warm(track_id: str) -> s.Track:
+    best = await resolve_track(track_id)
+    _warm_stream(best.video_id)
+    return await apply_overrides(best)
+
+
 @resolve_router.get("/resolve/{track_id}", response_model=s.Track)
 async def resolve_any(track_id: str) -> s.Track:
     """`spotify:` (imported or catalog) and `itunes:` tracks: the playable match, or 404."""
-    return await apply_overrides(await resolve_track(track_id))
+    return await _resolve_and_warm(track_id)
 
 
 @resolve_router.get("/spotify-track/{track_id}/resolve", response_model=s.Track)
@@ -386,4 +407,4 @@ async def resolve_spotify_track(track_id: str) -> s.Track:
     """Older clients' path for `spotify:` tracks (same as /api/resolve/{id})."""
     if not track_id.startswith("spotify:"):
         raise ApiError(404, "unknown Spotify track")
-    return await apply_overrides(await resolve_track(track_id))
+    return await _resolve_and_warm(track_id)

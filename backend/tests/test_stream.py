@@ -479,6 +479,38 @@ def test_loudness_is_persisted_with_the_url_and_returned_by_prepare(client, upst
     assert upstream.resolves == [VID]
 
 
+def test_ytdlp_resolve_gets_loudness_patched_in_the_background(client, upstream, monkeypatch):
+    import time
+
+    calls = []
+
+    async def loudness(video_id):
+        calls.append(video_id)
+        await asyncio.sleep(0.2)  # a slow /player call must not hold up /prepare
+        return -3.0
+
+    monkeypatch.setattr(youtube_service, "fetch_loudness", loudness)
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": None}  # not delayed
+    for _ in range(100):
+        if stream.url_cache._items[VID].loudness_db is not None:
+            break
+        time.sleep(0.01)
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": -3.0}
+    stream.url_cache._items.clear()  # the patched value is persisted too
+    assert client.post(f"/api/stream/{VID}/prepare").json() == {"ok": True, "loudnessDb": -3.0}
+    assert calls == [VID] and upstream.resolves == [VID]
+
+
+def test_loudness_patch_skips_a_replaced_url(client, upstream, monkeypatch):
+    async def loudness(video_id):
+        await stream.url_cache.put(video_id, StreamInfo(url="https://rr1.googlevideo.com/other?expire=9999999999", expires_at=9999999999.0))
+        return -3.0
+
+    monkeypatch.setattr(youtube_service, "fetch_loudness", loudness)
+    asyncio.run(stream._patch_loudness(VID, "https://rr1.googlevideo.com/videoplayback?old=1"))
+    assert stream.url_cache._items[VID].loudness_db is None
+
+
 def test_persisted_row_without_loudness_reads_as_unknown(client):
     from app.external_cache import write_cache
 

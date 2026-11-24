@@ -1,12 +1,13 @@
-"""Lyrics: LRCLIB, then Lyrica-derived providers and YT Music (synced preferred), then Genius, AZLyrics."""
+"""Lyrics: YT Music audio-track lyrics or LRCLIB, then Lyrica-derived providers (synced preferred), then Genius, AZLyrics."""
 from __future__ import annotations
 
 import asyncio
 import re
 import time
-from typing import Any
+from typing import Any, NamedTuple
 import unicodedata
 from collections.abc import Callable
+from contextvars import ContextVar
 from html.parser import HTMLParser
 
 import httpx
@@ -27,6 +28,13 @@ PROVIDER_TIMEOUT = 6.0  # per extra provider
 SYNCED_BUDGET = 8.0  # total wait for a synced version once LRCLIB has none
 # A synced hit this close to our length is as good as any: taken without waiting for later providers.
 EXACT_ENOUGH = 1.0
+# Once LRCLIB has a synced hit, how long (from the start of the lookup) an exact YT Music hit may
+# still replace it. Both run at once, so this only costs time when YT Music is the slower one.
+YT_GRACE = 2.0
+# Only plain YouTube ids have YT Music lyrics: not segments ("vid@start"), SoundCloud or
+# unresolved spotify:/itunes: ids.
+_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+YT_ATV = "MUSIC_VIDEO_TYPE_ATV"
 _az_blocked_until = 0.0
 
 
@@ -374,6 +382,49 @@ async def from_azlyrics(client: httpx.AsyncClient, title: str, artist: str) -> s
     return s.Lyrics(plain=plain, source="azlyrics") if plain else None
 
 
+def _ytmusic_blocking(video_id: str) -> tuple[s.Lyrics | None, str | None]:
+    """YT Music lyrics for `video_id`, plus that track's video type from the same watch playlist."""
+    ytm = youtube_service._ytmusic()
+    watch = ytm.get_watch_playlist(video_id, limit=1) or {}
+    video_type = next(
+        (t.get("videoType") for t in watch.get("tracks") or [] if isinstance(t, dict) and t.get("videoId") == video_id),
+        None,
+    )
+    browse_id = watch.get("lyrics")
+    if not browse_id:
+        return None, video_type
+    try:
+        data = ytm.get_lyrics(browse_id, timestamps=True)
+    except TypeError:
+        data = ytm.get_lyrics(browse_id)
+    lines = (data or {}).get("lyrics")
+    if isinstance(lines, list):
+        synced = [s.LyricLine(t=(l.start_time or 0) / 1000, text=l.text) for l in lines if getattr(l, "text", None)]
+        found = s.Lyrics(synced=synced or None, plain="\n".join(l.text for l in lines), source="ytmusic")
+        return found, video_type
+    return (s.Lyrics(synced=None, plain=lines, source="ytmusic") if lines else None), video_type
+
+
+async def from_ytmusic(video_id: str) -> tuple[s.Lyrics | None, str | None]:
+    """Raises youtube_service.ExtractionError on failure, so a lookup can tell it from a miss."""
+    return await youtube_service._call("Lyrics lookup failed", _ytmusic_blocking, video_id)
+
+
+class _YtMusic:
+    """YT Music as a ranked source. Its timed lyrics exist only for audio tracks (ATV), and are timed
+    to that exact audio, so an ATV hit has gap 0: nothing fits what plays better."""
+
+    def __init__(self, video_id: str) -> None:
+        self.video_id = video_id
+        self.gap: float | None = None
+
+    async def fetch(self) -> s.Lyrics | None:
+        found, video_type = await from_ytmusic(self.video_id)
+        if found and found.synced and video_type == YT_ATV:
+            self.gap = 0.0
+        return found
+
+
 class _Matcher:
     """Accept a provider's track only if title, an artist and (when both known) duration agree.
     Remembers the duration gap of the last track it accepted (None when either length is unknown),
@@ -400,10 +451,26 @@ def _matcher(title: str, artist: str, duration: float | None, relaxed: bool = Fa
     return _Matcher(title, artist, duration, relaxed)
 
 
+class _Run:
+    """Per-lookup flag: some provider timed out or failed, so a miss may not be a real miss."""
+
+    incomplete = False
+
+
+_run: ContextVar[_Run | None] = ContextVar("lyrics_run", default=None)
+
+
+def _mark_incomplete() -> None:
+    run = _run.get()
+    if run is not None:
+        run.incomplete = True
+
+
 async def _guarded(coro) -> s.Lyrics | None:
     try:
         return await asyncio.wait_for(coro, PROVIDER_TIMEOUT)
-    except Exception:
+    except Exception:  # a timeout or a failure: no answer, which is not the same as "no lyrics"
+        _mark_incomplete()
         return None
 
 
@@ -412,7 +479,7 @@ async def _best_synced(
 ) -> tuple[s.Lyrics | None, s.Lyrics | None]:
     """Run providers concurrently; return (best synced, first plain by list order).
 
-    `sources` pairs each provider call with a getter for the duration gap of the track it matched.
+    `sources` pairs each provider call (or an already running task) with a getter for the duration gap of the track it matched.
     Best synced = smallest gap, since a cut closer to ours has timestamps closer to what plays;
     an unknown gap counts as DURATION_TOLERANCE (the worst any provider accepts). Ties go to list
     order, not arrival. The first synced hit within EXACT_ENOUGH, in list order, is returned
@@ -421,13 +488,15 @@ async def _best_synced(
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget
-    tasks = [asyncio.create_task(_guarded(c)) for c, _ in sources]
+    tasks = [c if isinstance(c, asyncio.Task) else asyncio.create_task(_guarded(c)) for c, _ in sources]
     plain: s.Lyrics | None = None
     best: tuple[float, s.Lyrics] | None = None
     try:
         for task, (_, gap_of) in zip(tasks, sources):
             if not task.done():
                 await asyncio.wait([task], timeout=max(0.0, deadline - loop.time()))
+            if not task.done():
+                _mark_incomplete()
             found = task.result() if task.done() else None
             if found and found.synced:
                 gap = gap_of()
@@ -442,6 +511,29 @@ async def _best_synced(
     finally:
         for task in tasks:
             task.cancel()
+
+
+class LyricsLookup(NamedTuple):
+    lyrics: s.Lyrics | None
+    # False when a provider timed out or failed: a miss or a plain-only result may only be
+    # temporary, so cache it briefly, not for the normal TTL.
+    complete: bool
+
+
+async def lookup_lyrics(
+    client: httpx.AsyncClient,
+    video_id: str | None,
+    title: str | None,
+    artist: str | None,
+    duration: float | None,
+) -> LyricsLookup:
+    run = _Run()
+    token = _run.set(run)
+    try:
+        found = await find_lyrics(client, video_id, title, artist, duration)
+    finally:
+        _run.reset(token)
+    return LyricsLookup(found, not run.incomplete)
 
 
 async def find_lyrics(
@@ -470,6 +562,17 @@ async def find_lyrics(
     return None
 
 
+async def _exact_yt(yt: _YtMusic | None, task: asyncio.Task | None, started: float) -> s.Lyrics | None:
+    """The YT Music result if it is an exact (ATV) synced hit, waiting for it until YT_GRACE."""
+    if not (yt and task):
+        return None
+    loop = asyncio.get_running_loop()
+    if not task.done():
+        await asyncio.wait([task], timeout=max(0.0, started + YT_GRACE - loop.time()))
+    found = task.result() if task.done() else None
+    return found if found and found.synced and yt.gap == 0.0 else None
+
+
 async def _lookup(
     client: httpx.AsyncClient,
     video_id: str | None,
@@ -479,31 +582,39 @@ async def _lookup(
     relaxed: bool = False,
 ) -> s.Lyrics | None:
     plain: s.Lyrics | None = None
-    if title and artist:
-        # LRCLIB's exact get would only repeat the strict pass, so the relaxed pass searches.
-        lookups = [lambda: from_lrclib_search(client, title, artist, duration, relaxed=True)] if relaxed else [
-            lambda: from_lrclib(client, title, artist, duration),
-            lambda: from_lrclib_search(client, title, artist, duration),
-        ]
-        for lookup in lookups:
-            found = await _guarded(lookup())
-            if found and found.synced:
-                return found
-            plain = plain or found
+    yt = _YtMusic(video_id) if video_id and _YT_ID_RE.match(video_id) else None
+    # Started now, alongside LRCLIB, so an exact (ATV) YT Music hit can win without a later round trip.
+    yt_task = asyncio.create_task(_guarded(yt.fetch())) if yt else None
+    started = asyncio.get_running_loop().time()
+    try:
+        if title and artist:
+            # LRCLIB's exact get would only repeat the strict pass, so the relaxed pass searches.
+            lookups = [lambda: from_lrclib_search(client, title, artist, duration, relaxed=True)] if relaxed else [
+                lambda: from_lrclib(client, title, artist, duration),
+                lambda: from_lrclib_search(client, title, artist, duration),
+            ]
+            for lookup in lookups:
+                found = await _guarded(lookup())
+                if found and found.synced:
+                    return await _exact_yt(yt, yt_task, started) or found
+                plain = plain or found
 
-    sources: list[tuple[Any, Callable[[], float | None]]] = []
-    if title and artist:
-        clean, primary = lyric_title(title), _primary_artist_raw(artist)
-        for provider in (lrcmux, netease):
-            matches = _matcher(title, artist, duration, relaxed)  # one each: it records the gap it accepted
-            sources.append((provider.fetch(client, clean, primary, matches), lambda m=matches: m.gap))
-    if video_id and not video_id.startswith("sc:"):  # YT Music lyrics exist only for YouTube ids
-        sources.append((youtube_service.lyrics(video_id), lambda: None))
-    if sources:
-        synced, later_plain = await _best_synced(sources, SYNCED_BUDGET, ranked=bool(duration))
-        if synced:
-            return synced
-        plain = plain or later_plain
+        sources: list[tuple[Any, Callable[[], float | None]]] = []
+        if yt and yt_task:  # first: an exact hit ranks best, and wins ties by list order
+            sources.append((yt_task, lambda: yt.gap))
+        if title and artist:
+            clean, primary = lyric_title(title), _primary_artist_raw(artist)
+            for provider in (lrcmux, netease):
+                matches = _matcher(title, artist, duration, relaxed)  # one each: it records the gap it accepted
+                sources.append((provider.fetch(client, clean, primary, matches), lambda m=matches: m.gap))
+        if sources:
+            synced, later_plain = await _best_synced(sources, SYNCED_BUDGET, ranked=bool(duration))
+            if synced:
+                return synced
+            plain = plain or later_plain
+    finally:
+        if yt_task:
+            yt_task.cancel()
     if plain:
         return plain
 

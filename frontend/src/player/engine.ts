@@ -4,8 +4,8 @@ import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
 import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
-import { eqAfterPause, eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
-import { gaplessStep, silentWav } from './gapless';
+import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
+import { gaplessLead, gaplessStep, silentWav } from './gapless';
 import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { levelGainDb, sliderGain, volumeFactor } from './leveling';
@@ -1112,7 +1112,7 @@ class Engine {
     if (this.crossfadeSuppressed || this.sleepFade || this.fade || this.gaplessPending || !s.item || s.advanced || this.gaplessOff === s.token) return;
     if (!store.playing || el.paused || el !== this.el || this.resolvingToken !== null) return;
     const remaining = (s.end ?? effectiveDuration(s.item.track.duration, el.duration)) - el.currentTime;
-    const step = gaplessStep(remaining);
+    const step = gaplessStep(remaining, gaplessLead(isIOS()));
     if (step.kind === 'none') return;
     const next = store.peekNext();
     // Repeat-one replays the same entry; adjacent segments of one video already continue in place.

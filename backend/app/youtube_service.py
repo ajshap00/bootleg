@@ -35,7 +35,11 @@ from .titles import clean_channel, clean_title, detect_labels
 
 EXTRACTION_HINT = "try: pip install -U yt-dlp (or POST /api/admin/update-ytdlp)"
 # Progressive https only: an HLS/DASH manifest URL cannot be relayed as one audio file.
-YDL_FORMAT = "bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]"
+# AAC in MP4 before anything else (older iOS cannot play webm/opus): audio-only m4a, then
+# audio-only mp4, then the muxed mp4 (AAC audio inside), and webm only when nothing else exists.
+YDL_FORMAT = (
+    "bestaudio[ext=m4a][protocol=https]/bestaudio[ext=mp4][protocol=https]/bestaudio[protocol=https]"
+)
 # visionOS player responses carry no pre-roll ad wait and need no JS player (no node run),
 # so the URL plays at once. yt-dlp's default clients (tv first) return URLs that answer
 # 403 until the ad would have finished (`available_at`, often 5-15 s away).
@@ -741,11 +745,14 @@ async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str,
     return _newest_first(_collapse_editions(_merge_releases(shown, full))), False
 
 
-async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool, bool]:
+async def artist_with_status(
+    browse_id: str, raw_page: tuple[dict[str, Any], bool] | None = None
+) -> tuple[s.ArtistPage, bool, bool]:
     """The artist page, whether a full album/singles list failed (the page then shows only
     the first ~10, so callers cache it briefly), and whether the Songs playlist call failed (top
-    songs then come from the page shelf, which has no durations)."""
-    raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
+    songs then come from the page shelf, which has no durations). `raw_page`: an already fetched
+    `_artist_or_channel_blocking` answer, so the lookup is not made twice."""
+    raw, is_channel = raw_page or await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
     if is_channel:
         # A plain channel has uploads, not songs/albums; search by name only when it shows none.
         page = s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
@@ -1115,7 +1122,25 @@ def _loudness(data: dict[str, Any], fmt: dict[str, Any]) -> float | None:
     return None
 
 
-async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
+# videoId -> loudness offset seen in a direct /player answer, so a resolve that yt-dlp won
+# (yt-dlp exposes no loudness) can still be leveled.
+_loudness_seen: dict[str, float] = {}
+_LOUDNESS_SEEN_MAX = 2048
+LOUDNESS_FETCH_SECONDS = 5.0  # the background /player call of `fetch_loudness`
+
+
+def _remember_loudness(video_id: str, data: dict[str, Any], fmt: dict[str, Any] | None) -> float | None:
+    """The answer's loudness for `fmt` (or the player-wide value), remembered for `video_id`."""
+    value = _loudness(data, fmt or {})
+    if value is not None:
+        if len(_loudness_seen) >= _LOUDNESS_SEEN_MAX:
+            _loudness_seen.pop(next(iter(_loudness_seen)))
+        _loudness_seen[video_id] = value
+    return value
+
+
+async def _player(video_id: str, client: dict[str, Any]) -> dict[str, Any]:
+    """One visionos /player call; raises unless the video is playable. Records its loudness."""
     global _visitor
     ctx = client["context"]
     user_agent = ctx["client"]["userAgent"]
@@ -1151,22 +1176,53 @@ async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
         if playability.get("status") == "LOGIN_REQUIRED":
             _visitor = None  # maybe a stale visitor ID: fetch a new one next time
         raise DirectResolveError(f"{playability.get('status')}: {playability.get('reason', '')}"[:200])
+    try:
+        fmt: dict[str, Any] | None = _pick_audio(data)
+    except DirectResolveError:
+        fmt = None  # unusable for playback here, but its loudness still levels yt-dlp's URL
+    _remember_loudness(video_id, data, fmt)
+    return data
+
+
+async def _direct_once(video_id: str, client: dict[str, Any]) -> StreamInfo:
+    data = await _player(video_id, client)
     fmt = _pick_audio(data)
     url = fmt["url"]
     return StreamInfo(
-        url=url, expires_at=_expiry(url), content_type="audio/mp4", headers={"User-Agent": user_agent},
+        url=url, expires_at=_expiry(url), content_type="audio/mp4",
+        headers={"User-Agent": client["context"]["client"]["userAgent"]},
         loudness_db=_loudness(data, fmt),
     )
 
 
-async def _direct_resolve(video_id: str) -> StreamInfo:
-    """One direct visionos call (no time box of its own: `_race_fast` cancels it)."""
+async def _visionos_client() -> dict[str, Any]:
     global _visionos
     if _visionos is None:
         _visionos = await run_in_threadpool(_load_visionos)  # imports yt_dlp once (~0.1 s)
     if not _visionos:
         raise DirectResolveError("visionos client unavailable in this yt-dlp")
-    return await _direct_once(video_id, _visionos)
+    return _visionos
+
+
+async def _direct_resolve(video_id: str) -> StreamInfo:
+    """One direct visionos call (no time box of its own: `_race_fast` cancels it)."""
+    return await _direct_once(video_id, await _visionos_client())
+
+
+async def fetch_loudness(video_id: str) -> float | None:
+    """The track's loudness offset from one direct /player call (None when unknown; never raises).
+
+    For a URL yt-dlp resolved: `stream.py` runs this in the background and patches the cached
+    StreamInfo, so the next /prepare levels the track.
+    """
+    if video_id in _loudness_seen:
+        return _loudness_seen[video_id]
+    try:
+        async with asyncio.timeout(LOUDNESS_FETCH_SECONDS):
+            await _player(video_id, await _visionos_client())
+    except Exception as exc:
+        log.info("loudness fetch failed for %s: %s", video_id, str(exc)[:200] or type(exc).__name__)
+    return _loudness_seen.get(video_id)
 
 
 def _age_checked(exc: ExtractionError) -> ExtractionError:
@@ -1178,9 +1234,11 @@ def _age_checked(exc: ExtractionError) -> ExtractionError:
 
 async def _ytdlp_fast(video_id: str) -> StreamInfo:
     try:
-        return _stream_info(await _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS))
+        info = _stream_info(await _call("Fast resolve failed", _extract_stream, video_id, _FAST_RESOLVE_ARGS))
     except ExtractionError as exc:
         raise _age_checked(exc) from exc
+    info.loudness_db = _loudness_seen.get(video_id)  # yt-dlp has none; a direct answer may have had it
+    return info
 
 
 async def _race_fast(video_id: str) -> StreamInfo:
@@ -1242,15 +1300,17 @@ async def resolve_stream(video_id: str) -> StreamInfo:
     Raises `AgeRestrictedError` for an age-gated video (`stream.py` then plays a stand-in upload).
     """
     try:
-        return await _race_fast(video_id)
+        info = await _race_fast(video_id)
     except AgeRestrictedError:
         raise
     except Exception as exc:  # e.g. visionos offered no progressive audio, or hung
         log.info("fast resolve failed for %s, using default clients: %s", video_id, str(exc)[:200] or type(exc).__name__)
-    try:
-        return await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))
-    except ExtractionError as exc:
-        raise _age_checked(exc) from exc
+        try:
+            info = await _call("Stream resolve failed", lambda: _stream_info(_extract_stream(video_id, _FALLBACK_RESOLVE_ARGS)))
+        except ExtractionError as exc2:
+            raise _age_checked(exc2) from exc2
+        info.loudness_db = _loudness_seen.get(video_id)
+    return info
 
 
 async def search_songs(query: str) -> list[s.Track]:

@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { prefetchArtist } from '../../api/queries';
 import type { AlbumPage, Label } from '../../api/types';
 import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
@@ -44,6 +46,7 @@ export interface AlbumViewProps {
 }
 
 export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
+  const qc = useQueryClient();
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const [more, setMore] = useState(false);
@@ -87,8 +90,14 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
   const download = useCollectionDownload(collection, { disabled: empty });
   const mark = <CollectionDownloadedMark downloadKey={download.key} check />;
 
-  const artist = page.artistId ? (
-    <Link to={`/artist/${page.artistId}`} className="inline-flex min-h-11 items-center font-semibold text-fg hover:underline">
+  const artistId = page.artistId;
+  const artist = artistId ? (
+    <Link
+      to={`/artist/${artistId}`}
+      onPointerEnter={() => void prefetchArtist(qc, artistId)}
+      onPointerDown={() => void prefetchArtist(qc, artistId, { intent: true })}
+      className="inline-flex min-h-11 items-center font-semibold text-fg hover:underline"
+    >
       {page.artist}
     </Link>
   ) : (

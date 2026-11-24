@@ -399,10 +399,42 @@ export function useShares() {
   });
 }
 
-export function prefetchArtist(qc: QueryClient, id: string): Promise<void> {
-  // A Spotify artist from search costs a YT artist search on the server: only on tap, never on view.
-  if (id.startsWith('spotify:')) return Promise.resolve();
-  return qc.prefetchQuery({ queryKey: qk.artist(id), queryFn: () => fetchers.artist(id), staleTime: TEN_MIN });
+/**
+ * `intent`: the user is about to open it (pointer down, Play). A Spotify artist from
+ * search costs a YT artist search on the server, so only an intent prefetch fetches one, never a view.
+ */
+export function prefetchArtist(qc: QueryClient, id: string, { intent = false }: { intent?: boolean } = {}): Promise<void> {
+  if (id.startsWith('spotify:') && !intent) return Promise.resolve();
+  // Without intent the server builds the page but does not start the Unreleased shelf's searches.
+  const queryFn = intent
+    ? () => fetchers.artist(id)
+    : () => api.get<ArtistPage>(`/api/artist/${enc(id)}`, { query: { prefetch: true } });
+  return qc.prefetchQuery({ queryKey: qk.artist(id), queryFn, staleTime: TEN_MIN });
+}
+
+const VIEW_PREFETCH_CONCURRENCY = 2;
+const VIEW_PREFETCH_QUEUE = 6;
+let viewPrefetching = 0;
+const viewPrefetchQueue: (() => Promise<void>)[] = [];
+
+function startViewPrefetch(run: () => Promise<void>): void {
+  viewPrefetching += 1;
+  void run()
+    .catch(() => undefined)
+    .finally(() => {
+      viewPrefetching -= 1;
+      const next = viewPrefetchQueue.shift();
+      if (next) startViewPrefetch(next);
+    });
+}
+
+/**
+ * A prefetch for something that merely scrolled into view: at most 2 run at once and at most 6
+ * wait, the rest are dropped (a tap still prefetches), so a page of cards never fans out.
+ */
+export function prefetchOnView(run: () => Promise<void>): void {
+  if (viewPrefetching < VIEW_PREFETCH_CONCURRENCY) startViewPrefetch(run);
+  else if (viewPrefetchQueue.length < VIEW_PREFETCH_QUEUE) viewPrefetchQueue.push(run);
 }
 
 export function prefetchAlbum(qc: QueryClient, id: string): Promise<void> {

@@ -487,3 +487,27 @@ def test_active_device_closing_its_stream_times_out_sooner(app, monkeypatch):
         await c.aclose()
 
     asyncio.run(go())
+
+
+def test_publish_stamps_sample_time_within_bounds_and_accepts_rate_zero(app, monkeypatch):
+    h = hub_mod.ConnectHub()
+    monkeypatch.setattr(hub_mod, "now_ms", lambda: 100_000)
+
+    def put(seq, **extra):
+        h.publish(1, PC, seq, {"track": track("abc12345678"), "position": 10.0, "playing": True, **extra})
+        return h.session(1).playback
+
+    assert put(1, at=99_400).updated_at == 99_400  # upload delay removed
+    assert put(2, at=95_000).updated_at == 100_000  # too old: a skewed clock, use arrival
+    assert put(3, at=100_500).updated_at == 100_000  # from the future: use arrival
+    assert put(4).updated_at == 100_000  # older clients send no `at`
+    p = put(5, rate=0.0)  # loading/buffering: playing stays the intent, position holds
+    assert p.playing and p.position_now(105_000) == 10.0
+
+    async def go():
+        c, _ = await _client(app)
+        r = await c.put("/api/connect/state", json=body(PC, 1, track=track("abc12345678"), rate=0, at=1))
+        assert r.status_code == 200
+        await c.aclose()
+
+    asyncio.run(go())

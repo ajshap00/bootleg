@@ -93,9 +93,13 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
   const track = useDisplayTrack();
   const params = lyricsParams(track);
   const q = useLyrics(params);
+  // A resolve-on-play track has no lookup until its match lands: skeleton while it loads, a note
+  // otherwise (restored but not played yet, or a resolve that failed).
+  const waiting = usePlayerStore((s) => !params && s.status !== 'loading' && s.status !== 'buffering');
 
   const stale = q.isPlaceholderData;
   if (!track) return <EmptyState icon="lyrics" title="No lyrics yet" description="Lyrics appear while a track plays." />;
+  if (waiting) return <EmptyState icon="lyrics" title="No lyrics yet" description="Lyrics appear once this song starts playing." className={className} />;
   if (q.isPending || stale) return <LyricsSkeleton compact={compact} className={className} />;
   if (q.isError) return <ErrorState title="Couldn't load lyrics" error={q.error} onRetry={() => void q.refetch()} downloadsLink={false} />;
   const data = q.data;

@@ -1,7 +1,7 @@
 // Unit tests for folding a resolved match into a resolve-on-play track (src/player/resolvedTrack.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { withResolvedAudio } from '../src/player/resolvedTrack.ts';
+import { playedDuration, withResolvedAudio } from '../src/player/resolvedTrack.ts';
 import type { Track } from '../src/api/types.ts';
 
 const original: Track = {
@@ -50,4 +50,13 @@ test('fills what the original lacks from the match', () => {
   assert.equal(t.album, 'Other');
   assert.equal(t.albumId, 'MPRE1');
   assert.equal(t.id, 'spotify:abc');
+});
+
+test('played length is the match upload, identity unchanged', () => {
+  const t = withResolvedAudio(original, match);
+  assert.equal(playedDuration(t), 203);
+  assert.equal(t.duration, 200);
+  assert.equal(t.id, 'spotify:abc');
+  assert.equal(playedDuration(original), 200);
+  assert.equal(playedDuration(withResolvedAudio(original, { ...match, duration: 0 })), 200);
 });
