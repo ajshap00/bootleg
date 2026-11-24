@@ -58,6 +58,16 @@ _FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|prod\.?)\s+.*$", re.I
 _BRACKETS_RE = re.compile(r"\[[^\]]*\]")
 _OFFICIAL_RE = re.compile(r"\(\s*(?:official|lyrics?|audio|video|visuali[sz]er|hd|hq)\b[^\)]*\)", re.IGNORECASE)
 _ARTIST_SPLIT_RE = re.compile(r"\s*(?:,|&|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b|\band\b)\s*", re.IGNORECASE)
+_ANY_GROUP_RE = re.compile(r"\s*[\(\[\{]([^\(\)\[\]\{\}]*)[\)\]\}]")
+_DASH_TAIL_RE = re.compile(r"\s+[-\u2013\u2014]\s+.*$")
+# Groups naming a version of the song, never its credited artists.
+_VERSION_WORDS = {
+    "alt", "alternate", "alternative", "intro", "outro", "original", "sample", "version", "remix", "mix",
+    "edit", "demo", "leak", "leaked", "snippet", "og", "cdq", "hq", "lq", "live", "session", "studio",
+    "extended", "full", "best", "remaster", "remastered", "slowed", "sped", "reverb", "unreleased",
+}
+# The base song's lyrics would be wrong for these (no vocals, or another part), so no relaxed pass.
+_NO_RELAX_RE = re.compile(r"\b(?:instrumental|karaoke|no vocals|(?:part|pt\.?|vol\.?)\s*\d+)\b", re.IGNORECASE)
 
 
 def lyric_title(title: str) -> str:
@@ -80,20 +90,78 @@ def _norm_title(title: str) -> str:
     return _norm(lyric_title(title))
 
 
+def base_title(title: str) -> str | None:
+    """The song name with every bracket group and " - " tail removed ("Song (Alt Intro & Outro)" ->
+    "Song"), for a second, looser lookup. None when that is no looser than `lyric_title`, or when
+    the track has no vocals (an instrumental must not show the song's lyrics)."""
+    if _NO_RELAX_RE.search(title):
+        return None
+    text = _DASH_TAIL_RE.sub("", _ANY_GROUP_RE.sub(" ", title))  # before clean_title splits "A - B"
+    text, _ = clean_title(text)
+    text = _FEAT_TAIL_RE.sub("", re.sub(r"\s+", " ", text)).strip()
+    if not _norm(text) or _norm(text) == _norm_title(title):
+        return None
+    return text
+
+
+def title_credits(title: str) -> str:
+    """Artist names credited in the title's bracket groups ("Song (with Jay-Z & Kanye West)"),
+    joined with ", "; groups naming a version ("Alt Intro & Outro") are skipped."""
+    names = []
+    for group in _ANY_GROUP_RE.findall(title):
+        group = re.sub(r"^\s*(?:feat\.?|ft\.?|featuring|with|prod\.?(?:\s+by)?)\s+", "", group, flags=re.IGNORECASE)
+        if group.strip() and not set(_norm(group).split()) & _VERSION_WORDS:
+            names.append(group.strip())
+    return ", ".join(names)
+
+
+def _loose(norm_title: str) -> str:
+    """Plural-insensitive form: "buildings" == "building", but "song 2" != "song"."""
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") else w for w in norm_title.split())
+
+
+def _title_matches(theirs: str, want: str, relaxed: bool = False) -> bool:
+    """`want` is our normalised title. Strict: same title after feat./official noise is removed.
+    Relaxed: their title's base (bracket groups dropped) equals ours, ignoring plural -s."""
+    if _norm_title(theirs) == want:
+        return True
+    if not relaxed:
+        return False
+    their_base = _norm(base_title(theirs) or lyric_title(theirs))
+    return their_base == want or _loose(their_base) == _loose(want)
+
+
+def _artist_names(artist: str) -> set[str]:
+    return {n for n in (_norm(part) for part in _ARTIST_SPLIT_RE.split(artist.strip())) if n}
+
+
 def _primary_artist(artist: str) -> str:
     return _norm(_ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0])
 
 
 def _artist_matches(ours: str, theirs: str) -> bool:
-    a, b = _primary_artist(ours), _primary_artist(theirs)
-    return bool(a and b) and (a == b or a in b or b in a)
+    """Any credited artist on one side names (whole words) a credited artist on the other."""
+    def contains(a: str, b: str) -> bool:
+        return f" {a} " in f" {b} "
+
+    return any(contains(a, b) or contains(b, a) for a in _artist_names(ours) for b in _artist_names(theirs))
+
+
+def _plain_only(data: dict) -> s.Lyrics | None:
+    """LRCLIB lyrics as plain text: synced lines timed for another cut would scroll wrong."""
+    plain = data.get("plainLyrics") or "\n".join(l.text for l in parse_lrc(data.get("syncedLyrics") or ""))
+    return s.Lyrics(plain=plain, source="lrclib") if plain.strip() else None
 
 
 async def from_lrclib_search(
-    client: httpx.AsyncClient, title: str, artist: str, duration: float | None
+    client: httpx.AsyncClient, title: str, artist: str, duration: float | None, relaxed: bool = False
 ) -> s.Lyrics | None:
+    """Best LRCLIB search hit for title + artist. A hit whose length is off by more than
+    DURATION_TOLERANCE (another cut, an alt intro) still gives its words, as plain lyrics."""
     clean = lyric_title(title)
     params = {"track_name": clean, "artist_name": artist}
+    if relaxed:  # LRCLIB finds nothing for "Highs & Lows" but plenty for "Highs and Lows"
+        params = {"track_name": re.sub(r"\s*&\s*", " and ", clean), "artist_name": _primary_artist_raw(artist)}
     try:
         resp = await client.get(LRCLIB_SEARCH_URL, params=params, headers={"User-Agent": "Bootleg/1.0"}, timeout=10)
         if resp.status_code != 200:
@@ -106,22 +174,25 @@ async def from_lrclib_search(
     want = _norm(clean)
     candidates = []
     for r in results:
-        if not isinstance(r, dict) or _norm_title(r.get("trackName") or "") != want:
+        if not isinstance(r, dict) or not _title_matches(r.get("trackName") or "", want, relaxed):
             continue
         if not _artist_matches(artist, r.get("artistName") or ""):
             continue
-        d = r.get("duration")
-        if duration and isinstance(d, (int, float)) and abs(d - duration) > DURATION_TOLERANCE:
-            continue
         if not (r.get("syncedLyrics") or r.get("plainLyrics")):
             continue
-        candidates.append(r)
-    candidates.sort(key=lambda r: not r.get("syncedLyrics"))
-    for r in candidates:
-        found = _lrclib_result(r)
+        d = r.get("duration")
+        gap = abs(d - duration) if duration and isinstance(d, (int, float)) else 0.0
+        candidates.append((gap > DURATION_TOLERANCE, not r.get("syncedLyrics"), _norm_title(r.get("trackName") or "") != want, gap, r))
+    candidates.sort(key=lambda c: c[:4])
+    for off_length, *_, r in candidates:
+        found = _plain_only(r) if off_length else _lrclib_result(r)
         if found:
             return found
     return None
+
+
+def _primary_artist_raw(artist: str) -> str:
+    return _ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0] or artist
 
 
 class _LyricsExtractor(HTMLParser):
@@ -184,27 +255,32 @@ def extract_genius_lyrics(page: str) -> str | None:
     return text or None
 
 
-async def from_genius(client: httpx.AsyncClient, title: str, artist: str) -> s.Lyrics | None:
+async def from_genius(client: httpx.AsyncClient, title: str, artist: str, relaxed: bool = False) -> s.Lyrics | None:
     clean = lyric_title(title)
     headers = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}
+    query_artist = _primary_artist_raw(artist) if relaxed else artist
     try:
-        resp = await client.get(GENIUS_SEARCH_URL, params={"q": f"{artist} {clean}"}, headers=headers, timeout=10)
+        resp = await client.get(GENIUS_SEARCH_URL, params={"q": f"{query_artist} {clean}"}, headers=headers, timeout=10)
         if resp.status_code != 200:
             return None
         sections = resp.json().get("response", {}).get("sections", [])
         want = _norm(clean)
-        url = None
+        exact = loose = None
         for section in sections:
             for hit in section.get("hits", []):
                 r = hit.get("result") or {}
                 if hit.get("type") != "song" and r.get("_type") != "song":
                     continue
-                theirs = (r.get("primary_artist") or {}).get("name") or r.get("artist_names") or ""
-                if _norm_title(r.get("title") or "") == want and _artist_matches(artist, theirs) and r.get("url"):
-                    url = r["url"]
-                    break
-            if url:
-                break
+                credited = ", ".join(
+                    filter(None, [(r.get("primary_artist") or {}).get("name"), r.get("artist_names")])
+                )
+                if not (r.get("url") and _artist_matches(artist, credited)):
+                    continue
+                if _norm_title(r.get("title") or "") == want:
+                    exact = exact or r["url"]
+                elif _title_matches(r.get("title") or "", want, relaxed):
+                    loose = loose or r["url"]
+        url = exact or loose
         if not url or not url.startswith("https://genius.com/"):
             return None
         page = await client.get(url, headers=headers, timeout=10)
@@ -289,12 +365,12 @@ async def from_azlyrics(client: httpx.AsyncClient, title: str, artist: str) -> s
     return s.Lyrics(plain=plain, source="azlyrics") if plain else None
 
 
-def _matcher(title: str, artist: str, duration: float | None) -> Matcher:
-    """Accept a provider's track only if title, primary artist and (when both known) duration agree."""
+def _matcher(title: str, artist: str, duration: float | None, relaxed: bool = False) -> Matcher:
+    """Accept a provider's track only if title, an artist and (when both known) duration agree."""
     want = _norm_title(title)
 
     def matches(their_title: str, their_artist: str, their_duration: float | None) -> bool:
-        if _norm_title(their_title) != want or not _artist_matches(artist, their_artist):
+        if not _title_matches(their_title, want, relaxed) or not _artist_matches(artist, their_artist):
             return False
         return not (duration and their_duration and abs(their_duration - duration) > DURATION_TOLERANCE)
 
@@ -340,18 +416,49 @@ async def find_lyrics(
     artist: str | None,
     duration: float | None,
 ) -> s.Lyrics | None:
+    """Exact title first; on a miss, retry with the base title ("Song (Alt Intro & Outro)" -> "Song")
+    and any artists the title credits, accepting the base song's lyrics."""
+    found = await _lookup(client, video_id, title, artist, duration)
+    if found or not (title and artist):
+        return found
+    base = base_title(title)
+    if not base:
+        return None
+    credits = title_credits(title)
+    # Relaxed queries use the first-named artist; a second pass leads with the title's credits
+    # (an uploader as `artist`, the real artists in "Song (Jay-Z & Kanye West)").
+    for artists in [f"{artist}, {credits}", f"{credits}, {artist}"] if credits else [artist]:
+        found = await _lookup(client, None, base, artists, duration, relaxed=True)
+        if found:
+            return found
+    return None
+
+
+async def _lookup(
+    client: httpx.AsyncClient,
+    video_id: str | None,
+    title: str | None,
+    artist: str | None,
+    duration: float | None,
+    relaxed: bool = False,
+) -> s.Lyrics | None:
     plain: s.Lyrics | None = None
     if title and artist:
-        for lookup in (from_lrclib, from_lrclib_search):
-            found = await _guarded(lookup(client, title, artist, duration))
+        # LRCLIB's exact get would only repeat the strict pass, so the relaxed pass searches.
+        lookups = [lambda: from_lrclib_search(client, title, artist, duration, relaxed=True)] if relaxed else [
+            lambda: from_lrclib(client, title, artist, duration),
+            lambda: from_lrclib_search(client, title, artist, duration),
+        ]
+        for lookup in lookups:
+            found = await _guarded(lookup())
             if found and found.synced:
                 return found
             plain = plain or found
 
     coros = []
     if title and artist:
-        clean, primary = lyric_title(title), _ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0] or artist
-        matches = _matcher(title, artist, duration)
+        clean, primary = lyric_title(title), _primary_artist_raw(artist)
+        matches = _matcher(title, artist, duration, relaxed)
         coros += [lrcmux.fetch(client, clean, primary, matches), netease.fetch(client, clean, primary, matches)]
     if video_id and not video_id.startswith("sc:"):  # YT Music lyrics exist only for YouTube ids
         coros.append(youtube_service.lyrics(video_id))
@@ -364,7 +471,7 @@ async def find_lyrics(
         return plain
 
     if title and artist:
-        found = await _guarded(from_genius(client, title, artist))
+        found = await _guarded(from_genius(client, title, artist, relaxed))
         if found:
             return found
         return await _guarded(from_azlyrics(client, title, artist))

@@ -44,6 +44,7 @@ album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 last_artist_pages: dict[str, s.ArtistPage] = {}
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
+LYRICS_MISS_TTL = 600  # a miss may be a provider hiccup, so retry sooner
 # Catalog (Spotify / Apple) merges may delay a page by at most this much after YT answered; a
 # slower lookup keeps running in the background (filling its caches) and the page is cached briefly.
 # A complete-looking album (YT lists every track it counts) waits only ALBUM_CATALOG_WAIT.
@@ -340,7 +341,7 @@ async def lyrics(
     cached = lyrics_cache.get(key)
     if cached is None:
         cached = await lyrics_mod.find_lyrics(request.app.state.http, videoId, title, artist, duration) or False
-        lyrics_cache.set(key, cached)
+        lyrics_cache.set(key, cached, None if cached else LYRICS_MISS_TTL)
     if cached is False:
         raise not_found("lyrics")
     return cached  # type: ignore[return-value]

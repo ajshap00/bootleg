@@ -135,3 +135,126 @@ def test_azlyrics_block_page_and_backoff(monkeypatch):
     assert len(calls) == 2  # third skipped by backoff
     assert L._az_blocked_until > time.time() + 5 * 3600
     monkeypatch.setattr(L, "_az_blocked_until", 0.0)
+
+
+# ---------------------------------------------------------------- relaxed title pass
+
+
+def test_base_title_strips_version_groups_and_keeps_instrumentals_strict():
+    assert L.base_title("Someday We’ll All Be Free (Alt Intro & Outro)") == "Someday We’ll All Be Free"
+    assert L.base_title("Highs & Lows (Orignial Sample)") == "Highs & Lows"
+    assert L.base_title("Song [CDQ] - OG Version") == "Song"
+    assert L.base_title("Buildings (Jay-Z & Kanye West)") == "Buildings"
+    assert L.base_title("Song (feat. X)") is None  # already the strict lookup title
+    assert L.base_title("Song") is None
+    assert L.base_title("Someday We'll All Be Free (Instrumental)") is None
+    assert L.base_title("Song (Part 2)") is None
+
+
+def test_title_credits_skip_version_groups():
+    assert L.title_credits("Buildings (Jay-Z & Kanye West)") == "Jay-Z & Kanye West"
+    assert L.title_credits("Song (with Drake) (Alt Intro & Outro)") == "Drake"
+    assert L.title_credits("Highs & Lows (Orignial Sample)") == ""
+
+
+def test_relaxed_title_match_allows_plural_but_not_numbers_or_strict_remixes():
+    want = L._norm("Buildings")
+    assert L._title_matches("Building", want, relaxed=True)
+    assert not L._title_matches("Building", want)
+    assert not L._title_matches("Buildings 2", want, relaxed=True)
+    assert L._title_matches("Buildings [V20]", want, relaxed=True)
+    assert not L._title_matches("Song (Remix)", L._norm("Song"))
+
+
+def test_artist_match_uses_any_credit_on_whole_words():
+    assert L._artist_matches("kanye", "Kanye West (Ft. JAŸ-Z)")
+    assert L._artist_matches("Glowtec, Jay-Z & Kanye West", "JAY-Z")
+    assert L._artist_matches("Wale", "Wale & 9th Wonder")
+    assert not L._artist_matches("Nas", "Jonas Brothers")
+
+
+def test_lrclib_search_off_length_hit_gives_plain_only():
+    results = [
+        {"trackName": "Song", "artistName": "Art", "duration": 2, "syncedLyrics": "[00:01.00] junk"},
+        {"trackName": "Song", "artistName": "Art", "duration": 120, "syncedLyrics": "[00:01.00] one\n[00:02.00] two"},
+    ]
+
+    async def go():
+        async with client(lambda req: httpx.Response(200, json=results)) as c:
+            return await L.from_lrclib_search(c, "Song", "Art", 313)
+
+    r = run(go())
+    assert r.synced is None and r.plain == "one\ntwo"
+
+
+def lrclib_and_genius(lrclib_results, genius_hits, seen):
+    def handler(req):
+        url = str(req.url)
+        seen.append((req.url.host, dict(req.url.params)))
+        if "lrclib.net/api/search" in url:
+            return httpx.Response(200, json=lrclib_results)
+        if "search/multi" in url:
+            hits = [{"type": "song", "result": {"title": t, "artist_names": a, "url": "https://genius.com/x-lyrics"}}
+                    for t, a in genius_hits]
+            return httpx.Response(200, json={"response": {"sections": [{"type": "song", "hits": hits}]}})
+        if "genius.com/x-lyrics" in url:
+            return httpx.Response(200, text=GENIUS_PAGE)
+        return httpx.Response(404)
+
+    return handler
+
+
+def find_offline(monkeypatch, handler, title, artist, duration):
+    from app import youtube_service
+    from app.lyrics_providers import lrcmux, netease
+
+    async def none(*a, **k):
+        return None
+
+    for mod, name in ((lrcmux, "fetch"), (netease, "fetch"), (youtube_service, "lyrics"), (L, "from_azlyrics")):
+        monkeypatch.setattr(mod, name, none)
+
+    async def go():
+        async with client(handler) as c:
+            return await L.find_lyrics(c, "vid", title, artist, duration)
+
+    return run(go())
+
+
+def test_find_lyrics_relaxed_pass_finds_base_song(monkeypatch):
+    seen = []
+    results = [{"trackName": "HIGHS AND LOWS", "artistName": "Kanye West", "duration": 111, "plainLyrics": "Highs and lows"}]
+    r = find_offline(monkeypatch, lrclib_and_genius(results, [], seen), "Highs & Lows (Orignial Sample)", "Kanye West", 190)
+    assert r.source == "lrclib" and r.plain == "Highs and lows" and r.synced is None
+    searched = [p.get("track_name") for host, p in seen if host == "lrclib.net" and "track_name" in p]
+    assert searched[-1] == "Highs and Lows"
+
+
+def test_find_lyrics_relaxed_genius_plural_with_credited_artist(monkeypatch):
+    seen = []
+    handler = lrclib_and_genius([], [("Building 2", "Kanye West"), ("Building", "Kanye West (Ft. JAY-Z)")], seen)
+    r = find_offline(monkeypatch, handler, "Buildings (Jay-Z & Kanye West)", "Glowtec", 243)
+    assert r.source == "genius"
+    assert ("genius.com", {"q": "Glowtec Buildings"}) in seen
+
+
+def test_find_lyrics_retries_relaxed_pass_with_title_credits(monkeypatch):
+    seen = []
+
+    def handler(req):
+        if "search/multi" in str(req.url) and req.url.params["q"] != "Jay-Z Buildings":
+            seen.append(req.url.params["q"])
+            return httpx.Response(200, json={"response": {"sections": []}})
+        return lrclib_and_genius([], [("Building", "Kanye West (Ft. JAY-Z)")], seen)(req)
+
+    r = find_offline(monkeypatch, handler, "Buildings (Jay-Z & Kanye West)", "Glowtec", 243)
+    assert r.source == "genius" and "Glowtec Buildings" in seen
+
+
+def test_find_lyrics_relaxed_pass_still_rejects_wrong_artist_and_instrumentals(monkeypatch):
+    results = [{"trackName": "Song", "artistName": "Someone Else", "plainLyrics": "nope"}]
+    handler = lrclib_and_genius(results, [("Song", "Someone Else")], [])
+    assert find_offline(monkeypatch, handler, "Song (Alt Intro)", "Art", 200) is None
+    ok = [{"trackName": "Song", "artistName": "Art", "plainLyrics": "words"}]
+    seen = []
+    assert find_offline(monkeypatch, lrclib_and_genius(ok, [], seen), "Song (Instrumental)", "Art", 200) is None
