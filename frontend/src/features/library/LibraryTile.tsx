@@ -50,9 +50,9 @@ function Tile({ to, title, subtitle, view, art, round, pending, badge, onIntent 
     <PressableLink
       to={to}
       {...intent}
-      className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md text-left', round && 'items-center text-center')}
+      className={cn('flex w-full min-w-0 flex-col gap-3 rounded-md', round ? 'items-center text-center' : 'text-left')}
     >
-      <div className={cn('w-full overflow-hidden', round ? 'rounded-full' : 'rounded-md')}>{art}</div>
+      <div className={cn('w-full overflow-hidden shadow-[0_12px_28px_-14px_rgb(0_0_0/0.75)]', round ? 'rounded-full' : 'rounded-md')}>{art}</div>
       <div className="flex w-full min-w-0 flex-col gap-0.5">
         <span className="truncate text-body font-semibold text-fg">{title}</span>
         <span className={cn('flex w-full min-w-0 items-center gap-1.5', round && 'justify-center')}>

@@ -38,6 +38,8 @@ export type IconName =
   | 'downloaded'
   | 'offline'
   | 'sort'
+  | 'grid'
+  | 'list'
   | 'arrow-up'
   | 'arrow-down'
   | 'ytmusic'
@@ -204,6 +206,17 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
     ),
   },
   sort: { node: <path d="M4 7h16M4 12h11M4 17h6" /> },
+  grid: {
+    node: (
+      <>
+        <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+        <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+        <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+      </>
+    ),
+  },
+  list: { node: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" /> },
   'arrow-up': { node: <path d="M12 19V5m-6 6 6-6 6 6" /> },
   'arrow-down': { node: <path d="M12 5v14m6-6-6 6-6-6" /> },
   'drag-handle': { node: <path d="M5 9h14M5 15h14" /> },
