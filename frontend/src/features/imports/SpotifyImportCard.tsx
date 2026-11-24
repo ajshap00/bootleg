@@ -2,31 +2,30 @@ import { useRef, useState } from 'react';
 import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
-import { useImportSpotify } from './api';
+import { runSpotifyImport, useJobs } from './jobs';
 import { ProgressBar } from './ProgressBar';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_ROWS = 1000;
 
 export function SpotifyImportCard() {
-  const imp = useImportSpotify();
+  const job = useJobs((s) => s.jobs.spotify);
+  const running = job.status === 'running';
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
 
   const take = async (file: File | undefined) => {
-    if (!file || imp.isPending) return;
+    if (!file || running) return;
     if (!/\.csv$/i.test(file.name) && file.type !== 'text/csv') return setProblem('Choose a .csv file exported from Exportify.');
     if (file.size > MAX_BYTES) return setProblem('That file is too large (5 MB max).');
     const lines = (await file.text()).split(/\r?\n/).filter((l) => l.trim()).length;
     if (lines > MAX_ROWS + 1) return setProblem(`Max ${MAX_ROWS} songs per import.`);
     setProblem(null);
-    setFileName(file.name);
-    imp.mutate(file);
+    runSpotifyImport(file);
   };
 
-  const error = problem ?? (imp.isError ? imp.error.message : null);
+  const error = problem ?? (job.status === 'error' ? job.message : job.status === 'interrupted' ? 'Interrupted by a reload. Choose the file again.' : null);
 
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-surface-high p-5">
@@ -48,9 +47,9 @@ export function SpotifyImportCard() {
           e.target.value = '';
         }}
       />
-      {imp.isPending ? (
+      {job.status === 'running' ? (
         <div className="flex flex-col gap-3 rounded-md border border-line bg-surface p-4">
-          <p className="truncate text-body font-semibold text-fg">{fileName}</p>
+          <p className="truncate text-body font-semibold text-fg">{job.label}</p>
           <ProgressBar label="Matching songs on YouTube Music. Large playlists can take a few minutes, please keep this page open." />
         </div>
       ) : (

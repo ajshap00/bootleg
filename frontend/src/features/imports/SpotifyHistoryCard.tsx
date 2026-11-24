@@ -6,7 +6,8 @@ import { Pressable } from '../../ui/Pressable';
 import { Sheet } from '../../ui/Sheet';
 import { cn } from '../../ui/cn';
 import { toast } from '../../ui/toast';
-import { useImportSpotifyHistory, useUndoSpotifyHistory } from './api';
+import { useUndoSpotifyHistory } from './api';
+import { dismissJob, runHistoryImport, useJobs } from './jobs';
 
 const ACCEPTED = /\.(zip|json)$/i;
 
@@ -70,35 +71,33 @@ export function SpotifyHistoryCard() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [result, setResult] = useState<SpotifyHistoryImport | null>(null);
+  const job = useJobs((s) => s.jobs.history);
+  const running = job.status === 'running';
+  const progress = job.status === 'running' ? job.progress : 0;
+  const result = job.status === 'done' ? job.result : null;
   const [confirmUndo, setConfirmUndo] = useState(false);
-  const imp = useImportSpotifyHistory(setProgress);
   const undo = useUndoSpotifyHistory();
 
   const take = (list: FileList | null | undefined) => {
-    if (!list || imp.isPending) return;
+    if (!list || running) return;
     const files = Array.from(list).filter((f) => ACCEPTED.test(f.name));
     if (files.length === 0) return setProblem('Choose the .zip from Spotify, or the .json files inside it.');
     setProblem(null);
-    setResult(null);
-    setProgress(0);
-    imp.mutate(files, { onSuccess: setResult });
+    runHistoryImport(files);
   };
 
   const runUndo = () => {
     setConfirmUndo(false);
     undo.mutate(undefined, {
       onSuccess: (r) => {
-        setResult(null);
-        imp.reset();
+        dismissJob('history');
         toast(`Removed ${count(r.removed, 'imported play')}`);
       },
       onError: (e) => toast(`Couldn't undo the import: ${e.message}`),
     });
   };
 
-  const error = problem ?? (imp.isError ? imp.error.message : null);
+  const error = problem ?? (job.status === 'error' ? job.message : job.status === 'interrupted' ? 'Interrupted by a reload. Choose the files again.' : null);
   const pct = Math.round(progress * 100);
 
   return (
@@ -130,7 +129,7 @@ export function SpotifyHistoryCard() {
           e.target.value = '';
         }}
       />
-      {imp.isPending ? (
+      {running ? (
         <div role="status" aria-live="polite" className="flex flex-col gap-2 rounded-md border border-line bg-surface p-4">
           <div
             className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"

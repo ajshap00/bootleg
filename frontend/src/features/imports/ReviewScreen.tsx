@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
 import type { SpotifyImportPreview, Track } from '../../api/types';
 import { Button } from '../../ui/Button';
 import { IconButton } from '../../ui/IconButton';
@@ -11,7 +10,6 @@ import { useImportStore } from './importStore';
 import { decisionOf, effectiveTrack, isHighConfidence, reviewCounts, sortForReview } from './reviewState';
 
 export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPreview; onBack: () => void }) {
-  const navigate = useNavigate();
   const commit = useCommitSpotify();
   const decisions = useImportStore((s) => s.decisions);
   const name = useImportStore((s) => s.name);
@@ -46,16 +44,7 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
   };
 
   const create = () => {
-    commit.mutate(
-      { name: name.trim(), tracks: accepted },
-      {
-        onSuccess: (p) => {
-          useImportStore.getState().clear();
-          toast(`Created ${p.name} with ${p.trackCount} songs`);
-          void navigate(`/playlist/${p.id}`);
-        },
-      },
-    );
+    commit.mutate({ name: name.trim(), tracks: accepted });
   };
 
   const canCreate = accepted.length > 0 && name.trim().length > 0;

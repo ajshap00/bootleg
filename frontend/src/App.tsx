@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
 import { setUnauthorizedHandler } from './api/client';
 import { queryClient } from './api/queryClient';
+import { setImportNavigator } from './features/imports/jobs';
 import { useConnectivity } from './api/connectivity';
 import { resetUserState } from './features/auth/resetUserState';
 import { AppShell } from './layout/AppShell';
@@ -135,6 +136,8 @@ useConnectivity.subscribe((s, prev) => {
   const online = s.deviceOnline && s.serverReachable;
   if (online && !(prev.deviceOnline && prev.serverReachable)) void queryClient.refetchQueries({ type: 'active' });
 });
+
+setImportNavigator((to) => void router.navigate(to));
 
 setUnauthorizedHandler(() => {
   if (window.location.pathname === '/login') return;

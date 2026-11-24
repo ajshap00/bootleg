@@ -5,6 +5,7 @@ import { stopConnect } from '../../player/connect';
 import { POSITION_KEY } from '../../player/engine';
 import { clearHistoryOutbox } from '../../player/history';
 import { usePlayerStore } from '../../player/store';
+import { clearImportState } from '../imports/jobs';
 import { useRecentSearches } from '../search/recentStore';
 import { ME_KEY } from './useMe';
 
@@ -17,6 +18,7 @@ export function resetUserState(qc: QueryClient, { keepOutbox = false }: { keepOu
   stopConnect(); // first: resetting the player must not publish to the leaving user's session
   usePlayerStore.getState().resetSession();
   useRecentSearches.getState().clear();
+  clearImportState();
   if (!keepOutbox) clearHistoryOutbox();
   try {
     localStorage.removeItem(POSITION_KEY);
