@@ -15,6 +15,15 @@ from app.auth import create_user  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _fresh_login_throttles():
+    """Every test client shares one address: failed logins never carry over between tests."""
+    from app import auth
+
+    auth.throttle.reset()
+    auth.ip_throttle.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_artist_lookups(monkeypatch):
     """Attribution never reaches YT Music in tests; tests that need lookups patch this again."""
     from app import attribution

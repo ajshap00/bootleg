@@ -736,27 +736,29 @@ async def _artist_releases(block: dict[str, Any] | None) -> tuple[list[dict[str,
     return _newest_first(_collapse_editions(_merge_releases(shown, full))), False
 
 
-async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool]:
-    """The artist page, and whether a full album/singles list failed (the page then shows only
-    the first ~10, so callers cache it briefly)."""
+async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool, bool]:
+    """The artist page, whether a full album/singles list failed (the page then shows only
+    the first ~10, so callers cache it briefly), and whether the Songs playlist call failed (top
+    songs then come from the page shelf, which has no durations)."""
     raw, is_channel = await _call("Artist lookup failed", _artist_or_channel_blocking, browse_id)
     if is_channel:
         # A plain channel has uploads, not songs/albums; search by name only when it shows none.
         page = s.ArtistPage(browse_id=browse_id, name=raw["name"], from_youtube=await _channel_uploads(raw))
-        return page, False
+        return page, False, False
     name = raw.get("name") or ""
     known = {attribution.norm(name): (name, browse_id)}
     songs_block = raw.get("songs") or {}
 
-    async def top_songs_task() -> list[s.Track]:
+    async def top_songs_task() -> tuple[list[s.Track], bool]:
         try:
             full = await _call("Artist songs failed", _artist_songs_blocking, songs_block.get("browseId"))
             song_items = [i for i in full if i.get("videoId")]
         except ExtractionError:
             song_items = []
+        failed = bool(songs_block.get("browseId")) and not song_items
         if not song_items:
             song_items = songs_block.get("results") or []
-        return [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25]
+        return [t for t in (track_from_ytm(i, is_song=True) for i in song_items) if t][:25], failed
 
     async def from_youtube_task() -> list[s.Track]:
         try:
@@ -767,7 +769,7 @@ async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool]:
         evidence = {e["id"]: flat_evidence(e) for e in entries if e.get("id")}
         return await attribution.attribute(tracks, evidence, known=known)
 
-    top_songs, from_yt_all, ((albums_items, albums_failed), (singles_items, singles_failed)) = await asyncio.gather(
+    (top_songs, songs_failed), from_yt_all, ((albums_items, albums_failed), (singles_items, singles_failed)) = await asyncio.gather(
         top_songs_task(),
         from_youtube_task(),
         asyncio.gather(_artist_releases(raw.get("albums")), _artist_releases(raw.get("singles"))),
@@ -792,7 +794,7 @@ async def artist_with_status(browse_id: str) -> tuple[s.ArtistPage, bool]:
         singles=singles,
         from_youtube=from_yt,
     )
-    return page, albums_failed or singles_failed
+    return page, albums_failed or singles_failed, songs_failed
 
 
 async def album(browse_id: str) -> s.AlbumPage:

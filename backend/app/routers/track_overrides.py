@@ -7,11 +7,15 @@ Applying them is `overrides.py`; this router only reads and writes the tables.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 import secrets
+import time
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from .. import album_suggest, custom_albums, overrides
@@ -29,6 +33,7 @@ from . import catalog
 from . import unofficial as unofficial_router
 from .playlists import MAX_COVER, _image_ext
 
+log = logging.getLogger("bootleg.track_overrides")
 router = APIRouter(prefix="/api/track-overrides", dependencies=[Depends(current_user)])
 
 _CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{20,30}")
@@ -225,6 +230,52 @@ def _drop_unused_upload(session: Session, url: str | None) -> None:
         (settings.covers_dir / name).unlink(missing_ok=True)
 
 
+UPLOAD_GRACE = 3600.0  # an upload not used by any override after this long is deleted
+REAP_EVERY = 3600.0
+
+
+def _referenced_uploads(session: Session) -> set[str]:
+    """File names of uploaded artwork that any override (or a stored track) points at."""
+    urls: set[str | None] = set(session.exec(select(TrackOverride.artwork_url)).all())
+    for row in session.exec(select(AlbumOverride)).all():
+        urls |= {row.artwork_url, row.original_artwork_url}
+    urls |= {r[0] for r in session.execute(text(
+        "SELECT json_extract(data, '$.artworkUrl') FROM tracks WHERE data LIKE :p"), {"p": f"%{art.UPLOAD_PREFIX}%"})}
+    return {name for url in urls if (name := art.uploaded_file(url))}
+
+
+def reap_uploads(now: float | None = None) -> int:
+    """Delete uploaded artwork files (`art-*` only; playlist covers are never touched) older than
+    UPLOAD_GRACE that nothing references: uploads whose edit was never saved."""
+    folder = settings.covers_dir
+    if not folder.is_dir():
+        return 0
+    now = time.time() if now is None else now
+    with Session(get_engine()) as session:
+        used = _referenced_uploads(session)
+    removed = 0
+    for path in folder.glob(f"{art.UPLOAD_NAME}*"):
+        try:
+            if path.name not in used and path.is_file() and now - path.stat().st_mtime > UPLOAD_GRACE:
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            log.warning("could not reap %s: %s", path.name, exc)
+    return removed
+
+
+async def reap_uploads_forever() -> None:
+    """`reap_uploads` now and every REAP_EVERY seconds (started by the app lifespan)."""
+    while True:
+        try:
+            removed = await run_db(reap_uploads)
+            if removed:
+                log.info("deleted %d unused artwork uploads", removed)
+        except Exception as exc:  # noqa: BLE001 - best effort; try again next round
+            log.warning("artwork upload reaper failed: %s", exc)
+        await asyncio.sleep(REAP_EVERY)
+
+
 def _album_row(album_id: str) -> AlbumOverride | None:
     with Session(get_engine()) as session:
         return session.get(AlbumOverride, album_id)
@@ -381,9 +432,12 @@ async def put_override(track_id: str, body: s.TrackOverrideBody, user: CurrentUs
                 if body.track is None:
                     raise ApiError(404, "unknown track: send it as `track`")
                 upsert_track(session, body.track)  # the original, kept for a reset
+            before = _served_album_ids(session)
             replaced = _write_fields(session, track_id, body, sent, artist_ids, artwork, user.id)
             session.commit()
-            _drop_unused_upload(session, replaced)
+            overrides.reload(session)
+            for url in [replaced, *_move_album_ids(session, before, _served_album_ids(session))]:
+                _drop_unused_upload(session, url)
             overrides.reload(session)
             return _out(session, track_id)
 
@@ -411,7 +465,7 @@ async def bulk_update(body: s.TrackOverrideBulkBody, user: CurrentUser) -> list[
             replaced = {_write_fields(session, i, body, sent, artist_ids, artwork, user.id) for i in ids}
             session.commit()
             overrides.reload(session)
-            _move_album_ids(session, before, _served_album_ids(session))
+            replaced |= set(_move_album_ids(session, before, _served_album_ids(session)))
             for url in replaced:
                 _drop_unused_upload(session, url)
             overrides.reload(session)
@@ -426,9 +480,11 @@ def _served_album_ids(session: Session) -> dict[str, str]:
     return {t.id: g.id for g in groups for t in g.tracks}
 
 
-def _move_album_ids(session: Session, before: dict[str, str], after: dict[str, str]) -> None:
+def _move_album_ids(session: Session, before: dict[str, str], after: dict[str, str]) -> list[str | None]:
     """A custom album whose songs all moved to one new custom id takes its artwork override and
-    saved-album entries along."""
+    saved-album entries along (an artwork override the new id already has wins). Returns the
+    artwork URLs of dropped album overrides, for upload cleanup."""
+    dropped: list[str | None] = []
     members: dict[str, set[str]] = {}
     for tid, aid in before.items():
         members.setdefault(aid, set()).add(tid)
@@ -440,10 +496,13 @@ def _move_album_ids(session: Session, before: dict[str, str], after: dict[str, s
         target = new.pop()
         assert target is not None
         row = session.get(AlbumOverride, old)
-        if row is not None and session.get(AlbumOverride, target) is None:
-            session.add(AlbumOverride(album_id=target, artwork_url=row.artwork_url,
-                                      original_artwork_url=row.original_artwork_url,
-                                      updated_by=row.updated_by, updated_at=row.updated_at))
+        if row is not None:
+            if session.get(AlbumOverride, target) is None:
+                session.add(AlbumOverride(album_id=target, artwork_url=row.artwork_url,
+                                          original_artwork_url=row.original_artwork_url,
+                                          updated_by=row.updated_by, updated_at=row.updated_at))
+            else:
+                dropped.append(row.artwork_url)
             session.delete(row)
         page = custom_albums.find(session, target)
         for saved in session.exec(select(SavedAlbum).where(SavedAlbum.browse_id == old)).all():
@@ -454,6 +513,7 @@ def _move_album_ids(session: Session, before: dict[str, str], after: dict[str, s
                 session.add(SavedAlbum(user_id=saved.user_id, browse_id=target, data=data.model_dump_json(by_alias=True),
                                        created_at=saved.created_at))
     session.commit()
+    return dropped
 
 
 @router.delete("/{track_id:path}", response_model=s.TrackOverride)

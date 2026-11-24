@@ -117,8 +117,15 @@ class Identity:
     song_track: dict[str, str]  # song key -> the track id that represents (and plays) it
 
 
+def key_of(text: str | None) -> str:
+    """`norm`, or the casefolded text when norm leaves nothing: non-Latin and punctuation-only
+    names ("ラブ", "$$$") would otherwise all share the key "" and merge."""
+    return norm(text) or " ".join((text or "").casefold().split())
+
+
 def song_title(title: str) -> str:
-    return norm(_FEAT_RE.sub("", title or "")) or norm(title)
+    bare = _FEAT_RE.sub("", title or "")
+    return norm(bare) or norm(title) or key_of(bare) or key_of(title)
 
 
 def _art_rank(m: Meta) -> int:
@@ -139,8 +146,9 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
     ids_by_name: defaultdict[str, Counter[str]] = defaultdict(Counter)
     for m in metas:
         if m.artist_id:
-            ids_by_name[norm(primary[m.id])][m.artist_id] += w[m.id]
-    unknown = {primary[m.id] for m in metas if norm(primary[m.id]) not in ids_by_name and norm(primary[m.id])}
+            ids_by_name[key_of(primary[m.id])][m.artist_id] += w[m.id]
+    # resolve_names keys by plain norm: names it leaves empty cannot be resolved.
+    unknown = {primary[m.id] for m in metas if key_of(primary[m.id]) not in ids_by_name and norm(primary[m.id])}
     resolved = resolve(sorted(unknown)) if unknown else {}
 
     artist_of: dict[str, str] = {}
@@ -149,7 +157,7 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
     art: dict[str, tuple[int, int, str]] = {}  # key -> (rank, -weight, url)
     for m in metas:
         name = primary[m.id]
-        known = ids_by_name.get(norm(name))
+        known = ids_by_name.get(key_of(name))
         artist_id = known.most_common(1)[0][0] if known else None
         if artist_id is None and norm(name) and (match := resolved.get(norm(name))):
             artist_id = match[1]
@@ -173,7 +181,7 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
     album_ids: defaultdict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for m in metas:
         if m.album_id and m.album:
-            album_ids[(norm(strip_edition(m.album)), artist_of[m.id])][m.album_id] += w[m.id]
+            album_ids[(key_of(strip_edition(m.album)), artist_of[m.id])][m.album_id] += w[m.id]
     album_of: dict[str, str] = {}
     album_titles: defaultdict[str, Counter[str]] = defaultdict(Counter)
     album_artists: defaultdict[str, Counter[str]] = defaultdict(Counter)
@@ -181,13 +189,13 @@ def build_identity(metas: Iterable[Meta], weights: Mapping[str, int], resolve: R
     for m in metas:
         if not m.album and not m.album_id:
             continue
-        name_key = (norm(strip_edition(m.album)), artist_of[m.id])
+        name_key = (key_of(strip_edition(m.album)), artist_of[m.id])
         if m.album_id:
             key = m.album_id
         elif name_key in album_ids:
             key = album_ids[name_key].most_common(1)[0][0]
         elif name_key[0]:
-            key = f"name:{name_key[0]}|{norm(primary[m.id])}"
+            key = f"name:{name_key[0]}|{key_of(primary[m.id])}"
         else:
             continue
         album_of[m.id] = key

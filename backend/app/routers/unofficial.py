@@ -11,6 +11,7 @@ from .. import musicbrainz as mb
 from .. import schemas as s
 from .. import unofficial
 from ..auth import current_user
+from ..cache import BoundedDict
 from ..errors import ApiError, not_found
 from ..overrides import apply_overrides
 from .catalog import artist_page
@@ -18,7 +19,7 @@ from .catalog import artist_page
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 _GENIUS_ID = re.compile(r"genius:\d{1,12}")  # a Genius project (no MusicBrainz group)
 # The last list served per artist page: album suggestions read it and never trigger the lookups.
-listed: dict[str, list[s.UnofficialRelease]] = {}
+listed: BoundedDict[str, list[s.UnofficialRelease]] = BoundedDict(256)
 
 
 @router.get("/artist/{browse_id}/unofficial", response_model=list[s.UnofficialRelease])

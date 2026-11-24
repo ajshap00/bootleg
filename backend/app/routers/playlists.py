@@ -11,6 +11,7 @@ from .. import attribution
 from .. import schemas as s
 from ..auth import CurrentUser, DbSession, current_user
 from ..config import settings
+from ..db import run_db
 from ..errors import ApiError, not_found
 from ..models import Playlist, PlaylistEntry, ShareRow, utcnow
 from ..tracks_repo import playlist_full, playlist_summary, upsert_track
@@ -85,15 +86,20 @@ def list_playlists(user: CurrentUser, session: DbSession) -> list[s.PlaylistSumm
 
 @router.post("", response_model=s.Playlist)
 async def create_playlist(body: CreateBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+    user_id = user.id
     body.tracks = await attribution.attribute(body.tracks)  # before any write: the cache uses its own connection
-    pl = Playlist(user_id=user.id, name=body.name.strip() or "Untitled")  # type: ignore[arg-type]
-    session.add(pl)
-    session.flush()
-    if body.tracks:
-        insert_tracks(session, pl, body.tracks, None)
-    session.commit()
-    session.refresh(pl)
-    return playlist_full(session, pl)
+
+    def write() -> s.Playlist:
+        pl = Playlist(user_id=user_id, name=body.name.strip() or "Untitled")  # type: ignore[arg-type]
+        session.add(pl)
+        session.flush()
+        if body.tracks:
+            insert_tracks(session, pl, body.tracks, None)
+        session.commit()
+        session.refresh(pl)
+        return playlist_full(session, pl)
+
+    return await run_db(write)
 
 
 @router.get("/{playlist_id}", response_model=s.Playlist)
@@ -129,12 +135,17 @@ def delete_playlist(playlist_id: int, user: CurrentUser, session: DbSession) -> 
 
 @router.post("/{playlist_id}/tracks", response_model=s.Playlist)
 async def add_tracks(playlist_id: int, body: AddTracksBody, user: CurrentUser, session: DbSession) -> s.Playlist:
+    user_id = user.id
     body.tracks = await attribution.attribute(body.tracks)  # cache-only, like history and likes
-    pl = _own(session, user.id, playlist_id)
-    insert_tracks(session, pl, body.tracks, body.position)
-    session.commit()
-    session.refresh(pl)
-    return playlist_full(session, pl)
+
+    def write() -> s.Playlist:
+        pl = _own(session, user_id, playlist_id)
+        insert_tracks(session, pl, body.tracks, body.position)
+        session.commit()
+        session.refresh(pl)
+        return playlist_full(session, pl)
+
+    return await run_db(write)
 
 
 @router.delete("/{playlist_id}/tracks/{entry_id}", response_model=s.Playlist)
@@ -188,23 +199,37 @@ def _image_ext(head: bytes) -> str | None:
 async def upload_cover(
     playlist_id: int, user: CurrentUser, session: DbSession, file: UploadFile = File(...)
 ) -> s.Playlist:
-    pl = _own(session, user.id, playlist_id)
+    user_id = user.id
+    await run_db(_own, session, user_id, playlist_id)  # 404 before reading the upload
     data = await file.read(MAX_COVER + 1)
     if len(data) > MAX_COVER:
         raise ApiError(413, "cover must be 5 MB or smaller")
     ext = _image_ext(data[:12])
     if ext is None:
         raise ApiError(415, "cover must be a jpg, png or webp image")
-    settings.covers_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{playlist_id}-{secrets.token_hex(6)}.{ext}"
-    (settings.covers_dir / name).write_bytes(data)
-    _remove_cover_file(pl)
-    pl.cover_file = name
-    pl.updated_at = utcnow()
-    session.add(pl)
-    session.commit()
-    session.refresh(pl)
-    return playlist_full(session, pl)
+
+    def write() -> s.Playlist:
+        pl = _own(session, user_id, playlist_id)
+        settings.covers_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{playlist_id}-{secrets.token_hex(6)}.{ext}"
+        path = settings.covers_dir / name
+        old = pl.cover_file
+        pl.cover_file = name
+        pl.updated_at = utcnow()
+        session.add(pl)
+        try:
+            path.write_bytes(data)
+            session.commit()
+        except BaseException:
+            session.rollback()
+            path.unlink(missing_ok=True)  # the row never pointed at it
+            raise
+        if old:  # only once the new cover is committed
+            (settings.covers_dir / old).unlink(missing_ok=True)
+        session.refresh(pl)
+        return playlist_full(session, pl)
+
+    return await run_db(write)
 
 
 @router.delete("/{playlist_id}/cover", response_model=s.Playlist)

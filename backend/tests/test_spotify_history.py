@@ -311,7 +311,7 @@ def test_performance_100k_rows(login, client):
     assert took < 1, took
 
 
-def test_non_latin_names_get_distinct_ids_and_no_lookup(login, client, monkeypatch):
+def test_non_latin_names_get_distinct_ids_and_their_own_lookups(login, client, monkeypatch):
     login()
     monkeypatch.setattr(sh, "schedule_credits", lambda: None)
     rows = [short("First Love", "宇多田ヒカル"), short("Кукушка", "Кино", at=NOW - timedelta(hours=2))]
@@ -321,12 +321,17 @@ def test_non_latin_names_get_distinct_ids_and_no_lookup(login, client, monkeypat
 
     async def search(name):
         looked.append(name)
-        return [s.ArtistSummary(browse_id="UCwrong", name="")]
+        # A result whose name norm() also empties must not match a different non-Latin name.
+        return [s.ArtistSummary(browse_id="UCwrong", name="ВИА Гра"), s.ArtistSummary(browse_id="UCkino", name="КИНО")]
 
     monkeypatch.setattr(attribution, "_search_artists", search)
-    assert asyncio.run(sh.credit_artists(pause=0)) == 0 and looked == []
+    assert asyncio.run(sh.credit_artists(pause=0)) == 1
+    assert sorted(looked) == ["Кино", "宇多田ヒカル"]  # one lookup each: keys do not collide
     top = client.get("/api/stats/overview?days=0").json()["artists"]
     assert sorted(a["name"] for a in top) == ["Кино", "宇多田ヒカル"]
+    kino = next(a for a in top if a["name"] == "Кино")
+    assert kino["artistId"] == "UCkino"
+    assert sh._cache_key("Кино") != sh._cache_key("宇多田ヒカル")
 
 
 def test_estimate_duration_ignores_overshooting_plays():

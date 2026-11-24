@@ -26,9 +26,9 @@ from ..auth import CurrentUser, DbSession, current_user
 from ..db import get_engine, run_db
 from ..errors import ApiError
 from ..external_cache import read_cache, write_cache
-from ..models import Playlist, TrackRow
+from ..models import Playlist
 from ..overrides import apply_overrides
-from ..tracks_repo import playlist_full
+from ..tracks_repo import load_tracks, playlist_full
 from .playlists import insert_tracks
 
 router = APIRouter(prefix="/api/import", dependencies=[Depends(current_user)])
@@ -209,6 +209,7 @@ async def resolve_item(item: yt.ImportItem) -> tuple[str, s.Track | None]:
 
 @router.post("/youtube", response_model=s.YoutubeImport)
 async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -> s.YoutubeImport:
+    user_id = user.id
     pid = playlist_id_from_url(body.url)
     if not pid:
         raise ApiError(400, "that does not look like a YouTube or YouTube Music playlist URL")
@@ -238,7 +239,7 @@ async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -
             report.missing_titles.append(f"{item.artist} - {item.title}" if item.artist and not item.loose_artist else item.title)
     if not tracks:
         raise ApiError(404, "none of the playlist's videos are available")
-    playlist = _create(session, user.id, title, tracks)
+    playlist = await run_db(_create, session, user_id, title, tracks)
     return s.YoutubeImport(**playlist.model_dump(), report=report)
 
 
@@ -305,9 +306,9 @@ def _row_from_catalog(meta: dict) -> sm.CsvRow:  # noqa: ANN001 - a catalog_merg
 
 
 def _imported_track(track_id: str) -> s.Track | None:
+    """The stored track with its override applied: a corrected title/artist is what gets searched."""
     with Session(get_engine()) as session:
-        row = session.get(TrackRow, track_id)
-        return s.Track.model_validate_json(row.data) if row else None
+        return load_tracks(session, [track_id]).get(track_id)
 
 
 async def resolve_source(track_id: str) -> sm.CsvRow | None:

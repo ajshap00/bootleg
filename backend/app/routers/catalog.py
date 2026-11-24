@@ -9,6 +9,7 @@ from typing import TypeVar
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlmodel import Session
+from ytmusicapi.exceptions import YTMusicUserError
 
 from .. import catalog_merge as cm
 from .. import custom_albums
@@ -21,7 +22,7 @@ from .. import spotify_search as ss
 from .. import unreleased as unreleased_mod
 from .. import youtube_service as yt
 from ..auth import current_user
-from ..cache import TTLCache
+from ..cache import BoundedDict, TTLCache
 from ..db import get_engine, run_db
 from ..errors import ApiError, not_found
 from ..tracks_repo import load_tracks
@@ -41,7 +42,7 @@ unreleased_cache: TTLCache[s.UnreleasedResults] = TTLCache(TEN_MIN)
 album_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 # The last artist page served per id, kept past the cache TTL: Edit Details suggestions read the
 # artist's releases from it and never trigger a YT call.
-last_artist_pages: dict[str, s.ArtistPage] = {}
+last_artist_pages: BoundedDict[str, s.ArtistPage] = BoundedDict(256)
 playlist_cache: TTLCache[s.AlbumPage] = TTLCache(TEN_MIN)
 lyrics_cache: TTLCache[s.Lyrics | bool] = TTLCache(3600)
 LYRICS_MISS_TTL = 600  # a miss may be a provider hiccup, so retry sooner
@@ -171,13 +172,15 @@ async def artist_page(browse_id: str) -> s.ArtistPage:
     finish in time, is retried soon."""
     cached = artist_cache.get(browse_id)
     if cached is None:
-        cached, degraded = await yt.artist_with_status(browse_id)
+        cached, degraded, songs_failed = await yt.artist_with_status(browse_id)
         # A channel page has no releases; a failed YT grid would make every hidden album look missing.
         if not degraded and (cached.albums or cached.singles):
             done, merged = await _within(ARTIST_CATALOG_WAIT, _task(_with_catalog_albums(cached)))
             cached = merged or cached
             degraded = not done
-        artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded else None)
+        # The Songs playlist call failed: the page shelf (no durations) stood in. Retry soon rather
+        # than serve 0:00 top songs for 10 minutes; the catalog merge above is unaffected.
+        artist_cache.set(browse_id, cached, DEGRADED_TTL if degraded or songs_failed else None)
         if cached.albums or cached.singles or browse_id not in last_artist_pages:
             last_artist_pages[browse_id] = cached
     return cached
@@ -275,9 +278,25 @@ async def _album(browse_id: str) -> s.AlbumPage:
             raise not_found("album")
         album_cache.set(browse_id, page)
         return page
-    page, complete = await _album_with_catalog(browse_id)
+    try:
+        page, complete = await _album_with_catalog(browse_id)
+    except yt.ExtractionError as exc:
+        if _no_such_album(exc):
+            raise not_found("album") from exc
+        raise
     album_cache.set(browse_id, page, None if complete else DEGRADED_TTL)
     return page
+
+
+def _no_such_album(exc: yt.ExtractionError) -> bool:
+    """YT Music has no album with that id (not a failed call): ytmusicapi rejects the id itself
+    (YTMusicUserError), or the browse answer has no `contents` at all and its parser fails on that
+    first key. A layout change fails deeper in the path and stays an upstream error (502)."""
+    cause = exc.__cause__
+    if isinstance(cause, YTMusicUserError):
+        return True
+    detail = str(cause.args[0]) if isinstance(cause, KeyError) and cause.args else ""
+    return detail.startswith("Unable to find 'contents' using path ['contents',")
 
 
 async def _album_with_catalog(browse_id: str) -> tuple[s.AlbumPage, bool]:

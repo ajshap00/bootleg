@@ -21,6 +21,7 @@ from . import schemas as s
 from . import soundcloud_service as sc
 from . import spotify_match as sm
 from . import youtube_service
+from .cache import BoundedDict
 from .db import get_engine, run_db
 from .external_cache import delete_cache, read_cache, write_cache
 from .models import TrackRow
@@ -42,7 +43,7 @@ _MISS_KEY = "stand-in-miss:"
 _VERSION_LABELS = {"live", "remix", "sped_up", "slowed", "fan_made"}
 
 # original id -> (stand-in row, or None for "none found"; valid until). Loop-only.
-_known: dict[str, tuple[dict[str, Any] | None, float]] = {}
+_known: BoundedDict[str, tuple[dict[str, Any] | None, float]] = BoundedDict(4096)
 _inflight: dict[str, asyncio.Future[dict[str, Any] | None]] = {}
 
 

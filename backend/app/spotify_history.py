@@ -17,6 +17,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import zipfile
 from collections import Counter
 from collections.abc import Iterable, Iterator
@@ -42,6 +43,11 @@ log = logging.getLogger("bootleg.spotify_history")
 MIN_MS = 30_000  # Spotify's own threshold for counting a stream
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # all uploaded files together (full exports carry video history too)
 MAX_JSON = 1024 * 1024 * 1024  # history JSON read, uploads and zip entries together
+# One history file, held in memory and parsed (json.loads needs several times its size). Spotify
+# splits exports into files of roughly 10-15 MB, so this is far above any real file.
+MAX_FILE = 150 * 1024 * 1024
+MAX_TEXT = 1000  # a title, artist or album name is cut to this (Track's limit)
+_import_lock = threading.Lock()  # one import at a time: each holds a parsed export in memory
 MAX_ZIP_ENTRIES = 5000
 EXTENDED, SHORT = "spotify_import", "spotify_import_short"
 MARKERS = (EXTENDED, SHORT)
@@ -75,9 +81,16 @@ class Parsed:
 # ---------------------------------------------------------------- reading uploads
 
 
-def _read_capped(f: IO[bytes], budget: list[int]) -> bytes:
-    data = f.read(budget[0] + 1)
-    if len(data) > budget[0]:
+def _too_big(name: str) -> ApiError:
+    return ApiError(413, f"{name} is too large: each history file must be {MAX_FILE // (1024 * 1024)} MB or less")
+
+
+def _read_capped(f: IO[bytes], budget: list[int], name: str) -> bytes:
+    cap = min(budget[0], MAX_FILE)
+    data = f.read(cap + 1)
+    if len(data) > cap:
+        if cap == MAX_FILE:
+            raise _too_big(name)
         raise ApiError(413, f"history files must total {MAX_JSON // (1024 * 1024)} MB or less")
     budget[0] -= len(data)
     return data
@@ -106,16 +119,18 @@ def history_blobs(files: Iterable[tuple[str, IO[bytes]]]) -> Iterator[tuple[str,
                     base = PurePosixPath(info.filename).name
                     if info.is_dir() or not _HISTORY_NAME.match(base):
                         continue
+                    if info.file_size > MAX_FILE:
+                        raise _too_big(base)
                     if info.file_size > budget[0]:
                         raise ApiError(413, f"history files must total {MAX_JSON // (1024 * 1024)} MB or less")
                     try:
                         with zf.open(info) as member:
-                            data = _read_capped(member, budget)
+                            data = _read_capped(member, budget, base)
                     except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, NotImplementedError) as exc:
                         raise ApiError(400, f"{name}: cannot read {base} (damaged or encrypted zip)") from exc
                     yield base, data
         else:
-            yield name, _read_capped(f, budget)
+            yield name, _read_capped(f, budget, name)
 
 
 # ---------------------------------------------------------------- parsing
@@ -165,9 +180,9 @@ def parse_rows(rows: Any, into: Parsed) -> None:
             if not isinstance(ms, (int, float)) or ms < MIN_MS:
                 into.short += 1
                 continue
-            title, artist = title.strip(), artist.strip()
+            title, artist = title.strip()[:MAX_TEXT], artist.strip()[:MAX_TEXT]
             into.plays.append(Play(when, _track_id(uri, artist, title), title, artist,
-                                   album.strip() if isinstance(album, str) and album.strip() else None,
+                                   album.strip()[:MAX_TEXT] if isinstance(album, str) and album.strip() else None,
                                    round(ms / 1000, 3), marker))
         except (KeyError, ValueError, TypeError, AttributeError):
             into.other += 1
@@ -244,11 +259,6 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
         if ext:
             lo, hi = min(ext), max(ext)
             span = (min(lo, span[0]), max(hi, span[1])) if span else (lo, hi)
-            session.execute(delete(HistoryRow).where(
-                HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
-                HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],
-            ))
-            session.commit()
         if span:
             keep = [p for p in unique if p.marker == EXTENDED or not span[0] <= p.played_at <= span[1]]
             duplicates += len(unique) - len(keep)
@@ -286,6 +296,13 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
             session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
             session.commit()
         imported = _count(session, user_id) - before
+        if ext:
+            # Only now that the Extended plays are stored: a failed import keeps the old plays.
+            session.execute(delete(HistoryRow).where(
+                HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
+                HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],  # type: ignore[index]
+            ))
+            session.commit()
     duplicates += len(unique) - imported
 
     times = [p.played_at for p in plays]
@@ -298,11 +315,16 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
 
 
 def import_files(user_id: int, files: list[tuple[str, IO[bytes]]]) -> s.SpotifyHistoryImport:
-    parsed = parse_blobs(history_blobs(files))
-    if not parsed.plays and not parsed.short:
-        raise ApiError(400, "no Spotify streaming history found: upload the Streaming_History_Audio_*.json "
-                            "or StreamingHistory_music_*.json files, or the export's zip")
-    return store(user_id, parsed)
+    if not _import_lock.acquire(blocking=False):
+        raise ApiError(409, "another Spotify history import is running: try again when it has finished")
+    try:
+        parsed = parse_blobs(history_blobs(files))
+        if not parsed.plays and not parsed.short:
+            raise ApiError(400, "no Spotify streaming history found: upload the Streaming_History_Audio_*.json "
+                                "or StreamingHistory_music_*.json files, or the export's zip")
+        return store(user_id, parsed)
+    finally:
+        _import_lock.release()
 
 
 def undo(user_id: int) -> int:
@@ -358,7 +380,7 @@ def _credit(artist: str, match: attribution.Match) -> int:
 
 
 def _cache_key(name: str) -> str:
-    return f"attr:artist:{norm(name)}"
+    return f"attr:artist:{_key(name)}"
 
 
 def _cache_rows(keys: list[str]) -> dict[str, tuple[dict[str, Any], datetime]]:
@@ -393,9 +415,11 @@ def _pick(name: str, results: list[s.ArtistSummary]) -> s.ArtistSummary | None:
     """The result that is this artist: exact normalized name, else the same name with or without a
     leading "The" (Spotify "The Jackson 5", YT Music "Jackson 5"). Only names in this one result list
     count; a joint credit ("50 Cent, DJ Whoo Kid") is never split, since "Oh, My." is not "Oh"."""
-    key, bare = norm(name), norm(_THE_RE.sub("", name))
-    return (next((a for a in results if norm(a.name) == key), None)
-            or next((a for a in results if norm(_THE_RE.sub("", a.name)) == bare), None))
+    key, bare = _key(name), _key(_THE_RE.sub("", name))
+    if not key:
+        return None
+    return (next((a for a in results if _key(a.name) == key), None)
+            or next((a for a in results if bare and _key(_THE_RE.sub("", a.name)) == bare), None))
 
 
 async def _lookup(name: str, tries: int) -> attribution.Match | None:
@@ -430,7 +454,9 @@ async def credit_pass(pause: float | None = None, max_lookups: int | None = None
         out.next_due = min(out.next_due or when, when)
 
     try:
-        names = [n for n in await run_db(_uncredited_artists) if len(norm(n)) >= 2]  # shorter keys collide
+        # One-character Latin keys collide ("A$" and "A!"); a name norm() empties (non-Latin scripts)
+        # keys on its casefolded text instead.
+        names = [n for n in await run_db(_uncredited_artists) if len(norm(n)) >= 2 or (not norm(n) and _key(n))]
         rows = await run_db(_cache_rows, sorted({_cache_key(n) for n in names}))
         for name in names:
             key = _cache_key(name)

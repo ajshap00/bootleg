@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, TypeVar
 
 import anyio.to_thread
 from anyio import CapacityLimiter
-from sqlalchemy import event
+from sqlalchemy import delete, event
 from sqlalchemy.engine import Engine
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, col, create_engine
 
 from .config import settings
 
@@ -59,6 +61,35 @@ def init_db() -> None:
 
     SQLModel.metadata.create_all(get_engine())
     migrate(get_engine())
+    prune_external_cache(get_engine())
+
+
+# ExternalCache rows past their reader's TTL that nothing else ever deletes, by key prefix. Only
+# prefixes whose TTL is fixed belong here (stream.py reads `stream-url:` rows for at most 1 day).
+_EXPIRED_ROWS = {"stream-url:": timedelta(days=1)}
+log = logging.getLogger("bootleg.db")
+
+
+def prune_external_cache(engine: Engine) -> int:
+    """Delete expired cache rows (startup). Idempotent; a failure is logged, never fatal."""
+    from .models import ExternalCache
+
+    removed = 0
+    now = datetime.now(timezone.utc)
+    try:
+        with Session(engine) as session:
+            for prefix, ttl in _EXPIRED_ROWS.items():
+                # A key range (prefix .. prefix with its last char bumped) walks the primary key index.
+                end = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+                result = session.exec(delete(ExternalCache).where(  # type: ignore[call-overload]
+                    col(ExternalCache.key) >= prefix, col(ExternalCache.key) < end,
+                    col(ExternalCache.fetched_at) < now - ttl))
+                removed += result.rowcount or 0
+            session.commit()
+    except Exception:  # noqa: BLE001 - a busy database must not stop the server starting
+        log.warning("external cache cleanup failed", exc_info=True)
+        return 0
+    return removed
 
 
 # Columns added after the first release: create_all never alters an existing table.

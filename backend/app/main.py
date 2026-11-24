@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import attribution, auth, explicit_backfill, genres, overrides, spotify_history, stream
 from .connect import ConnectHub, install_shutdown_hook
@@ -45,6 +45,59 @@ class SelectiveGZip:
             await self.gzip(scope, receive, send)
 
 
+MAX_BODY = 25 * 1024 * 1024
+MAX_PATH = 4096  # longer request paths are refused with 414
+# Track ids in these paths are stored as sent: same bound as Track.id.
+ID_PATHS = ("/api/resume/", "/api/library/likes/")
+MAX_PATH_ID = 200
+# Routes with their own body limit. The Spotify history import takes a whole privacy export
+# (its route and spotify_history cap it); Connect messages are small.
+BODY_LIMITS: tuple[tuple[str, int], ...] = (
+    ("/api/import/spotify-history", spotify_history.MAX_UPLOAD + 1024 * 1024),
+    ("/api/connect/", 512 * 1024),
+)
+
+
+def body_limit(path: str) -> int:
+    return next((limit for prefix, limit in BODY_LIMITS if path.startswith(prefix)), MAX_BODY)
+
+
+class BodyLimit:
+    """Refuses request bodies over `body_limit(path)` with 413: up front from Content-Length, and
+    while the body streams in (chunked uploads declare no length). Also refuses huge paths (414)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
+        if len(path) > MAX_PATH or any(
+            path.startswith(p) and len(path) - len(p) > MAX_PATH_ID for p in ID_PATHS
+        ):
+            await _error(414, "uri_too_long", "request path too long")(scope, receive, send)
+            return
+        limit = body_limit(path)
+        declared = next((v for k, v in scope["headers"] if k == b"content-length"), None)
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
+            await _error(413, "payload_too_large", "request body too large")(scope, receive, send)
+            return
+        seen = 0
+
+        async def capped() -> Message:
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:
+                    raise ApiError(413, "request body too large")
+            return message
+
+        await self.app(scope, capped, send)
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": code, "message": message}, status_code=status)
 
@@ -66,11 +119,13 @@ async def lifespan(app: FastAPI):
     spotify_history.schedule_credits(spotify_history.LOOKUP_DELAY)
     # Tracks saved before the explicit flag existed read back as not explicit; low priority.
     explicit = asyncio.create_task(explicit_backfill.backfill())
+    reaper = asyncio.create_task(track_overrides.reap_uploads_forever())  # unsaved artwork uploads
     try:
         yield
     finally:
         backfill.cancel()
         explicit.cancel()
+        reaper.cancel()
         spotify_history.cancel_credits()
         genres.cancel()
         await app.state.http.aclose()
@@ -117,6 +172,7 @@ def create_app() -> FastAPI:
     app.state.connect = ConnectHub()
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
+    app.add_middleware(BodyLimit)  # outermost: refuses before anything reads the body
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, home.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
               track_overrides.router,

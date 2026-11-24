@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from urllib.parse import quote
 
 import httpx
-from sqlmodel import Session
 
 from . import attribution
 from . import genius
@@ -17,7 +16,8 @@ from . import soundcloud_service as sc
 from . import unofficial_match as um
 from . import wikipedia
 from . import youtube_service as yt
-from .db import get_engine, run_db
+from .db import run_db
+from .overrides import album_key
 from .routers import mixtape
 
 log = logging.getLogger("bootleg.unofficial")
@@ -80,11 +80,17 @@ async def list_releases(
 STREAMING_CHECK_SECONDS = 6.0
 
 
+def _key(text: str) -> str:
+    """`norm`, or the casefolded text when norm leaves nothing (non-Latin, punctuation-only names),
+    so two such names never share one cache entry."""
+    return um.norm(text) or album_key(text)
+
+
 async def _on_streaming(artist: str, titles: list[str]) -> set[str]:
     """Titles a YT Music album search finds as the artist's album. Answers cached 7 days; a failed
     or slow search keeps the title (resolving it still finds the album) and is not cached."""
     async def one(title: str) -> bool:
-        key = f"unofficial:streaming:v1:{um.norm(artist)}:{um.norm(title)}"
+        key = f"unofficial:streaming:v1:{_key(artist)}:{_key(title)}"
         if (hit := await run_db(mb.read_cache, key)) is not None:
             return bool(hit["v"])
         try:
@@ -230,8 +236,7 @@ async def _set_tracks(raw: dict, flaky: _Transient) -> list[s.Track]:
 
 async def _has_tracklist(video_id: str, flaky: _Transient) -> bool:
     try:
-        with Session(get_engine()) as session:
-            return bool((await mixtape.build(session, video_id)).entries)
+        return bool((await mixtape.build(video_id)).entries)
     except yt.ExtractionError as exc:
         log.warning("mixtape detection failed for %s: %s", video_id, exc)
         flaky.hit = True

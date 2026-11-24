@@ -22,6 +22,7 @@ from . import schemas as s
 from . import spotify_match as sm
 from . import youtube_service as yt
 from .attribution import Evidence
+from .cache import BoundedDict
 from .db import run_db
 from .external_cache import read_cache, write_cache
 from .titles import _RX_AI, _RX_FAN
@@ -283,8 +284,9 @@ async def _candidates(name: str, box: float = SEARCH_SECONDS) -> tuple[list[s.Tr
 
 # ---------------------------------------------------------------- released songs (cached 7 days)
 
-_released_jobs: dict[str, asyncio.Task[set[str]]] = {}
-_released_mem: dict[str, tuple[float, set[str]]] = {}  # also partial sets, so failures are not refetched at once
+_released_jobs: dict[str, asyncio.Task[tuple[set[str], bool]]] = {}
+# browse id -> (valid until, keys, complete); also partial sets, so failures are not refetched at once
+_released_mem: BoundedDict[str, tuple[float, set[str], bool]] = BoundedDict(512)
 
 
 def _released_key(browse_id: str) -> str:
@@ -338,12 +340,12 @@ async def _collect_released(browse_id: str, raw: dict[str, Any], name: str) -> t
     return {k for t in titles for k in _keys(t, name)}, failures <= max(1, len(ids) // 4)
 
 
-async def _build_released(browse_id: str, raw: dict[str, Any], name: str) -> set[str]:
+async def _build_released(browse_id: str, raw: dict[str, Any], name: str) -> tuple[set[str], bool]:
     keys, complete = await _collect_released(browse_id, raw, name)
-    _released_mem[browse_id] = (time.monotonic() + RESULT_TTL, keys)
+    _released_mem[browse_id] = (time.monotonic() + RESULT_TTL, keys, complete)
     if keys and complete:  # a partial set would let re-uploads through for 7 days
         await run_db(write_cache, _released_key(browse_id), {"v": sorted(keys)})
-    return keys
+    return keys, complete
 
 
 async def released_titles(browse_id: str, raw: dict[str, Any], name: str, wait: float) -> tuple[set[str], bool]:
@@ -354,7 +356,7 @@ async def released_titles(browse_id: str, raw: dict[str, Any], name: str, wait: 
         return set(hit["v"]), True
     mem = _released_mem.get(browse_id)
     if mem and mem[0] > time.monotonic():
-        return mem[1], True
+        return mem[1], mem[2]
     job = _released_jobs.get(browse_id)
     if job is None:
         job = asyncio.create_task(_build_released(browse_id, raw, name))
@@ -365,7 +367,7 @@ async def released_titles(browse_id: str, raw: dict[str, Any], name: str, wait: 
     if wait:
         await asyncio.wait([job], timeout=wait)
     if job.done() and not job.cancelled() and job.exception() is None:
-        return job.result(), True
+        return job.result()
     shown = [i.get("title") or "" for i in (raw.get("songs") or {}).get("results") or []]
     shown += [i.get("title") or "" for i in (raw.get("singles") or {}).get("results") or []]
     return {k for t in shown for k in _keys(t, name)}, False
@@ -373,7 +375,7 @@ async def released_titles(browse_id: str, raw: dict[str, Any], name: str, wait: 
 
 # ---------------------------------------------------------------- endpoint
 
-_raw_cache: dict[str, tuple[float, tuple[dict[str, Any], bool]]] = {}
+_raw_cache: BoundedDict[str, tuple[float, tuple[dict[str, Any], bool]]] = BoundedDict(256)
 _inflight: dict[str, asyncio.Task[tuple[list[s.Track], bool]]] = {}
 
 

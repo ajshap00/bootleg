@@ -92,7 +92,9 @@ def for_artist(session: Session, browse_id: str, real_titles: list[str]) -> list
 def same_release(custom: str, real: str) -> bool:
     """A custom album name that only repeats a real release ("Tha Carter V (Deluxe)"), not one
     that extends it ("Tha Carter V Leaks")."""
-    return cm.norm(cm.strip_edition(custom)) == cm.norm(cm.strip_edition(real))
+    a, b = cm.strip_edition(custom), cm.strip_edition(real)
+    # Non-Latin or punctuation-only names normalize to "": compare them casefolded instead.
+    return (cm.norm(a) or overrides.album_key(a)) == (cm.norm(b) or overrides.album_key(b))
 
 
 def page_session(album_id: str) -> s.AlbumPage | None:

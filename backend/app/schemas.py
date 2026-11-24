@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_serializer
 from pydantic.alias_generators import to_camel
 
 # spotify (imported history or catalog tracks) and itunes (Apple catalog tracks) are not playable:
@@ -27,22 +27,48 @@ def proxy_url(url: str | None) -> str | None:
     return f"/api/img?u={quote(url, safe='')}"
 
 
+MAX_ARTWORK_URL = 2000  # a plain external URL; its proxied form is up to 3x longer
+
+
+def served_artwork(url: str | None) -> str | None:
+    """A track's artwork as browsers may load it: same-origin paths as they are, external http(s)
+    URLs through the image proxy (which applies the host allowlist), anything else dropped. So a
+    client-sent Track never makes another user's browser fetch an arbitrary host."""
+    if not url:
+        return None
+    if url.startswith("/"):  # same origin, unless browsers would read it as `//host` (they drop
+        # tabs and newlines and treat a backslash as `/`)
+        if url.startswith("//") or "\\" in url or any(ord(c) <= 0x20 for c in url):
+            return None
+        return url if len(url) <= 3 * MAX_ARTWORK_URL + 20 else None
+    if url.lower().startswith(("https://", "http://")) and len(url) <= MAX_ARTWORK_URL:
+        return proxy_url(url)
+    return None
+
+
+# Bounds for Track text: far above any real value (titles top out around 150 characters) but
+# small enough that a client cannot store megabytes in one row.
+Id = Annotated[str, Field(max_length=200)]
+RefId = Annotated[str, Field(max_length=500)]  # artist/album ids: custom album ids carry a name slug
+Text = Annotated[str, Field(max_length=1000)]
+
+
 class Track(Camel):
-    id: str
-    video_id: str
+    id: Id
+    video_id: Id
     source: Source
-    title: str
-    original_title: str
-    artist: str
-    artist_id: str | None = None
-    album: str | None = None
-    album_id: str | None = None
+    title: Text
+    original_title: Text
+    artist: Text
+    artist_id: RefId | None = None
+    album: Text | None = None
+    album_id: RefId | None = None
     duration: float = 0
-    artwork_url: str | None = None
-    labels: list[Label] = []
+    artwork_url: Annotated[str | None, Field(max_length=8000), AfterValidator(served_artwork)] = None
+    labels: list[Label] = Field(default=[], max_length=20)
     segment_start: float | None = None
     segment_end: float | None = None
-    parent_video_id: str | None = None
+    parent_video_id: Id | None = None
     views: int | None = None
     explicit: bool = False
 

@@ -33,12 +33,23 @@ EXPIRY_MARGIN = 300  # re-resolve 5 minutes before the URL expires
 # them stale at birth. A 403 still triggers a re-resolve.
 SC_EXPIRY_MARGIN = 20
 _YT_ID = re.compile(r"[A-Za-z0-9_-]{6,32}")
-IMG_HOST_SUFFIXES = ("ytimg.com", "googleusercontent.com", "ggpht.com", "coverartarchive.org", "sndcdn.com", "genius.com",
-                     "scdn.co", "mzstatic.com")
+# Image hosts the proxy fetches (full-match patterns): the CDNs the app's catalogs return. Never a
+# whole provider domain: *.googleusercontent.com also covers any Google Cloud VM (bc.googleusercontent.com).
+IMG_HOSTS = (
+    r"i\d?\.ytimg\.com",  # YouTube thumbnails
+    r"lh[3-6]\.googleusercontent\.com",  # YT Music album art
+    r"yt[34]\.(?:googleusercontent|ggpht)\.com",  # YouTube channel and artist images
+    r"[ia]\d\.sndcdn\.com",  # SoundCloud artwork and avatars
+    r"(?:images|assets|filepicker-images|t2)\.genius\.com",
+    r"(?:i|mosaic)\.scdn\.co", r"image-cdn-(?:ak|fa)\.spotifycdn\.com",  # Spotify
+    r"is\d-ssl\.mzstatic\.com",  # Apple
+    r"coverartarchive\.org",
+)
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
-IMG_REDIRECT_ONLY_SUFFIXES = ("archive.org",)
+IMG_REDIRECT_HOSTS = (r"(?:[a-z0-9-]+\.)*archive\.org",)
 IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
 IMG_MAX_REDIRECTS = 3
+IMG_MAX_BYTES = 15 * 1024 * 1024
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _CONTENT_RANGE_TOTAL = re.compile(r"/(\d+)$|^bytes \*/(\d+)$")
 _COVER_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -553,44 +564,74 @@ async def _head_then_rest(request: Request, video_id: str, chunk: bytes, pos: in
 
 # ------------------------------------------------------------------ images
 
-def host_allowed(url: str, suffixes: tuple[str, ...] = IMG_HOST_SUFFIXES) -> bool:
-    parsed = urlparse(url)
+def host_allowed(url: str, hosts: tuple[str, ...] = IMG_HOSTS) -> bool:
+    """An http(s) URL on the default port whose host fully matches one of `hosts`."""
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
     host = (parsed.hostname or "").lower()
-    return parsed.scheme in ("http", "https") and any(
-        host == suffix or host.endswith("." + suffix) for suffix in suffixes
-    )
+    default = {"https": 443, "http": 80}.get(parsed.scheme)
+    return default is not None and port in (None, default) and any(re.fullmatch(h, host) for h in hosts)
 
 
-async def _fetch_image(request: Request, url: str) -> httpx.Response:
+class _ImageTooLarge(Exception):
+    pass
+
+
+async def _get_image(request: Request, url: str) -> tuple[httpx.Response, bytes]:
+    """One GET; the body is read (at most IMG_MAX_BYTES) only for a 200."""
+    async with _client(request).stream("GET", url, follow_redirects=False) as resp:
+        if resp.status_code != 200:
+            return resp, b""
+        declared = resp.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > IMG_MAX_BYTES:
+            raise _ImageTooLarge
+        body = bytearray()
+        async for piece in resp.aiter_bytes():
+            body += piece
+            if len(body) > IMG_MAX_BYTES:
+                raise _ImageTooLarge
+        return resp, bytes(body)
+
+
+async def _fetch_image(request: Request, url: str) -> tuple[httpx.Response, bytes]:
     """GET following up to IMG_MAX_REDIRECTS redirects, re-checking the host allowlist per hop."""
-    resp = await _client(request).get(url, follow_redirects=False)
+    resp, body = await _get_image(request, url)
     for _ in range(IMG_MAX_REDIRECTS):
         location = resp.headers.get("location")
         if resp.status_code not in (301, 302, 303, 307, 308) or not location:
             break
-        url = urljoin(url, location)
-        if not host_allowed(url, IMG_HOST_SUFFIXES + IMG_REDIRECT_ONLY_SUFFIXES):
+        try:
+            url = urljoin(url, location)
+        except ValueError:
+            raise HTTPException(502, "image unavailable") from None
+        if not host_allowed(url, IMG_HOSTS + IMG_REDIRECT_HOSTS):
             raise HTTPException(400, "image redirect host not allowed")
-        resp = await _client(request).get(url, follow_redirects=False)
-    return resp
+        resp, body = await _get_image(request, url)
+    return resp, body
 
 
 @router.get("/img")
 async def image_proxy(u: str, request: Request, s: int | None = None) -> Response:
-    if not host_allowed(u):
+    if len(u) > 4000 or not host_allowed(u):
         raise HTTPException(400, "image host not allowed")
     try:
         # `s` rewrites within the same host family, so the allowlist verdict on `u` still holds.
-        tries = artwork.candidates(u, s)
+        tries = [x for x in artwork.candidates(u, s) if host_allowed(x)]
         for url in tries:
-            resp = await _fetch_image(request, url)
+            resp, body = await _fetch_image(request, url)
             if resp.status_code != 404:
                 break
         if resp.status_code == 404 and _HI_RES_THUMB.search(u):
             # maxresdefault/hq720 do not exist for every upload; hqdefault always does.
-            resp = await _fetch_image(request, _HI_RES_THUMB.sub("hqdefault.jpg", u.split("?")[0]))
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"image fetch failed: {exc}") from exc
+            resp, body = await _fetch_image(request, _HI_RES_THUMB.sub("hqdefault.jpg", u.split("?")[0]))
+    except _ImageTooLarge:
+        raise HTTPException(502, "image too large") from None
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("image fetch failed for %s: %s", u[:200], exc)
+        raise HTTPException(502, "image fetch failed") from None
     if resp.status_code != 200:
         raise HTTPException(404 if resp.status_code == 404 else 502, "image unavailable")
     ctype = resp.headers.get("content-type", "image/jpeg")
@@ -598,7 +639,7 @@ async def image_proxy(u: str, request: Request, s: int | None = None) -> Respons
     if ctype.split(";")[0].strip().lower() not in IMG_TYPES:
         raise HTTPException(502, "upstream did not return a raster image")
     return Response(
-        resp.content,
+        body,
         media_type=ctype,
         headers={
             "Cache-Control": "public, max-age=604800, immutable",

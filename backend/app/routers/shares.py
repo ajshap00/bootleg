@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends
+from pydantic import Field
 from sqlmodel import Session, select
 
 from .. import schemas as s
@@ -21,7 +22,7 @@ class ShareBody(s.Camel):
     kind: Literal["track", "playlist"]
     track: s.Track | None = None
     playlist_id: int | None = None
-    message: str | None = None
+    message: str | None = Field(default=None, max_length=1000)
 
 
 def _out(session: Session, row: ShareRow) -> s.Share:

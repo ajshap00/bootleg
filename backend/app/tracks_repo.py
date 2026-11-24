@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime, timezone
 
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
 from . import overrides
@@ -17,18 +18,31 @@ def iso(dt: datetime) -> str:
 
 
 def upsert_track(session: Session, track: s.Track) -> None:
+    """Store a client's copy of `track`. Race-free: two requests saving one new track at once
+    both succeed (INSERT .. ON CONFLICT DO NOTHING, then the update path for the loser).
+
+    For a track already stored, the audio identity (`videoId`, `source`) never changes: every
+    user plays from this row, so a client copy must not swap the audio. Only server code
+    (resolvers, overrides) decides what plays."""
     row = session.get(TrackRow, track.id)
-    track = overrides.keep_original(row_to_track(row) if row is not None else None, track,
-                                    overrides.current(session).get(track.id), overrides.album_arts(session))
-    payload = track.model_dump_json(by_alias=True)
     if row is None:
-        session.add(TrackRow(id=track.id, data=payload))
-    elif row.data != payload:
-        # A client copy saved before `explicit` existed says false; keep the stored answer.
-        if not track.explicit and s.Track.model_validate_json(row.data).explicit:
-            payload = track.model_copy(update={"explicit": True}).model_dump_json(by_alias=True)
-            if row.data == payload:
-                return
+        track = overrides.keep_original(None, track, None, overrides.album_arts(session))
+        payload = track.model_dump_json(by_alias=True)
+        inserted = session.exec(sqlite_insert(TrackRow).values(  # type: ignore[call-overload]
+            id=track.id, data=payload, updated_at=utcnow()).on_conflict_do_nothing(index_elements=["id"]))
+        if inserted.rowcount:
+            return
+        row = session.get(TrackRow, track.id, populate_existing=True)
+        if row is None:  # deleted in between: nothing left to merge into
+            return
+    stored = row_to_track(row)
+    track = overrides.keep_original(stored, track, overrides.current(session).get(track.id), overrides.album_arts(session))
+    keep: dict[str, object] = {"video_id": stored.video_id, "source": stored.source}
+    # A client copy saved before `explicit` existed says false; keep the stored answer.
+    if not track.explicit and stored.explicit:
+        keep["explicit"] = True
+    payload = track.model_copy(update=keep).model_dump_json(by_alias=True)
+    if row.data != payload:
         row.data = payload
         row.updated_at = utcnow()
         session.add(row)

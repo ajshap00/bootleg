@@ -179,10 +179,10 @@ def test_find_artist_ambiguous_and_down(mb_env):
 
 
 def test_image_allowlist_archive_only_as_redirect_hop():
-    from app.stream import IMG_HOST_SUFFIXES, IMG_REDIRECT_ONLY_SUFFIXES, host_allowed
+    from app.stream import IMG_HOSTS, IMG_REDIRECT_HOSTS, host_allowed
 
     assert host_allowed("https://coverartarchive.org/release-group/x/front-250")
     assert not host_allowed("https://archive.org/download/x/evil.svg")
-    assert host_allowed("https://dn720004.ca.archive.org/x.jpg", IMG_HOST_SUFFIXES + IMG_REDIRECT_ONLY_SUFFIXES)
-    assert not host_allowed("https://evil.example/x.jpg", IMG_HOST_SUFFIXES + IMG_REDIRECT_ONLY_SUFFIXES)
-    assert not host_allowed("https://notarchive.org/x.jpg", IMG_HOST_SUFFIXES + IMG_REDIRECT_ONLY_SUFFIXES)
+    assert host_allowed("https://dn720004.ca.archive.org/x.jpg", IMG_HOSTS + IMG_REDIRECT_HOSTS)
+    assert not host_allowed("https://evil.example/x.jpg", IMG_HOSTS + IMG_REDIRECT_HOSTS)
+    assert not host_allowed("https://notarchive.org/x.jpg", IMG_HOSTS + IMG_REDIRECT_HOSTS)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import select
 
 from .. import overrides
@@ -9,7 +10,7 @@ from .. import schemas as s
 from ..attribution import attribute_one
 from ..auth import CurrentUser, DbSession, current_user
 from ..db import run_db
-from ..models import Like, SavedAlbum, SavedArtist
+from ..models import Like, SavedAlbum, SavedArtist, utcnow
 from ..tracks_repo import load_tracks, upsert_track
 
 router = APIRouter(prefix="/api/library", dependencies=[Depends(current_user)])
@@ -24,13 +25,15 @@ def get_likes(user: CurrentUser, session: DbSession) -> list[s.Track]:
 
 @router.put("/likes")
 async def put_like(track: s.Track, user: CurrentUser, session: DbSession) -> dict[str, bool]:
+    user_id = user.id
     track = await attribute_one(track)  # before any write: the cache uses its own connection
 
     def write() -> None:
         upsert_track(session, track)
         session.flush()
-        if session.get(Like, (user.id, track.id)) is None:
-            session.add(Like(user_id=user.id, track_id=track.id))  # type: ignore[arg-type]
+        # INSERT OR IGNORE: a double tap (two requests at once) must not hit the primary key.
+        session.exec(sqlite_insert(Like).values(  # type: ignore[call-overload]
+            user_id=user_id, track_id=track.id, created_at=utcnow()).on_conflict_do_nothing())
         session.commit()
 
     await run_db(write)

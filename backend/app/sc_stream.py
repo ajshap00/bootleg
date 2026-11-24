@@ -33,6 +33,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from . import soundcloud_service as sc
+from .cache import BoundedDict
 from .config import settings
 from .youtube_service import StreamInfo
 
@@ -482,7 +483,7 @@ def _fill_slots() -> asyncio.Semaphore:
 
 _entries: dict[str, Entry] = {}
 _creating: dict[str, asyncio.Future[Entry]] = {}
-_kinds: dict[str, str] = {}  # track id -> "hls" | "progressive" (the best rendition does not change)
+_kinds: BoundedDict[str, str] = BoundedDict(4096)  # track id -> "hls" | "progressive" (the best rendition does not change)
 _kind_inflight: dict[str, asyncio.Future[tuple[str, StreamInfo | None]]] = {}
 _progressive: dict[str, StreamInfo] = {}  # resolved while deciding the kind; handed to the relay
 
