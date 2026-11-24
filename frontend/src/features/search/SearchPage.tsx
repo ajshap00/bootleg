@@ -157,7 +157,7 @@ export function SearchPage() {
               spellCheck={false}
               placeholder="Songs, artists, mixtapes"
               aria-label="Search"
-              className="min-w-0 flex-1 bg-transparent text-[17px] text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
+              className="h-full min-w-0 flex-1 bg-transparent text-[17px] leading-normal text-fg outline-none placeholder:text-fg-3 [&::-webkit-search-cancel-button]:hidden"
             />
             {value && (
               <Pressable
