@@ -8,7 +8,7 @@ import { ContextMenuTrigger } from '../ui/ContextMenu';
 import { TrackMenu } from '../features/tracks/TrackMenu';
 import { VirtualList } from '../ui/VirtualList';
 import { cn } from '../ui/cn';
-import { formatTime } from './format';
+import { trackDuration } from '../features/tracks/duration';
 import { ContextLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { DownloadedMark } from '../features/downloads/DownloadedMark';
@@ -30,14 +30,17 @@ interface RowProps {
   readOnly?: boolean;
   /** Pointer-down handler for the drag handle; omit to hide the handle. */
   onHandleDown?: (e: React.PointerEvent) => void;
+  /** Narrow panel: no duration, and the drag handle only on hover or focus, so titles keep their room. */
+  narrow?: boolean;
 }
 
 /** Queue entry with the song menu ("Remove from Queue" lives there, not behind a swipe). */
-function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
+function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProps) {
   const playing = useDisplayPlaying();
   const { track } = item;
+  const duration = narrow ? null : trackDuration(track.duration);
   const body = (
-    <div className={cn('flex h-[60px] items-center gap-1 rounded-sm pr-1 pl-2', bg)}>
+    <div className={cn('group/qrow flex h-[60px] items-center gap-1 rounded-sm pr-1 pl-2', bg)}>
       <Pressable
         pressScale={0.99}
         onClick={() => queueActions.jump(item.uid)}
@@ -56,7 +59,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
         {current ? (
           <PlayingIndicator playing={playing} />
         ) : (
-          <span className="tabular text-caption text-fg-3">{formatTime(track.duration)}</span>
+          duration && <span className="tabular text-caption text-fg-3">{duration}</span>
         )}
       </Pressable>
       <ContextMenuTrigger label={`More options for ${track.title}`} />
@@ -70,7 +73,11 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
             e.stopPropagation();
             onHandleDown(e);
           }}
-          className="flex size-11 shrink-0 cursor-grab items-center justify-center text-fg-3 active:cursor-grabbing"
+          className={cn(
+            'size-11 shrink-0 cursor-grab items-center justify-center text-fg-3 active:cursor-grabbing',
+            // Collapsed (not just transparent) so the title gets the width; no-hover devices always show it.
+            narrow ? 'hidden group-hover/qrow:flex group-focus-within/qrow:flex [@media(hover:none)]:flex' : 'flex',
+          )}
           style={{ touchAction: 'none' }}
         >
           <Icon name="drag-handle" size={20} />
@@ -85,7 +92,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown }: RowProps) {
   );
 }
 
-function ReorderRow({ item, bg, onDragEnd }: { item: QueueItem; bg: string; onDragEnd: () => void }) {
+function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: string; narrow?: boolean; onDragEnd: () => void }) {
   const controls = useDragControls();
   return (
     <Reorder.Item
@@ -97,7 +104,7 @@ function ReorderRow({ item, bg, onDragEnd }: { item: QueueItem; bg: string; onDr
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
       className="relative rounded-sm"
     >
-      <QueueRow item={item} bg={bg} onHandleDown={(e) => controls.start(e)} />
+      <QueueRow item={item} bg={bg} narrow={narrow} onHandleDown={(e) => controls.start(e)} />
     </Reorder.Item>
   );
 }
@@ -115,6 +122,8 @@ export interface QueueProps {
   /** Tailwind background class for rows; opaque so a dragged row hides the rows under it. */
   rowBg?: string;
   className?: string;
+  /** The desktop side panel: see RowProps.narrow. */
+  narrow?: boolean;
 }
 
 type Section = 'nextUp' | 'rest';
@@ -124,7 +133,7 @@ type Section = 'nextUp' | 'rest';
  * Now playing, the user's Next Up list, then the rest of the source context. While another device
  * plays (Connect passive) it shows and edits that device's queue instead.
  */
-export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
+export function Queue({ rowBg = 'bg-elevated', className, narrow }: QueueProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const passive = usePassive();
   const context = usePlayerStore((s) => s.context);
@@ -156,11 +165,11 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
     editable ? (
       <Reorder.Group as="div" axis="y" values={items} onReorder={(next) => reorder(section, next)}>
         {items.map((item) => (
-          <ReorderRow key={item.uid} item={item} bg={rowBg} onDragEnd={() => dropped(item.uid)} />
+          <ReorderRow key={item.uid} item={item} bg={rowBg} narrow={narrow} onDragEnd={() => dropped(item.uid)} />
         ))}
       </Reorder.Group>
     ) : (
-      items.map((item) => <QueueRow key={item.uid} item={item} bg={rowBg} readOnly />)
+      items.map((item) => <QueueRow key={item.uid} item={item} bg={rowBg} narrow={narrow} readOnly />)
     );
 
   if (!current) {
@@ -170,7 +179,7 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
   return (
     <div ref={scrollRef} className={cn('h-full overflow-y-auto px-2 pb-8', className)}>
       <SectionHeader>Now playing</SectionHeader>
-      <QueueRow item={current} bg={rowBg} current />
+      <QueueRow item={current} bg={rowBg} narrow={narrow} current />
 
       {nextUp.length > 0 && (
         <>
@@ -212,7 +221,7 @@ export function Queue({ rowBg = 'bg-elevated', className }: QueueProps) {
               overscan={14}
               scrollParent={scrollRef}
               getKey={(item) => item.uid}
-              renderItem={(item) => <QueueRow item={item} bg={rowBg} readOnly={!editable} />}
+              renderItem={(item) => <QueueRow item={item} bg={rowBg} narrow={narrow} readOnly={!editable} />}
             />
           )}
         </>

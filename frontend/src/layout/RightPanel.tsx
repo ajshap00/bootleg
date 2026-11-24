@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { LyricsView } from '../features/lyrics';
 import { IconButton } from '../ui/IconButton';
+import { cn } from '../ui/cn';
 import { NowPlayingPanel, NowPlayingWash } from '../player/NowPlayingPanel';
 import { Queue } from '../player/Queue';
 import { ContextLink } from '../player/TrackLinks';
@@ -75,6 +76,8 @@ export function RightPanel({ content }: RightPanelProps) {
 
 function PanelView({ kind, content }: { kind: RightPanelKind; content?: ReactNode }) {
   const close = useUiStore((s) => s.closeRightPanel);
+  // Idle, Now Playing is not shown, so there is nothing to go back to.
+  const hasTrack = useUiStore((s) => s.hasTrack);
   const back = () => useUiStore.getState().openRightPanel('now');
 
   if (kind === 'now') {
@@ -95,12 +98,12 @@ function PanelView({ kind, content }: { kind: RightPanelKind; content?: ReactNod
 
   return (
     <>
-      <header className="flex shrink-0 items-center gap-1 py-2 pr-2 pl-1">
-        <IconButton icon="chevron-left" label="Back to Now Playing" onClick={back} />
+      <header className={cn('flex shrink-0 items-center gap-1 py-2 pr-2', hasTrack ? 'pl-1' : 'pl-4')}>
+        {hasTrack && <IconButton icon="chevron-left" label="Back to Now Playing" onClick={back} />}
         <h2 className="min-w-0 flex-1 truncate text-sub font-bold text-fg">{TITLES[kind]}</h2>
         <IconButton icon="close" label="Close panel" onClick={close} />
       </header>
-      <div className="min-h-0 flex-1 overflow-hidden">{content ?? (kind === 'queue' ? <Queue /> : <LyricsView compact />)}</div>
+      <div className="min-h-0 flex-1 overflow-hidden">{content ?? (kind === 'queue' ? <Queue narrow /> : <LyricsView compact />)}</div>
     </>
   );
 }

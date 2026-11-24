@@ -2,4 +2,3 @@
 export { LibraryPage } from './LibraryPage';
 export { PlaylistArt } from './PlaylistArt';
 export { LikedArt } from './LikedArt';
-export { PageHeader } from './PageHeader';

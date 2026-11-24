@@ -5,12 +5,14 @@ import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { AlbumCard, ArtistCard, CardGridSkeleton } from '../cards';
 import { GRID } from './LibraryTile';
-import { PageHeader } from './PageHeader';
+import { PageHeader } from '../../ui/PageHeader';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const PAGE = 'px-4 pt-[calc(var(--safe-top)+8px)] pb-8 lg:px-8 lg:pt-8';
 
 /** /library/albums */
 export function SavedAlbumsPage() {
+  useDocumentTitle('Albums');
   const navigate = useNavigate();
   const q = useSavedAlbums();
   return (
@@ -42,6 +44,7 @@ export function SavedAlbumsPage() {
 
 /** /library/artists */
 export function SavedArtistsPage() {
+  useDocumentTitle('Artists');
   const navigate = useNavigate();
   const q = useSavedArtists();
   return (

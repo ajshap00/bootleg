@@ -14,6 +14,7 @@ import { RankedTrackList } from './lists';
 import { LINK_PILL, PAGE, statsPath } from './paths';
 import { useStatsParams } from './range';
 import { TimelineChart } from './TimelineChart';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 /** /stats/album/:key — your listening for one album. */
 export function AlbumStatsPage() {
@@ -21,6 +22,7 @@ export function AlbumStatsPage() {
   const params = useStatsParams();
   const q = useAlbumStats(key, params.range, params.sort);
   const data = q.data;
+  useDocumentTitle(data?.album.title);
   const context = useMemo<PlaybackContext>(
     () => ({ kind: 'other', label: data?.album.title || 'Your stats', route: statsPath.album(key, params.search) }),
     [data, key, params.search],

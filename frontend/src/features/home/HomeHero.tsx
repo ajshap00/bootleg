@@ -14,7 +14,7 @@ import { cn } from '../../ui/cn';
 import { LikedArt, PlaylistArt } from '../library';
 import { entityRoute } from './entity';
 import type { HomeItem } from './feed';
-import { PlayButton } from './HomeCards';
+import { ArtInitials, PlayButton } from './HomeCards';
 
 // Hero tint per artwork URL, kept across reloads so a reopened home paints the panel colour at once.
 const TINT_KEY = 'bootleg-home-tint';
@@ -150,7 +150,16 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
 
 function HeroArt({ item }: { item: HomeItem }) {
   if (item.playlist) return <PlaylistArt playlist={item.playlist} />;
-  return <Artwork src={item.artworkUrl} alt="" shape={item.kind === 'artist' ? 'full' : 'md'} priority className="w-full" />;
+  return (
+    <Artwork
+      src={item.artworkUrl}
+      alt=""
+      shape={item.kind === 'artist' ? 'full' : 'md'}
+      priority
+      className="w-full"
+      fallback={<ArtInitials name={item.title} className="text-title" />}
+    />
+  );
 }
 
 /** Feature for the most relevant collection: big cover, its colour, and play-all. */

@@ -6,6 +6,7 @@ import type { PlaybackContext } from '../../player/store';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
+import { PageHeader } from '../../ui/PageHeader';
 import { Pressable, PressableLink } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
 import { cn } from '../../ui/cn';
@@ -17,6 +18,7 @@ import { AlbumRankList, ArtistRankList, GenreRankList, ListSkeleton, RankedTrack
 import { useStatsParams } from './range';
 import type { StatsParams } from './range';
 import { TimelineChart } from './TimelineChart';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const TABS = ['tracks', 'artists', 'albums', 'genres'] as const;
 type Tab = (typeof TABS)[number];
@@ -140,6 +142,7 @@ function StatsSkeleton() {
 
 /** /stats */
 export function StatsPage() {
+  useDocumentTitle('Your stats');
   const navigate = useNavigate();
   const params = useStatsParams();
   const [sp, setSp] = useSearchParams();
@@ -160,21 +163,22 @@ export function StatsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1120px] pb-10 lg:px-8">
-      <header className="flex flex-col gap-3 px-4 pt-[calc(var(--safe-top)+12px)] pb-5 lg:px-0 lg:pt-8">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h1 className="text-display font-extrabold text-fg">Your stats</h1>
-            <p className="mt-1 text-body text-fg-2 first-letter:uppercase">{params.rangeName}</p>
-          </div>
-          <PressableLink
-            to="/library/history"
-            className="hidden min-h-11 items-center rounded-full px-4 text-caption font-semibold text-fg-2 hover:text-fg sm:inline-flex"
-          >
-            Full history
-          </PressableLink>
-        </div>
+      <div className="flex flex-col px-4 pt-[calc(var(--safe-top)+8px)] pb-5 lg:px-0 lg:pt-8">
+        <PageHeader
+          title="Your stats"
+          className="mb-3"
+          subtitle={<span className="block first-letter:uppercase">{params.rangeName}</span>}
+          actions={
+            <PressableLink
+              to="/library/history"
+              className="hidden min-h-11 shrink-0 items-center rounded-full px-4 text-caption font-semibold text-fg-2 hover:text-fg sm:inline-flex"
+            >
+              Full history
+            </PressableLink>
+          }
+        />
         <RangePicker params={params} />
-      </header>
+      </div>
 
       {q.isError && !data ? (
         <ErrorState error={q.error} onRetry={() => void q.refetch()} />

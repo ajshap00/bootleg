@@ -8,13 +8,14 @@ import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icons';
 import { PressableLink } from '../../ui/Pressable';
 import { useLogout, useMe } from '../auth';
-import { PageHeader } from '../library';
+import { PageHeader } from '../../ui/PageHeader';
 import pkg from '../../../package.json';
 import { AdminSection } from './AdminSection';
 import { EqualizerSection } from './EqualizerSection';
 import { INSET_DIVIDER, Row, Section } from './Section';
 import { Slider } from './Slider';
 import { Toggle } from './Toggle';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 /** Why crossfade is off: iOS Safari cannot run two audio elements, and installed apps share that limit. */
 function crossfadeNote(): string {
@@ -38,6 +39,7 @@ function LinkRow({ to, label }: { to: string; label: string }) {
 }
 
 export function SettingsPage() {
+  useDocumentTitle('Settings');
   const me = useMe();
   const logout = useLogout();
   const autoplay = usePlayerStore((s) => s.autoplay);

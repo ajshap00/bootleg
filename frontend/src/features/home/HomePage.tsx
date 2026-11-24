@@ -26,6 +26,7 @@ import { entityRoute } from './entity';
 import { CollectionCard, QuickTile } from './HomeCards';
 import { HomeHero, LikedHero, WelcomeHero } from './HomeHero';
 import { readVisits } from './visits';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const SHARED_RECENT_MS = 7 * 24 * 3600 * 1000;
 /** Quick grid: six on phones, eight on desktop. */
@@ -199,6 +200,7 @@ function Reveal({ i, on, children }: { i: number; on: boolean; children: ReactNo
 
 /** / */
 export function HomePage() {
+  useDocumentTitle('Home');
   const navigate = useNavigate();
   const qc = useQueryClient();
   const history = useHistory(100);

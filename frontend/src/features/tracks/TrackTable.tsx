@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import type { HTMLMotionProps } from 'motion/react';
 import type { Label, Track } from '../../api/types';
-import { formatTime } from '../../player/format';
+import { trackDuration } from './duration';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
@@ -144,7 +144,8 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
       <span className="pointer-events-none relative flex items-center justify-end gap-2">
         {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
         {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
-        <span className="tabular text-caption text-fg-3">{formatTime(track.duration)}</span>
+        {/* The cell stays (empty) so the grid columns line up. */}
+        <span className="tabular text-caption text-fg-3">{trackDuration(track.duration)}</span>
       </span>
       <ContextMenuTrigger label={`More options for ${track.title}`} className="relative" />
     </div>

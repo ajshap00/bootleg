@@ -12,8 +12,9 @@ import { VirtualList } from '../../ui/VirtualList';
 import { TrackRow, TrackTableHeader, useTrackColumns } from '../tracks';
 import { cn } from '../../ui/cn';
 import { LIST_PAD } from '../../ui/collectionLayout';
-import { PageHeader } from './PageHeader';
+import { PageHeader } from '../../ui/PageHeader';
 import { dayLabel } from './format';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
 const LIMIT = 500;
@@ -38,6 +39,7 @@ function buildRows(entries: HistoryEntry[]): Row[] {
 
 /** /library/history */
 export function HistoryPage() {
+  useDocumentTitle('Recently played');
   const navigate = useNavigate();
   const columns = useTrackColumns(true);
   const q = useHistory(LIMIT);

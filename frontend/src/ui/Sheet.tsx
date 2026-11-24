@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useDragControls } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { fadeFast, sheetVariants, useIsReducedMotion } from '../design/motion';
 import { cn } from './cn';
+import { useModalLayer } from './useModalLayer';
 
 const DISMISS_OFFSET = 110;
 const DISMISS_VELOCITY = 600;
@@ -25,16 +26,11 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
   const controls = useDragControls();
   const reduce = useIsReducedMotion();
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    // No body scroll lock needed: inside the shell the document never scrolls (pageScroll.ts),
-    // and the backdrop covers the page scroller.
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  const panel = useRef<HTMLDivElement>(null);
+  // Focus moves in and is trapped, the page goes inert, Escape closes, focus returns to the opener.
+  // No body scroll lock needed: inside the shell the document never scrolls (pageScroll.ts),
+  // and the backdrop covers the page scroller.
+  useModalLayer(panel, open, onClose);
 
   const onDragEnd = (_: PointerEvent, info: PanInfo) => {
     if (info.offset.y > DISMISS_OFFSET || info.velocity.y > DISMISS_VELOCITY) onClose();
@@ -53,6 +49,7 @@ export function Sheet({ open, onClose, title, children, className }: SheetProps)
             onClick={onClose}
           />
           <motion.div
+            ref={panel}
             role="dialog"
             aria-modal="true"
             aria-label={title}

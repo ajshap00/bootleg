@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { Button } from "../../ui/Button";
 import { qk, useArtist, useArtistUnofficial, useArtistUnreleased } from "../../api/queries";
 import { Skeleton } from "../../ui/Skeleton";
 import { playOrToggle } from "../../player/playSource";
@@ -12,6 +11,7 @@ import { ArtistHero } from "./ArtistHero";
 import { ArtistSkeleton } from "./ArtistSkeleton";
 import { About, FromYouTube, TopSongs, UnofficialShelf } from "./ArtistSections";
 import { useRecordVisit } from "../home/visits";
+import { useDocumentTitle } from "../../ui/useDocumentTitle";
 
 /** /artist/:id */
 export function ArtistPage() {
@@ -28,6 +28,7 @@ export function ArtistPage() {
   const art = (useLocation().state as { art?: string } | null)?.art;
   const qc = useQueryClient();
   const resolved = fromSpotify && !q.isPlaceholderData ? q.data : undefined;
+  useDocumentTitle(q.isPlaceholderData || fromSpotify ? undefined : q.data?.name);
   useEffect(() => {
     if (!resolved || resolved.browseId === id) return;
     qc.setQueryData(qk.artist(resolved.browseId), resolved);
@@ -38,14 +39,7 @@ export function ArtistPage() {
   if (q.isError)
     return (
       <div className="flex flex-col items-center pt-[calc(var(--safe-top)+8px)]">
-        <ErrorState
-          title="Couldn't load this artist"
-          message="Check your connection and try again."
-          onRetry={() => void q.refetch()}
-        />
-        <Button variant="secondary" onClick={() => void navigate(-1)}>
-          Go back
-        </Button>
+        <ErrorState kind="artist" error={q.error} onRetry={() => void q.refetch()} />
       </div>
     );
   // keepPreviousData would otherwise show the previous artist under a new id.

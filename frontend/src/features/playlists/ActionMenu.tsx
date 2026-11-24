@@ -9,6 +9,7 @@ import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Sheet } from '../../ui/Sheet';
 import { cn } from '../../ui/cn';
+import { useModalLayer } from '../../ui/useModalLayer';
 
 export interface ActionItem {
   label: string;
@@ -33,14 +34,15 @@ export function ActionMenu({ items, title }: { items: ActionItem[]; title: strin
     setSheet(false);
   }, []);
 
+  const menu = useRef<HTMLDivElement>(null);
+  // Popover: focus into the menu, Tab trap, Escape, focus back. No inert: the click-outside layer is a sibling.
+  useModalLayer(menu, !!pos, close, { inert: false });
+
   useEffect(() => {
     if (!pos) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
     return () => {
-      window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', close, true);
     };
@@ -99,6 +101,7 @@ export function ActionMenu({ items, title }: { items: ActionItem[]; title: strin
             <>
               <div className="fixed inset-0 z-menu" onPointerDown={close} />
               <motion.div
+                ref={menu}
                 className="fixed z-menu origin-top-right rounded-md border border-line-strong bg-surface-high p-1.5 shadow-[0_16px_48px_rgb(0_0_0/0.55)]"
                 style={{ left: pos.left, top: pos.top, width: MENU_W }}
                 initial={{ opacity: 0, scale: 0.94 }}

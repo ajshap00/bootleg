@@ -6,6 +6,7 @@ import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
 import { eqBeforePlay, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { gaplessStep, silentWav } from './gapless';
+import { recordPlay, startHistoryOutbox } from './history';
 import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
 import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
@@ -21,7 +22,7 @@ const PREPARE_TTL_MS = 20 * 60_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
 /** Position publish rate. A bar moves about 2 px/s, so 4 Hz is indistinguishable from per-frame. */
 const PUBLISH_MS = 250;
-const POSITION_KEY = 'bootleg-player-position';
+export const POSITION_KEY = 'bootleg-player-position';
 const POSITION_SAVE_MS = 5_000;
 
 /** Crossfade needs a second element with writable volume: desktop browsers only. */
@@ -55,6 +56,10 @@ interface Session {
   progressAt: number;
   /** The track has started playing: upcoming tracks may now be prepared (they would compete with its start). */
   started: boolean;
+  /** Media time of the last in-place reload after a mid-track network error (one retry per spot). */
+  retryAt: number | null;
+  /** Playback gave up and paused on this track (too many failures, or offline): play reloads it. */
+  failed: boolean;
 }
 
 const emptySession = (): Session => ({
@@ -71,6 +76,8 @@ const emptySession = (): Session => ({
   maxTime: 0,
   progressAt: 0,
   started: false,
+  retryAt: null,
+  failed: false,
 });
 
 interface Fade {
@@ -100,10 +107,13 @@ class Engine {
   private raf = 0;
   private lastSave = 0;
   private crossfadeSuppressed = false;
+  /** Sleep-timer fade multiplier on every element's volume (1 = no fade). */
+  private fadeGain = 1;
+  private sleepFade: Promise<void> | null = null;
   /** Next track loaded into the idle element for a gapless handoff (or a skip to it). */
   private preload: { el: HTMLAudioElement; uid: string; videoId: string } | null = null;
   /** A gapless handoff waiting for the next element's play() to settle. */
-  private gaplessPending: object | null = null;
+  private gaplessPending: { to: HTMLAudioElement } | null = null;
   /** Session token whose gapless handoff was refused: let it end normally. */
   private gaplessOff = -1;
   private gaplessTimer: number | undefined;
@@ -138,18 +148,23 @@ class Engine {
     const on = <K extends keyof HTMLMediaElementEventMap>(type: K, fn: (a: HTMLAudioElement) => void) =>
       a.addEventListener(type, () => fn(a));
     on('loadedmetadata', (el) => this.onMetadata(el));
-    on('durationchange', (el) => el === this.el && this.syncDuration());
-    on('progress', (el) => el === this.el && this.syncBuffered());
+    on('durationchange', (el) => this.isCurrent(el) && this.syncDuration());
+    on('progress', (el) => this.isCurrent(el) && this.syncBuffered());
     on('playing', (el) => this.onPlaying(el));
     on('pause', (el) => this.onPause(el));
-    on('waiting', (el) => el === this.el && this.onWaiting());
-    on('canplay', (el) => el === this.el && this.onCanPlay());
-    on('timeupdate', (el) => el === this.el && this.onTimeUpdate(el));
-    on('seeking', (el) => el === this.el && this.clearEndTimer());
-    on('ended', (el) => el === this.el && this.onEnded());
+    on('waiting', (el) => this.isCurrent(el) && this.onWaiting());
+    on('canplay', (el) => this.isCurrent(el) && this.onCanPlay());
+    on('timeupdate', (el) => this.isCurrent(el) && this.onTimeUpdate(el));
+    on('seeking', (el) => this.isCurrent(el) && this.clearEndTimer());
+    on('ended', (el) => this.isCurrent(el) && this.onEnded());
     on('error', (el) => this.onError(el));
     registerEqElement(a);
     return a;
+  }
+
+  /** `el` is playing the current track (not silence held while a resolve-on-play track resolves). */
+  private isCurrent(el: HTMLAudioElement): boolean {
+    return el === this.el && this.resolvingToken === null;
   }
 
   start(): void {
@@ -171,6 +186,7 @@ class Engine {
     });
     this.applyVolume();
     this.restoreLast();
+    startHistoryOutbox();
   }
 
   /** Hold crossfade off (sleep timer end-of-track) without touching the user's setting. */
@@ -254,12 +270,15 @@ class Engine {
     const pre = this.preload;
     if (adopt) {
       // Crossfade or a gapless handoff already started this element on the right source.
+      // Its metadata arrived while it was not this.el, so take its duration now.
       this.session.started = true;
+      this.syncDuration();
     } else if (playing && this.unlocked && pre && pre.uid === item.uid && this.loadedVideo.get(pre.el) === track.videoId && !pre.el.error) {
       // Skipped to the preloaded next track: play its buffered element; the old one plays until it starts.
       this.preload = null;
       this.stopSilence();
       this.el = pre.el;
+      this.syncDuration(); // its metadata arrived while it was the idle element
       if (!el.paused && pre.el.readyState >= 3) this.silent = el;
       else if (!el.paused || el.ended) {
         this.silent = el;
@@ -274,9 +293,10 @@ class Engine {
       this.session.started = true;
       this.syncDuration();
       usePlayerStore.getState().setStatus(playing ? 'playing' : 'paused');
-    } else if (this.loadedVideo.get(el) === track.videoId && el.readyState > 0) {
-      // Source already loaded: no stream start to protect.
+    } else if (this.loadedVideo.get(el) === track.videoId && el.readyState > 0 && !el.error) {
+      // Source already loaded: no stream start to protect. (An element in error state never plays again.)
       this.session.started = true;
+      this.syncDuration();
       el.currentTime = start;
       if (playing) {
         this.play(el);
@@ -309,10 +329,12 @@ class Engine {
     this.gaplessPending = null;
     this.finishFade();
     this.clearTimers();
-    this.keepAlive();
-    this.pauseEl(this.el);
     this.handoff = null;
     this.resolvingToken = token;
+    // iOS allows play() only inside the tap: start silence on the element now, inside it, and swap
+    // in the match's source once it resolves (an element that is playing may change source freely).
+    if (usePlayerStore.getState().playing) this.holdForResolve();
+    else this.pauseEl(this.el);
     this.session = { ...emptySession(), token, item, duration: item.track.duration };
     setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
     usePlayerStore.getState().setStatus('loading');
@@ -323,13 +345,21 @@ class Engine {
         if (!match) return this.skipUnresolved(item, `Couldn't find ${item.track.title} to play`);
         const store = usePlayerStore.getState();
         store.replaceTrack(item.uid, match);
-        this.load({ uid: item.uid, track: match }, token);
+        this.load({ ...item, track: match }, token);
       })
       .catch(() => {
         if (!stillWanted()) return;
         if (isOffline()) this.load(item, token, true); // went offline while resolving
         else this.skipUnresolved(item, `Couldn't play ${item.track.title} — skipped`);
       });
+  }
+
+  /** Loop silence on the current element while a resolve-on-play track resolves. */
+  private holdForResolve(): void {
+    this.stopSilence();
+    eqBeforePlay();
+    this.unlock();
+    void this.playSilence(this.el);
   }
 
   private skipUnresolved(item: QueueItem, message: string): void {
@@ -340,10 +370,13 @@ class Engine {
     this.failures += 1;
     if (this.failures >= MAX_CONSECUTIVE_FAILURES || isOffline()) {
       this.failures = 0;
+      this.pauseEl(this.el); // the silence held while resolving
       usePlayerStore.setState({ playing: false, status: 'paused' });
       return;
     }
+    // The held silence keeps the output alive until the next track's load replaces it.
     if (usePlayerStore.getState().current?.uid === item.uid) usePlayerStore.getState().next(false);
+    if (!usePlayerStore.getState().playing && this.resolvingToken === null) this.pauseEl(this.el);
   }
 
   private stopAll(): void {
@@ -384,7 +417,12 @@ class Engine {
 
   private applyPlaying(playing: boolean): void {
     if (!playing) this.stopSilence();
-    if (this.resolvingToken !== null) return; // load() reads `playing` once the match arrives
+    if (this.resolvingToken !== null) {
+      // load() reads `playing` once the match arrives; meanwhile only the held silence follows it.
+      if (playing) this.holdForResolve();
+      else this.pauseEl(this.el);
+      return;
+    }
     if (!this.session.item) {
       // Restored from a previous launch: nothing loaded yet, so load on first play.
       const st = usePlayerStore.getState();
@@ -393,6 +431,11 @@ class Engine {
       return;
     }
     if (playing) {
+      if (this.el.error || this.session.failed) {
+        // The element errored (or playback gave up on it): play() alone would never reload it.
+        this.reloadCurrent();
+        return;
+      }
       this.play(this.el);
       if (this.fade) this.play(this.fade.from);
       this.armStall();
@@ -454,7 +497,7 @@ class Engine {
     for (const el of [this.primary, this.secondary]) {
       if (!el) continue;
       try {
-        el.volume = v * this.factor(el);
+        el.volume = v * this.factor(el) * this.fadeGain;
       } catch {
         /* iOS: read-only */
       }
@@ -508,7 +551,7 @@ class Engine {
         /* ignore */
       }
     }
-    if (el === this.el) this.syncDuration();
+    if (this.isCurrent(el)) this.syncDuration();
   }
 
   private syncDuration(): void {
@@ -535,7 +578,7 @@ class Engine {
   }
 
   private onPlaying(el: HTMLAudioElement): void {
-    if (el !== this.el) return;
+    if (!this.isCurrent(el)) return;
     this.stopSilence();
     this.clearStall();
     usePlayerStore.getState().setStatus('playing');
@@ -548,8 +591,17 @@ class Engine {
 
   private onPause(el: HTMLAudioElement): void {
     // A pause queued by resolveThenLoad arrives after expectPause is reset; it is not the user's.
-    // During a gapless handoff iOS may pause the outgoing element as the next one starts.
-    if (el !== this.el || this.expectPause || el.ended || this.resolvingToken !== null || this.gaplessPending) return;
+    if (this.expectPause || el.ended || this.resolvingToken !== null) return;
+    const g = this.gaplessPending;
+    if (g) {
+      // During a gapless handoff iOS may pause the outgoing element as the next one starts.
+      if (el === this.el && !g.to.paused) return;
+      if (el !== this.el && el !== g.to) return;
+      // Either element paused while the other is paused too: a real pause (OS, headset). Stop both.
+      this.gaplessPending = null;
+      this.pauseEl(g.to);
+      this.pauseEl(this.el);
+    } else if (el !== this.el) return;
     // Paused from outside (headset, OS, lock screen): reflect it in the store.
     const s = usePlayerStore.getState();
     if (s.playing) usePlayerStore.setState({ playing: false });
@@ -601,9 +653,48 @@ class Engine {
   }
 
   private onError(el: HTMLAudioElement): void {
-    if (el !== this.el || !el.error || !this.session.item) return;
-    if (el.error.code === MediaError.MEDIA_ERR_ABORTED) return;
+    const s = this.session;
+    if (!this.isCurrent(el) || !el.error || !s.item) return;
+    const code = el.error.code;
+    if (code === MediaError.MEDIA_ERR_ABORTED) return;
+    // Mid-track the source is known good: a dropped connection (or a stream cut short) gets one
+    // reload at the same spot before the track is given up on.
+    const at = Math.max(el.currentTime || 0, s.lastTime);
+    const midTrack = at > s.start + 1;
+    const retriable = code === MediaError.MEDIA_ERR_NETWORK || code === MediaError.MEDIA_ERR_DECODE;
+    if (retriable && midTrack && (s.retryAt === null || at > s.retryAt + 5)) {
+      s.retryAt = at;
+      this.reloadAt(el, at);
+      return;
+    }
     this.fail();
+  }
+
+  /** Re-set `el`'s source and resume at media time `at`. */
+  private reloadAt(el: HTMLAudioElement, at: number): void {
+    const item = this.session.item;
+    if (!item) return;
+    this.clearEndTimer();
+    this.pendingSeek.set(el, at);
+    this.setSource(el, item.track.videoId, downloadedIdFor(item.track));
+    this.applyVolume();
+    this.session.lastTime = at;
+    if (usePlayerStore.getState().playing) {
+      usePlayerStore.getState().setStatus('buffering');
+      this.play(el);
+      this.armStall();
+    }
+  }
+
+  /** Play pressed on a track whose element errored or that playback gave up on: load it afresh where it was. */
+  private reloadCurrent(): void {
+    const s = this.session;
+    if (!s.item) return;
+    const position = clamp(Math.max(this.el.currentTime || 0, s.lastTime) - s.start, 0, s.duration || Number.MAX_VALUE);
+    this.failures = 0;
+    this.loadedVideo.delete(this.el); // force a fresh source in load()
+    this.restorePosition = position > 1 ? { uid: s.item.uid, position } : null;
+    this.load(s.item, s.token);
   }
 
   // ----- position, segments -----
@@ -638,6 +729,7 @@ class Engine {
         this.raf = 0;
         return;
       }
+      if (this.resolvingToken !== null) return; // el is looping silence
       this.publishPosition(el);
       this.checkSegment(el);
       this.checkOverrun(el);
@@ -693,7 +785,7 @@ class Engine {
     const store = usePlayerStore.getState();
     const cf = store.crossfadeSeconds;
     const s = this.session;
-    if (cf <= 0 || this.crossfadeSuppressed || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
+    if (cf <= 0 || this.crossfadeSuppressed || this.sleepFade || this.fade || !s.item || s.advanced || !store.playing || !crossfadeAvailable()) return;
     const mediaEnd = s.end ?? effectiveDuration(s.item.track.duration, el.duration);
     const remaining = mediaEnd - el.currentTime;
     if (remaining <= 0.5 || remaining > cf) return;
@@ -738,8 +830,8 @@ class Engine {
     const t = clamp((performance.now() - f.startedAt) / f.durationMs, 0, 1);
     const vol = usePlayerStore.getState().volume;
     try {
-      f.from.volume = vol * this.factor(f.from) * Math.cos((t * Math.PI) / 2);
-      f.to.volume = vol * this.factor(f.to) * Math.sin((t * Math.PI) / 2);
+      f.from.volume = vol * this.fadeGain * this.factor(f.from) * Math.cos((t * Math.PI) / 2);
+      f.to.volume = vol * this.fadeGain * this.factor(f.to) * Math.sin((t * Math.PI) / 2);
     } catch {
       /* ignore */
     }
@@ -756,26 +848,29 @@ class Engine {
   }
 
   /** Ramp volume to silence over `ms`, then pause. For the sleep timer. */
+  /**
+   * Ramp volume to silence over `ms`, then pause. For the sleep timer. The ramp is a multiplier on
+   * every element, so a track change or a volume change during the fade stays faded; gapless and
+   * crossfade hold off meanwhile.
+   */
   fadeOut(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const el = this.el;
-      const from = el.volume;
+    this.sleepFade ??= new Promise<void>((resolve) => {
       const t0 = performance.now();
       const step = window.setInterval(() => {
         const t = clamp((performance.now() - t0) / Math.max(1, ms), 0, 1);
-        try {
-          el.volume = from * (1 - t);
-        } catch {
-          /* ignore */
-        }
+        this.fadeGain = 1 - t;
+        this.applyVolume(); // a running crossfade picks fadeGain up in stepFade
         if (t >= 1) {
           window.clearInterval(step);
           usePlayerStore.getState().pause();
+          this.fadeGain = 1;
+          this.sleepFade = null;
           this.applyVolume();
           resolve();
         }
       }, 50);
     });
+    return this.sleepFade;
   }
 
 
@@ -850,7 +945,7 @@ class Engine {
     const store = usePlayerStore.getState();
     const s = this.session;
     if (store.crossfadeSeconds > 0 && crossfadeAvailable()) return;
-    if (this.crossfadeSuppressed || this.fade || this.gaplessPending || !s.item || s.advanced || this.gaplessOff === s.token) return;
+    if (this.crossfadeSuppressed || this.sleepFade || this.fade || this.gaplessPending || !s.item || s.advanced || this.gaplessOff === s.token) return;
     if (!store.playing || el.paused || el !== this.el || this.resolvingToken !== null) return;
     const remaining = (s.end ?? effectiveDuration(s.item.track.duration, el.duration)) - el.currentTime;
     const step = gaplessStep(remaining);
@@ -895,7 +990,7 @@ class Engine {
     const s = this.session;
     const from = this.el;
     const to = pre.el;
-    const pending = {};
+    const pending = { to };
     this.gaplessPending = pending;
     eqBeforePlay();
     to.play().then(
@@ -957,10 +1052,12 @@ class Engine {
 
   private fail(): void {
     const item = this.session.item;
-    if (!item) return;
+    // Already gave up on it: the error event and the rejected play() both report one failure.
+    if (!item || this.session.failed) return;
     this.clearTimers();
     if (isOffline() && !downloadedIdFor(item.track)) {
       // Offline and not downloaded: the downloads layer already told the user; just stop quietly.
+      this.session.failed = true;
       this.pauseEl(this.el);
       usePlayerStore.setState({ playing: false, status: 'paused' });
       return;
@@ -970,6 +1067,7 @@ class Engine {
     this.failures += 1;
     if (this.failures >= MAX_CONSECUTIVE_FAILURES) {
       this.failures = 0;
+      this.session.failed = true;
       this.pauseEl(this.el);
       usePlayerStore.setState({ playing: false, status: 'paused' });
       return;
@@ -987,9 +1085,7 @@ class Engine {
     s.historyPosted = true;
     const position = clamp(s.lastTime - s.start, 0, s.duration || Number.MAX_VALUE);
     const ctx = usePlayerStore.getState().context;
-    api
-      .post('/api/history', { track: s.item.track, position, contextRoute: ctx?.route ?? null, contextLabel: ctx?.label ?? null })
-      .catch(() => undefined);
+    recordPlay({ track: s.item.track, position, contextRoute: ctx?.route ?? null, contextLabel: ctx?.label ?? null });
   }
 
   private startResume(track: Track): void {

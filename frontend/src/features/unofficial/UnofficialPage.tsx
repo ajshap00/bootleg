@@ -17,6 +17,7 @@ import { ActionMenu } from '../playlists/ActionMenu';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { TrackList } from '../tracks';
 import { UnofficialSkeleton } from './UnofficialSkeleton';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const CAPTION = 'Unofficial · pieced together from YouTube';
 
@@ -126,13 +127,14 @@ export function UnofficialPage() {
   const navigate = useNavigate();
   const art = (useLocation().state as { art?: string } | null)?.art;
   const tape = q.data;
+  useDocumentTitle(tape?.title);
 
   useEffect(() => {
     if (tape?.status === 'streaming' && tape.albumBrowseId) void navigate(`/album/${tape.albumBrowseId}`, { replace: true });
     else if (tape?.status === 'video' && tape.videoId) void navigate(`/mixtape/${tape.videoId}`, { replace: true });
   }, [tape, navigate]);
 
-  if (q.isError) return <ErrorState title="Couldn't load this tape" error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.isError) return <ErrorState title="Couldn't load this tape" kind="tape" error={q.error} onRetry={() => void q.refetch()} />;
   if (!tape || tape.status === 'streaming' || tape.status === 'video') {
     return <UnofficialSkeleton artworkUrl={art} />;
   }

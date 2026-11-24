@@ -19,6 +19,7 @@ import { sortItems, useSort } from '../sort/sort';
 import type { SortKey } from '../sort/sort';
 import { LikedArt } from './LikedArt';
 import { pluralSongs } from './format';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 /** Header wash follows the heart gradient's purple, not the app accent. */
 const LIKED_TINT = { '--accent-rgb': '150 77 255' } as CSSProperties;
@@ -29,6 +30,7 @@ const CONTEXT: PlaybackContext = { kind: 'liked', label: 'Liked Songs', route: '
 
 /** /library/liked */
 export function LikedSongsPage() {
+  useDocumentTitle('Liked Songs');
   const navigate = useNavigate();
   const desktop = useIsDesktop();
   const columns = useTrackColumns(true);

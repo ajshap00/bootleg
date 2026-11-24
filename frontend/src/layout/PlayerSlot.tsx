@@ -19,11 +19,17 @@ import { useIsDesktop } from './useMediaQuery';
 export function PlayerSlot() {
   const setSlot = useUiStore((s) => s.setPlayerSlot);
   const setPlayerVisible = useUiStore((s) => s.setPlayerVisible);
+  const setHasTrack = useUiStore((s) => s.setHasTrack);
   const desktop = useIsDesktop();
   const hasTrack = !!useDisplayTrack();
 
   useEffect(() => initPlayer(), []);
   usePlayerKeyboard();
+
+  useEffect(() => {
+    setHasTrack(hasTrack);
+    return () => setHasTrack(false);
+  }, [hasTrack, setHasTrack]);
 
   useEffect(() => {
     setPlayerVisible(hasTrack && !desktop);

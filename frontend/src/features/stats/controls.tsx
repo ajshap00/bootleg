@@ -34,7 +34,7 @@ export function Segmented<T extends string>({
   const reduce = useIsReducedMotion();
   const id = useId();
   return (
-    <div role="radiogroup" aria-label={label} className={cn('relative inline-flex shrink-0 rounded-full bg-surface p-1', className)}>
+    <div role="radiogroup" aria-label={label} className={cn('relative inline-flex shrink-0 rounded-full bg-surface p-1 pointer-coarse:py-0', className)}>
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -46,14 +46,15 @@ export function Segmented<T extends string>({
             pressScale={0.95}
             onClick={() => onChange(o.value)}
             className={cn(
-              'relative min-h-9 rounded-full px-3 text-caption font-semibold transition-colors',
+              // Touch: the button grows to 44 px into the track's padding; the pill keeps its 36 px look.
+              'relative min-h-9 rounded-full px-3 text-caption font-semibold transition-colors pointer-coarse:min-h-11',
               on ? 'text-fg' : 'text-fg-2 hover:text-fg',
             )}
           >
             {on && (
               <motion.span
                 layoutId={`seg-${id}`}
-                className="absolute inset-0 rounded-full bg-surface-hover shadow-[inset_0_0_0_1px_var(--border-strong)]"
+                className="absolute inset-0 rounded-full bg-surface-hover shadow-[inset_0_0_0_1px_var(--border-strong)] pointer-coarse:inset-y-1"
                 transition={reduce ? { duration: 0 } : springs.snappy}
               />
             )}

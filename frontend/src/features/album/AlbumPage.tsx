@@ -5,6 +5,7 @@ import { ErrorState } from '../../ui/ErrorState';
 import { AlbumSkeleton } from './AlbumSkeleton';
 import { AlbumView } from './AlbumView';
 import { albumVisit, useRecordVisit } from '../home/visits';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 type Query = ReturnType<typeof useAlbum>;
 
@@ -12,9 +13,10 @@ function Body({ q, route }: { q: Query; route: string }) {
   const { toggle } = useToggleSaveAlbum();
   const saved = useIsAlbumSaved(q.data?.browseId);
   const art = (useLocation().state as { art?: string } | null)?.art;
+  useDocumentTitle(q.isPlaceholderData ? undefined : q.data?.title);
   useRecordVisit(albumVisit(route, q.isPlaceholderData ? undefined : q.data));
   // keepPreviousData would otherwise show the previous album under a new id.
-  if (q.isError) return <ErrorState title="Couldn't load this page" message="Check your connection and try again." error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.isError) return <ErrorState kind={route.startsWith('/ytplaylist/') ? 'playlist' : 'album'} error={q.error} onRetry={() => void q.refetch()} />;
   if (!q.data || q.isPlaceholderData) return <AlbumSkeleton artworkUrl={art} />;
   const p = q.data;
   const onSave = () =>

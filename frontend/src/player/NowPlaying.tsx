@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, animate, motion, useDragControls, useMotionValue } from 'motion/react';
+import { AnimatePresence, animate, motion, useDragControls, useIsPresent, useMotionValue } from 'motion/react';
 import type { PanInfo } from 'motion/react';
 import { fade, fadeFast, springs, useIsReducedMotion } from '../design/motion';
 import { durations, easings } from '../design/tokens';
@@ -10,6 +10,7 @@ import { LabelChip } from '../ui/LabelChip';
 import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { Sheet } from '../ui/Sheet';
+import { useModalLayer } from '../ui/useModalLayer';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
 import { pickerStore } from '../features/playlists/pickerStore';
@@ -76,11 +77,9 @@ function Overlay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [setOpen]);
+  const root = useRef<HTMLDivElement>(null);
+  // Presence, not mount: the overlay stays mounted while it slides away.
+  useModalLayer(root, useIsPresent(), () => setOpen(false));
 
   if (!track) return null;
 
@@ -96,6 +95,7 @@ function Overlay() {
 
   return (
     <motion.div
+      ref={root}
       role="dialog"
       aria-label="Now Playing"
       aria-modal="true"
@@ -143,7 +143,7 @@ function Overlay() {
             <motion.div
               animate={{ scale: playing ? 1 : 0.86 }}
               transition={reduce ? fadeFast : springs.smooth}
-              className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] lg:w-[min(100%,calc(100dvh-22rem),34rem)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
+              className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] rounded-lg lg:w-[min(100%,calc(100dvh-22rem),34rem)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
             >
               <Artwork src={track.artworkUrl} shape="lg" className="size-full" priority />
             </motion.div>

@@ -1,0 +1,87 @@
+import { api, isApiError } from '../api/client';
+import { isOffline, useConnectivity } from '../api/connectivity';
+import { OUTBOX_MAX, enqueue, isRetryable, parseOutbox, removeEntry } from './outbox';
+import type { OutboxEntry } from './outbox';
+
+const OUTBOX_KEY = 'bootleg-history-outbox';
+/** Startup flush waits for the app's own first requests. */
+const STARTUP_FLUSH_MS = 5_000;
+
+function read(): OutboxEntry[] {
+  try {
+    return parseOutbox(localStorage.getItem(OUTBOX_KEY));
+  } catch {
+    return [];
+  }
+}
+
+function write(list: OutboxEntry[]): void {
+  try {
+    if (list.length === 0) localStorage.removeItem(OUTBOX_KEY);
+    else localStorage.setItem(OUTBOX_KEY, JSON.stringify(list));
+  } catch {
+    /* storage unavailable or full: the play is lost, as before the outbox */
+  }
+}
+
+const statusOf = (e: unknown): number | null => (isApiError(e) ? e.status : null);
+
+let seq = 0;
+const newId = () => `${Date.now().toString(36)}-${(++seq).toString(36)}`;
+
+/** Record a play. Offline, or when the POST fails for lack of a server, it waits in the outbox. */
+export function recordPlay(body: Record<string, unknown>): void {
+  // The server stamps played_at itself; playedAt keeps the real time for when it learns to read it.
+  const entry: OutboxEntry = { id: newId(), body: { ...body, playedAt: new Date().toISOString() } };
+  if (isOffline()) {
+    write(enqueue(read(), entry, OUTBOX_MAX));
+    return;
+  }
+  api.post('/api/history', entry.body).catch((e: unknown) => {
+    if (isRetryable(statusOf(e))) write(enqueue(read(), entry, OUTBOX_MAX));
+  });
+}
+
+let flushing = false;
+
+/** Send queued plays oldest first, one at a time. Storage stays the source of truth throughout. */
+export async function flushHistoryOutbox(): Promise<void> {
+  if (flushing || isOffline()) return;
+  flushing = true;
+  const sent = new Set<string>();
+  try {
+    for (;;) {
+      const head = read()[0];
+      // Seen again: storage refused the removal, so stop rather than resend it in a loop.
+      if (!head || sent.has(head.id)) return;
+      sent.add(head.id);
+      try {
+        await api.post('/api/history', head.body);
+      } catch (e) {
+        if (isRetryable(statusOf(e))) return; // still unreachable: try again on the next reconnect
+        // Rejected (4xx): it would fail the same way forever, so drop it.
+      }
+      write(removeEntry(read(), head.id));
+    }
+  } finally {
+    flushing = false;
+  }
+}
+
+/** Plays belong to the signed-in user: drop them on sign-out. */
+export function clearHistoryOutbox(): void {
+  write([]);
+}
+
+let started = false;
+
+/** Flush on startup and whenever the device or server comes back. */
+export function startHistoryOutbox(): void {
+  if (started) return;
+  started = true;
+  window.setTimeout(() => void flushHistoryOutbox(), STARTUP_FLUSH_MS);
+  useConnectivity.subscribe((s, prev) => {
+    const online = s.deviceOnline && s.serverReachable;
+    if (online && !(prev.deviceOnline && prev.serverReachable)) void flushHistoryOutbox();
+  });
+}

@@ -3,6 +3,7 @@ import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton, SkeletonArtwork, SkeletonCard, SkeletonText, SkeletonTrackRow } from '../ui/Skeleton';
 import type { IconName } from '../ui/Icons';
+import { useDocumentTitle } from '../ui/useDocumentTitle';
 
 type Variant = 'home' | 'grid' | 'list' | 'detail' | 'empty';
 
@@ -21,6 +22,7 @@ function Title({ children }: { children: string }) {
 
 /** 404 route. */
 export function NotFound() {
+  useDocumentTitle('Page not found');
   const navigate = useNavigate();
   return (
     <div className={PAGE}>

@@ -8,7 +8,7 @@ import { toast } from '../../ui/toast';
 import { useCommitSpotify } from './api';
 import { ReviewRow } from './ReviewRow';
 import { useImportStore } from './importStore';
-import { decisionOf, effectiveTrack, isHighConfidence, sortForReview } from './reviewState';
+import { decisionOf, effectiveTrack, isHighConfidence, reviewCounts, sortForReview } from './reviewState';
 
 export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPreview; onBack: () => void }) {
   const navigate = useNavigate();
@@ -20,8 +20,7 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
   const [expanded, setExpanded] = useState<number | null>(null);
 
   const rows = useMemo(() => sortForReview(preview.matches), [preview.matches]);
-  const matched = preview.matches.filter((m) => m.match).length;
-  const needReview = preview.matches.filter((m) => m.needsReview || !m.match).length;
+  const counts = reviewCounts(preview.matches);
   const highRows = useMemo(
     () => preview.matches.filter((m) => isHighConfidence(m) && decisionOf(decisions, m.row).status !== 'accepted').map((m) => m.row),
     [preview.matches, decisions],
@@ -77,8 +76,8 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 px-2">
           <p className="text-caption text-fg-2" aria-live="polite">
-            <span className="font-semibold text-fg">{matched}</span> matched,{' '}
-            <span className="font-semibold text-fg">{needReview}</span> need review ·{' '}
+            <span className="font-semibold text-fg">{counts.matched}</span> matched ·{' '}
+            <span className="font-semibold text-fg">{counts.review}</span> {counts.review === 1 ? 'needs' : 'need'} review ·{' '}
             <span className="font-semibold text-fg">{accepted.length}</span> selected
           </p>
           <div className="flex w-full items-center gap-2 sm:w-auto">

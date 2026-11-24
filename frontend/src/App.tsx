@@ -6,9 +6,9 @@ import { RouterProvider, createBrowserRouter } from 'react-router';
 import { setUnauthorizedHandler } from './api/client';
 import { queryClient } from './api/queryClient';
 import { useConnectivity } from './api/connectivity';
-import { clearPersistedQueries } from './api/persist';
+import { resetUserState } from './features/auth/resetUserState';
 import { AppShell } from './layout/AppShell';
-import { LoginPage, ME_KEY, RequireAuth } from './features/auth';
+import { LoginPage, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
 import { ArtistPage } from './features/artist';
 import { AlbumPage, YtPlaylistPage } from './features/album';
@@ -139,9 +139,7 @@ useConnectivity.subscribe((s, prev) => {
 setUnauthorizedHandler(() => {
   if (window.location.pathname === '/login') return;
   const from = router.state.location;
-  queryClient.clear();
-  clearPersistedQueries();
-  queryClient.setQueryData(ME_KEY, null);
+  resetUserState(queryClient);
   void router.navigate('/login', { replace: true, state: { from } });
 });
 

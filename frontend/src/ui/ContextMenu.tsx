@@ -9,6 +9,7 @@ import type { IconName } from './Icons';
 import { Pressable } from './Pressable';
 import { Sheet } from './Sheet';
 import { cn } from './cn';
+import { useModalLayer } from './useModalLayer';
 
 export interface ContextMenuItem {
   label: string;
@@ -74,6 +75,9 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
   const releaseGuard = useRef<(() => void) | undefined>(undefined);
 
   const close = useCallback(() => setOpen(null), []);
+  const menu = useRef<HTMLDivElement>(null);
+  // Popover: focus into the menu, Tab trap, Escape, focus back. No inert: the click-outside layer is a sibling.
+  useModalLayer(menu, !!open && !open.touch, close, { inert: false });
   const openFrom = useCallback(
     (anchor: HTMLElement) => {
       if (disabled) return;
@@ -96,12 +100,9 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
 
   useEffect(() => {
     if (!open || open.touch) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
     window.addEventListener('scroll', close, true);
     return () => {
-      window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', close);
       window.removeEventListener('scroll', close, true);
     };
@@ -188,6 +189,7 @@ export function ContextMenu({ items, children, className, disabled, header }: Co
                 }}
               />
               <motion.div
+                ref={menu}
                 role="menu"
                 className="glass-float fixed z-menu origin-top-left rounded-md border p-1.5"
                 style={{ left: pos.left, top: pos.top, width: MENU_W }}

@@ -81,7 +81,7 @@ export function ResizeHandle({ target, label, edge }: ResizeHandleProps) {
       onDoubleClick={() => show(resetWidth(target))}
       onKeyDown={onKeyDown}
       className={cn(
-        'group absolute top-0 bottom-0 z-10 w-2 cursor-col-resize touch-none outline-none',
+        'group absolute top-0 bottom-0 z-10 w-2 cursor-col-resize touch-none rounded-full outline-none focus-visible:bg-accent/15 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset',
         edge === 'right' ? '-right-1' : '-left-1',
       )}
     >

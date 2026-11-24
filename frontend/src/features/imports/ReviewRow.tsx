@@ -2,7 +2,7 @@ import { motion } from 'motion/react';
 import type { SpotifyMatch, Track } from '../../api/types';
 import { springs, useIsReducedMotion } from '../../design/motion';
 import { usePlayerStore } from '../../player/store';
-import { formatTime } from '../../player/format';
+import { trackDuration } from '../tracks/duration';
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { IconButton } from '../../ui/IconButton';
@@ -20,6 +20,7 @@ function preview(track: Track): void {
 }
 
 function TrackLine({ track }: { track: Track }) {
+  const duration = trackDuration(track.duration);
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3">
       <Artwork src={track.artworkUrl} shape="sm" size={44} />
@@ -35,7 +36,7 @@ function TrackLine({ track }: { track: Track }) {
           <span className="truncate text-caption text-fg-2">{track.artist}</span>
         </div>
       </div>
-      <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+      {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { memo, useRef, useState } from 'react';
 import { Reorder, useDragControls } from 'motion/react';
 import { useIsLiked } from '../../api/queries';
 import type { PlaylistEntry } from '../../api/types';
-import { formatTime } from '../../player/format';
+import { trackDuration } from '../tracks/duration';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { prepareStream } from '../../player/engine';
 import { usePlayerStore } from '../../player/store';
@@ -62,6 +62,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   const confirmed = entry.entryId > 0;
   const hoverTimer = useRef<number | undefined>(undefined);
   const downloaded = useTrackMark(track) === 'downloaded';
+  const duration = trackDuration(track.duration);
   const press = {
     onClick: onPlay,
     // Same as TrackRow: resolve while the finger or mouse is on the row; hover only for a real mouse.
@@ -108,7 +109,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
               </span>
               <Text entry={entry} active={active} />
               {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
-              <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+              {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
             </Pressable>
             <ContextMenuTrigger label={`More options for ${track.title}`} />
           </div>

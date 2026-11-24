@@ -198,12 +198,16 @@ export interface CreatePlaylistInput {
   tracks?: Track[];
 }
 
+/** Temp id each optimistic create put in the list, keyed by its variables (same object in onSuccess). */
+const createTempIds = new WeakMap<CreatePlaylistInput, number>();
+
 export function useCreatePlaylist() {
   return useOptimistic<CreatePlaylistInput, Playlist>({
     mutationKey: ['playlist', 'create'],
     mutationFn: ({ name, tracks }) => api.post<Playlist>('/api/playlists', { name, tracks: tracks ?? [] }),
     touches: () => [qk.playlists],
-    apply: (qc, { name, tracks }) => {
+    apply: (qc, v) => {
+      const { name, tracks } = v;
       const t = tracks ?? [];
       const temp: PlaylistSummary = {
         id: nextTempId(),
@@ -213,9 +217,20 @@ export function useCreatePlaylist() {
         mosaic: t.flatMap((x) => (x.artworkUrl ? [x.artworkUrl] : [])).slice(0, 4),
         updatedAt: new Date().toISOString(),
       };
+      createTempIds.set(v, temp.id);
       qc.setQueryData<PlaylistSummary[]>(qk.playlists, (list) => [temp, ...(list ?? [])]);
     },
-    onSuccess: (qc, playlist) => qc.setQueryData(qk.playlist(playlist.id), playlist),
+    onSuccess: (qc, playlist, v) => {
+      qc.setQueryData(qk.playlist(playlist.id), playlist);
+      // Swap the temp id for the real one now: a tap before the refetch would open /playlist/-1.
+      const tempId = createTempIds.get(v);
+      if (tempId === undefined) return;
+      qc.setQueryData<PlaylistSummary[]>(qk.playlists, (list) => {
+        if (!list) return list;
+        if (list.some((p) => p.id === playlist.id)) return list.filter((p) => p.id !== tempId);
+        return list.map((p) => (p.id === tempId ? { ...p, id: playlist.id } : p));
+      });
+    },
     invalidate: () => [qk.playlists],
     errorMessage: "Couldn't create playlist",
   });
@@ -343,9 +358,12 @@ export function useRemoveFromPlaylist() {
         label: 'Undo',
         onClick: () => {
           if (removalBatch === batch) removalBatch = null;
-          // Re-add newest first so each earlier position is still right when its turn comes.
+          // Re-add newest first so each earlier position is still right when its turn comes, one
+          // request at a time: concurrent inserts can reach the server out of order.
           for (const it of batch.items.slice().reverse())
-            add.mutate({ playlistId, tracks: [it.track], position: it.index, silent: true });
+            void chained(`playlist-undo:${playlistId}`, () =>
+              add.mutateAsync({ playlistId, tracks: [it.track], position: it.index, silent: true }),
+            ).catch(() => undefined);
         },
       },
     });

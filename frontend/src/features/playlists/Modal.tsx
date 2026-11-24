@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { Sheet } from '../../ui/Sheet';
+import { useModalLayer } from '../../ui/useModalLayer';
 
 export interface ModalProps {
   open: boolean;
@@ -37,11 +38,9 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
 
 function Dialog({ onClose, title, children }: Omit<ModalProps, 'open'>) {
   const reduce = useIsReducedMotion();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const panel = useRef<HTMLDivElement>(null);
+  // Presence, not mount: the dialog stays mounted through its exit animation.
+  useModalLayer(panel, useIsPresent(), onClose);
 
   return (
     <div className="fixed inset-0 z-sheet flex items-center justify-center p-6" role="presentation">
@@ -54,6 +53,7 @@ function Dialog({ onClose, title, children }: Omit<ModalProps, 'open'>) {
         onClick={onClose}
       />
       <motion.div
+        ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={title}

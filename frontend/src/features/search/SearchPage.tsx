@@ -15,11 +15,13 @@ import { useRecentSearches } from './recentStore';
 import { useDebounced } from './useDebounced';
 import { useUnifiedResults } from './useUnifiedResults';
 import { pageScroller } from '../../layout/pageScroll';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const URL_DEBOUNCE_MS = 250;
 const DESKTOP_QUERY = '(min-width: 1024px)';
 
 export function SearchPage() {
+  useDocumentTitle('Search');
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const [value, setValue] = useState(q);

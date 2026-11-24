@@ -172,8 +172,8 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
   );
 
   const items: ActionItem[] = [
-    { label: 'Rename', icon: 'lyrics', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
-    { label: 'Change cover', icon: 'plus', onSelect: pickCover },
+    { label: 'Rename', icon: 'edit', onSelect: () => (desktop ? setInlineName(true) : setRenameSheet(true)) },
+    { label: 'Change cover', icon: 'image', onSelect: pickCover },
     ...(cover ? [{ label: 'Remove cover', icon: 'close' as const, onSelect: () => removeCover.mutate({ playlistId: id }) }] : []),
     ...(id > 0
       ? [{ label: 'Share…', icon: 'share' as const, onSelect: onShare ?? (() => shareStore.getState().open('playlist', { id, name: playlist.name })) }]
@@ -329,7 +329,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
                     entry={r.entry}
                     columns={columns}
                     number={r.i + 1}
-                    onPlay={() => usePlayerStore.getState().play(tracks, r.i, context)}
+                    onPlay={() => usePlayerStore.getState().play(tracks, r.i, context, entries.map((e) => e.entryId))}
                     onRemove={() => removeEntry.mutate(id, r.entry.entryId)}
                   />
                 )}

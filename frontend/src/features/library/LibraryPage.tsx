@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { prefetchPlaylist, useHistory, useLikeIds, usePlaylists, useSavedAlbums, useSavedArtists } from '../../api/queries';
-import { useCreatePlaylist } from '../../api/mutations';
 import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { TrackRow } from '../tracks';
@@ -28,6 +26,8 @@ import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
 import { collectionKey } from '../downloads/store';
 import { albumLinks, albumSubtitle } from './albumLinks';
 import { pluralSongs } from './format';
+import { CreatePlaylistDialog } from '../playlists/CreatePlaylist';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 const HISTORY_CONTEXT: PlaybackContext = { kind: 'history', label: 'Recently played', route: '/library/history' };
 
@@ -131,11 +131,11 @@ function ViewToggle({ view, onChange }: { view: LibraryView; onChange: (v: Libra
   );
 }
 
+/** Opens the same name sheet/dialog as the sidebar's "+", on every screen size. */
 function NewPlaylistTile({ view }: { view: LibraryView }) {
-  const navigate = useNavigate();
-  const { mutate, isPending } = useCreatePlaylist();
-  const create = () =>
-    mutate({ name: 'New Playlist' }, { onSuccess: (p) => void navigate(`/playlist/${p.id}`) });
+  const [naming, setNaming] = useState(false);
+  const create = () => setNaming(true);
+  const dialog = <CreatePlaylistDialog open={naming} onClose={() => setNaming(false)} />;
 
   const art = (
     <div className="flex aspect-square w-full items-center justify-center bg-surface-high text-fg-2">
@@ -143,15 +143,21 @@ function NewPlaylistTile({ view }: { view: LibraryView }) {
     </div>
   );
   return view === 'list' ? (
-    <Pressable onClick={create} disabled={isPending} className="flex min-h-16 w-full items-center gap-3 rounded-md px-1 py-1.5 text-left">
-      <div className="size-14 shrink-0 overflow-hidden rounded-xs">{art}</div>
-      <span className="text-body font-semibold text-fg">New playlist</span>
-    </Pressable>
+    <>
+      <Pressable onClick={create} className="flex min-h-16 w-full items-center gap-3 rounded-md px-1 py-1.5 text-left">
+        <div className="size-14 shrink-0 overflow-hidden rounded-xs">{art}</div>
+        <span className="text-body font-semibold text-fg">New playlist</span>
+      </Pressable>
+      {dialog}
+    </>
   ) : (
-    <Pressable onClick={create} disabled={isPending} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-      <div className="w-full overflow-hidden rounded-md">{art}</div>
-      <span className="truncate text-body font-semibold text-fg">New playlist</span>
-    </Pressable>
+    <>
+      <Pressable onClick={create} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+        <div className="w-full overflow-hidden rounded-md">{art}</div>
+        <span className="truncate text-body font-semibold text-fg">New playlist</span>
+      </Pressable>
+      {dialog}
+    </>
   );
 }
 
@@ -215,6 +221,7 @@ function DownloadsArt({ iconSize }: { iconSize: number }) {
 
 /** /library */
 export function LibraryPage() {
+  useDocumentTitle('Your Library');
   const qc = useQueryClient();
   const desktop = useIsDesktop();
   const [filter, setFilter] = useState<Filter | null>(null);

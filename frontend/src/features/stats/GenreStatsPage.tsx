@@ -12,6 +12,7 @@ import { ArtistRankList, RankedTrackList } from './lists';
 import { PAGE, statsPath } from './paths';
 import { useStatsParams } from './range';
 import { TimelineChart } from './TimelineChart';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 function Mosaic({ urls, genre }: { urls: string[]; genre: string }) {
   if (urls.length >= 4) {
@@ -37,6 +38,7 @@ export function GenreStatsPage() {
   const params = useStatsParams();
   const q = useGenreStats(genre, params.range, params.sort);
   const data = q.data;
+  useDocumentTitle(genreLabel(genre));
   const context = useMemo<PlaybackContext>(
     () => ({ kind: 'other', label: genreLabel(genre), route: statsPath.genre(genre, params.search) }),
     [genre, params.search],

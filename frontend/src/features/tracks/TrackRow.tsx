@@ -1,7 +1,7 @@
 import { memo, useRef } from 'react';
 import type { Label, Track } from '../../api/types';
 import { prepareStream } from '../../player/engine';
-import { formatTime } from '../../player/format';
+import { trackDuration } from './duration';
 import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
@@ -89,6 +89,7 @@ function TrackRowImpl({
     'aria-label': `Play ${track.title} by ${track.artist}`,
   };
   const shownLabels = track.labels.filter((l) => !hideLabels.includes(l));
+  const duration = trackDuration(track.duration);
 
   return (
     <SwipeRow actionLabel="Queue" actionIcon="queue" className={className} onCommit={() => addToQueueWithUndo(track)}>
@@ -141,7 +142,7 @@ function TrackRowImpl({
               </span>
               {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
               {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
-              <span className="tabular shrink-0 text-caption text-fg-3">{formatTime(track.duration)}</span>
+              {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
               {trailing}
             </Pressable>
             <ContextMenuTrigger label={`More options for ${track.title}`} />

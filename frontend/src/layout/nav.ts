@@ -16,24 +16,47 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 /** Desktop sidebar only (mobile tab bar stays at three tabs); reached on mobile via in-page links. */
 export const SECONDARY_NAV_ITEMS: readonly NavItem[] = [
-  { to: '/stats', label: 'Stats', icon: 'clock' },
-  { to: '/import', label: 'Import', icon: 'plus' },
-  { to: '/shares', label: 'Shares', icon: 'share' },
+  { to: '/stats', label: 'Stats', icon: 'clock', prefix: '/stats' },
+  { to: '/import', label: 'Import', icon: 'plus', prefix: '/import' },
+  { to: '/shares', label: 'Shares', icon: 'share', prefix: '/shares' },
 ];
 
+/** Exact path, or a path under the item's prefix on a segment boundary ("/stats/artist/x", not "/statsx"). */
 export function isNavActive(item: NavItem, pathname: string): boolean {
-  return item.prefix ? pathname.startsWith(item.prefix) : pathname === item.to;
+  if (!item.prefix) return pathname === item.to;
+  return pathname === item.prefix || pathname.startsWith(`${item.prefix}/`);
 }
 
-/** Tab the user was last in; kept while they are on a screen pushed from it (a playlist, an album). */
-let lastTab = '/';
+/** The matching item with the longest path, or null. */
+function bestMatch(items: readonly NavItem[], pathname: string): NavItem | null {
+  let best: NavItem | null = null;
+  for (const item of items) {
+    if (!isNavActive(item, pathname)) continue;
+    if (!best || (item.prefix ?? item.to).length > (best.prefix ?? best.to).length) best = item;
+  }
+  return best;
+}
+
+/** Tab the user was last in; kept while they are on a screen pushed from it (a playlist, an album). Null before any tab. */
+let lastTab: string | null = null;
 
 /**
- * The item to show active for `pathname`: the matching tab, or, on a non-tab route, the tab the user
- * came from. Tapping a tab still goes to its root; this only drives the highlight.
+ * Desktop sidebar: only the most specific item matching `pathname`, else nothing (a playlist route
+ * lights its sidebar playlist, not Home).
  */
-export function activeNavTo(items: readonly NavItem[], pathname: string): string {
-  const hit = items.find((item) => isNavActive(item, pathname));
+export function activeSidebarTo(items: readonly NavItem[], pathname: string): string | null {
+  const hit = bestMatch(items, pathname);
+  if (hit && NAV_ITEMS.includes(hit)) lastTab = hit.to;
+  return hit?.to ?? null;
+}
+
+/**
+ * Mobile tab bar: the matching tab, or, on a pushed screen, the tab the user came from. A deep link
+ * with no tab visited yet lights nothing. Tapping a tab still goes to its root; this only drives the highlight.
+ */
+export function activeTabTo(items: readonly NavItem[], pathname: string): string | null {
+  const hit = bestMatch(items, pathname);
   if (hit) lastTab = hit.to;
-  return hit?.to ?? (items.some((item) => item.to === lastTab) ? lastTab : '/');
+  if (hit) return hit.to;
+  return lastTab !== null && items.some((item) => item.to === lastTab) ? lastTab : null;
 }

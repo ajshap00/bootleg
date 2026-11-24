@@ -23,11 +23,12 @@ export function PlayerBar() {
   const panel = useUiStore((s) => s.rightPanel);
   const toggle = useUiStore((s) => s.toggleRightPanel);
   // The page keeps 800px: on a narrow window Now Playing stays hidden (the bar shows the track).
+  // With nothing loaded it stays hidden too (see panelVisible); the choice is kept for the next song.
   const noRoom = useUiStore((s) => s.panelNoRoom);
   const toggleNow = () => {
-    if (!noRoom) return toggle('now');
+    if (track && !noRoom) return toggle('now');
     if (panel !== 'now') toggle('now');
-    toast('Widen the window or collapse the sidebar to show Now Playing');
+    toast(track ? 'Widen the window or collapse the sidebar to show Now Playing' : 'Play something to see Now Playing');
   };
 
   return (
@@ -82,7 +83,7 @@ export function PlayerBar() {
 
       <div className="flex items-center justify-end gap-1">
         <SleepIndicator className="mr-1" />
-        <PlayerToggle icon="now-playing" label="Now Playing view" active={panel === 'now' && !noRoom} iconSize={20} onClick={toggleNow} />
+        <PlayerToggle icon="now-playing" label="Now Playing view" active={panel === 'now' && !noRoom && !!track} iconSize={20} onClick={toggleNow} />
         <PlayerToggle icon="lyrics" label="Lyrics" active={panel === 'lyrics'} iconSize={20} onClick={() => toggle('lyrics')} />
         <PlayerToggle icon="queue" label="Queue" active={panel === 'queue'} iconSize={20} onClick={() => toggle('queue')} />
         <DevicesButton iconSize={20} />

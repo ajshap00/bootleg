@@ -1,13 +1,17 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { PersistStorage, StorageValue } from 'zustand/middleware';
 import { api } from '../api/client';
 import type { Track } from '../api/types';
 import { useProgress } from './progress';
+import { shallowSame, windowQueue } from './persistWindow';
 
 export interface QueueItem {
   /** Unique per queue entry, so the same track can appear twice. */
   uid: string;
   track: Track;
+  /** Playlist entry this item was queued from, when played from a playlist row (duplicates differ). */
+  entryId?: number;
 }
 
 export interface PlaybackContext {
@@ -55,7 +59,8 @@ interface PlayerData {
 }
 
 interface PlayerActions {
-  play: (tracks: Track[], startIndex?: number, context?: PlaybackContext | null) => void;
+  /** `entryIds`: the playlist entry of each track, parallel to `tracks` (playing from a playlist). */
+  play: (tracks: Track[], startIndex?: number, context?: PlaybackContext | null, entryIds?: number[]) => void;
   /**
    * Take over a session from another device (Connect): `tracks` is already in play order, so
    * nothing is reshuffled, and `playing` is kept as given. Seek afterwards for the position.
@@ -154,14 +159,54 @@ const initial: PlayerData = {
   leveling: true,
 };
 
+type PersistedPlayer = Pick<
+  PlayerData,
+  'volume' | 'shuffle' | 'repeat' | 'autoplay' | 'crossfadeSeconds' | 'leveling' | 'current' | 'queue' | 'index' | 'nextUp' | 'fromNextUp' | 'unshuffled' | 'context'
+>;
+
+let lastPersisted: PersistedPlayer | null = null;
+
+/**
+ * localStorage for the persist middleware that never throws (a full quota must not abort the
+ * set() that triggered the write, and with it an engine handler), skips writes when no persisted
+ * field changed, and stores only a window of a long queue.
+ */
+const playerStorage: PersistStorage<PersistedPlayer> = {
+  getItem: (name) => {
+    try {
+      const raw = localStorage.getItem(name);
+      return raw ? (JSON.parse(raw) as StorageValue<PersistedPlayer>) : null;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    const state = value.state;
+    if (shallowSame(state as unknown as Record<string, unknown>, lastPersisted as unknown as Record<string, unknown> | null)) return;
+    lastPersisted = state;
+    try {
+      localStorage.setItem(name, JSON.stringify({ ...value, state: { ...state, ...windowQueue(state) } }));
+    } catch {
+      /* quota exceeded or storage unavailable: keep playing, the state just isn't saved */
+    }
+  },
+  removeItem: (name) => {
+    try {
+      localStorage.removeItem(name);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
+
 export const usePlayerStore = create<PlayerState>()(
   persist(
     (set, get) => ({
       ...initial,
 
-      play: (tracks, startIndex = 0, context = null) => {
+      play: (tracks, startIndex = 0, context = null, entryIds) => {
         if (tracks.length === 0) return;
-        const items = makeItems(tracks);
+        const items = makeItems(tracks).map((it, i) => (entryIds?.[i] !== undefined ? { ...it, entryId: entryIds[i] } : it));
         const start = Math.min(Math.max(startIndex, 0), items.length - 1);
         const first = items[start] as QueueItem;
         const { shuffle, loadToken } = get();
@@ -313,7 +358,7 @@ export const usePlayerStore = create<PlayerState>()(
       clearNextUp: () => set({ nextUp: [] }),
       replaceTrack: (uid, track) => {
         const s = get();
-        const swap = (i: QueueItem) => (i.uid === uid ? { uid, track } : i);
+        const swap = (i: QueueItem) => (i.uid === uid ? { ...i, track } : i);
         set({
           queue: s.queue.map(swap),
           nextUp: s.nextUp.map(swap),
@@ -321,8 +366,19 @@ export const usePlayerStore = create<PlayerState>()(
           current: s.current ? swap(s.current) : null,
         });
       },
+      // The loadToken bump makes the engine stop and forget the loaded track.
       resetSession: () =>
-        set({ queue: [], index: 0, nextUp: [], current: null, fromNextUp: false, unshuffled: null, context: null, playing: false }),
+        set({
+          queue: [],
+          index: 0,
+          nextUp: [],
+          current: null,
+          fromNextUp: false,
+          unshuffled: null,
+          context: null,
+          playing: false,
+          loadToken: get().loadToken + 1,
+        }),
 
       setShuffle: (on) => {
         const s = get();
@@ -399,6 +455,9 @@ export const usePlayerStore = create<PlayerState>()(
     {
       name: 'bootleg-player',
       version: 1,
+      storage: playerStorage,
+      // Raw references: playerStorage skips the write when none changed (status, progress and
+      // seek updates), so nothing here may build a new array or object.
       partialize: (s) => ({
         volume: s.volume,
         shuffle: s.shuffle,

@@ -9,7 +9,7 @@ export const COLLECTION_HEADER =
   'flex items-end gap-[clamp(16px,3.5cqw,32px)] px-[clamp(16px,3.5cqw,32px)] pt-[clamp(24px,5cqw,48px)] pb-[clamp(20px,3.5cqw,32px)]';
 
 /** Cover art: about 128 px in a narrow main column, up to 232 px in a wide one. */
-export const COLLECTION_COVER = 'w-[clamp(128px,24cqw,232px)] shrink-0 shadow-[0_24px_60px_rgb(0_0_0/0.5)]';
+export const COLLECTION_COVER = 'w-[clamp(128px,24cqw,232px)] shrink-0 rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)]';
 
 /** Page title: replaces text-display (34 px) with a size that follows the column. */
 export const COLLECTION_TITLE = 'text-[clamp(26px,4.4cqw,52px)] leading-[1.08] tracking-[-0.03em]';

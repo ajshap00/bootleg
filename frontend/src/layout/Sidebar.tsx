@@ -8,7 +8,7 @@ import { PressableLink } from '../ui/Pressable';
 import { cn } from '../ui/cn';
 import { LogoMark, Wordmark } from '../ui/Logo';
 import { preloadRoute } from './lazyRoutes';
-import { NAV_ITEMS, SECONDARY_NAV_ITEMS, activeNavTo } from './nav';
+import { NAV_ITEMS, SECONDARY_NAV_ITEMS, activeSidebarTo } from './nav';
 import { toggleSidebar } from './panelSizes';
 import { ResizeHandle } from './ResizeHandle';
 import { useUiStore } from './uiStore';
@@ -44,8 +44,8 @@ function Brand({ collapsed }: { collapsed: boolean }) {
  */
 export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
   const { pathname } = useLocation();
-  // Settings has its own row below; elsewhere a pushed screen keeps the tab it came from lit.
-  const activeTo = pathname === '/settings' ? null : activeNavTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname);
+  // Only the most specific match: a pushed screen (playlist, album) lights nothing here. Settings has its own row below.
+  const activeTo = activeSidebarTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname);
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   return (
     <aside

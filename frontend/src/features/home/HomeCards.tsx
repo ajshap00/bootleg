@@ -121,7 +121,15 @@ export function PlayButton({
 
 function Art({ item }: { item: HomeItem }) {
   if (item.playlist) return <PlaylistArt playlist={item.playlist} />;
-  return <Artwork src={item.artworkUrl} alt="" shape={item.kind === 'artist' ? 'full' : 'md'} className="w-full" />;
+  return (
+    <Artwork
+      src={item.artworkUrl}
+      alt=""
+      shape={item.kind === 'artist' ? 'full' : 'md'}
+      className="w-full"
+      fallback={<ArtInitials name={item.title} className="text-heading" />}
+    />
+  );
 }
 
 // Desktop hover: the art rises a little and its shadow deepens. Touch and reduced motion: no lift.
@@ -176,6 +184,15 @@ function initials(name: string): string {
     .join('');
 }
 
+/** Initials over the placeholder fill: stands in for missing art (an artist whose page is not cached yet). */
+export function ArtInitials({ name, className }: { name: string; className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn('absolute inset-0 flex items-center justify-center bg-surface-high font-bold text-fg-2', className)}>
+      {initials(name)}
+    </span>
+  );
+}
+
 /** Square art filling the tile's height, flush with its left edge; the tile's radius clips it. Narrow tile: artists turn round. */
 function TileArt({ item }: { item: HomeItem }) {
   return (
@@ -189,11 +206,7 @@ function TileArt({ item }: { item: HomeItem }) {
           alt=""
           shape="none"
           className="size-full"
-          fallback={
-            <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-surface-high text-body font-bold text-fg-2">
-              {initials(item.title)}
-            </span>
-          }
+          fallback={<ArtInitials name={item.title} className="text-body" />}
         />
       )}
     </div>

@@ -30,6 +30,7 @@ export type IconName =
   | 'settings'
   | 'clock'
   | 'edit'
+  | 'image'
   | 'artist'
   | 'disc'
   | 'alert'
@@ -277,6 +278,15 @@ const glyphs: Record<IconName, { filled?: boolean; node: ReactNode }> = {
   },
   edit: {
     node: <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />,
+  },
+  image: {
+    node: (
+      <>
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <circle cx="9" cy="9.5" r="1.75" />
+        <path d="m3.5 18 5.5-5.5 4 4 2.5-2.5 5 5" />
+      </>
+    ),
   },
   // Source marks (monochrome): disc with a ring and play, cloud with bars, rounded play tile.
   ytmusic: {

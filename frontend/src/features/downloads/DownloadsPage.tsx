@@ -3,10 +3,11 @@ import { useIsOffline } from '../../api/connectivity';
 import { Button } from '../../ui/Button';
 import { EmptyState } from '../../ui/EmptyState';
 import { Sheet } from '../../ui/Sheet';
-import { PageHeader } from '../library/PageHeader';
+import { PageHeader } from '../../ui/PageHeader';
 import { DownloadsList } from './DownloadsList';
 import { formatBytes, useDownloadedCollections, useStorageEstimate } from './hooks';
 import { downloadsSupported, removeAll } from './manager';
+import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 function StorageMeter() {
   const est = useStorageEstimate();
@@ -27,6 +28,7 @@ function StorageMeter() {
 
 /** /library/downloads */
 export function DownloadsPage() {
+  useDocumentTitle('Downloads');
   const items = useDownloadedCollections();
   const offline = useIsOffline();
   const [confirm, setConfirm] = useState(false);

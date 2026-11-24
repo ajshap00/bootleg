@@ -4,12 +4,12 @@ import { springs } from '../design/motion';
 import { PressableLink } from '../ui/Pressable';
 import { Icon } from '../ui/Icons';
 import { cn } from '../ui/cn';
-import { NAV_ITEMS, activeNavTo } from './nav';
+import { NAV_ITEMS, activeTabTo } from './nav';
 
 /** Mobile bottom navigation. */
 export function TabBar() {
   const { pathname } = useLocation();
-  const activeTo = activeNavTo(NAV_ITEMS, pathname);
+  const activeTo = activeTabTo(NAV_ITEMS, pathname);
   return (
     // No background of its own: the shell's bottom dock (AppShell) paints behind it and the mini player.
     // The bottom safe-area inset is applied here and nowhere else.

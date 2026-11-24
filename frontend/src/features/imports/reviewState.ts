@@ -50,11 +50,18 @@ export function isHighConfidence(m: SpotifyMatch): boolean {
   return !!m.match && !m.needsReview;
 }
 
-/** Matches at or above this confidence start accepted. */
+/** Floor for starting accepted, on top of the server's review flag (local files are flagged up to 0.8). */
 export const PRESELECT_AT = 0.7;
 
+/** Only confident, unflagged matches start accepted; anything the server wants reviewed waits for the user. */
 export function preselect(p: { matches: readonly SpotifyMatch[] }): Decisions {
   const out: Record<number, Decision> = {};
-  for (const m of p.matches) if (m.match && m.confidence >= PRESELECT_AT) out[m.row] = { status: 'accepted', pick: null };
+  for (const m of p.matches) if (isHighConfidence(m) && m.confidence >= PRESELECT_AT) out[m.row] = { status: 'accepted', pick: null };
   return out;
+}
+
+/** Disjoint counts for the summary line: every row is either matched or needs review, never both. */
+export function reviewCounts(matches: readonly Pick<SpotifyMatch, 'match' | 'needsReview'>[]): { matched: number; review: number } {
+  const review = matches.filter((m) => !m.match || m.needsReview).length;
+  return { matched: matches.length - review, review };
 }

@@ -85,7 +85,8 @@ export function CollapsingHeader({
       >
         {artwork && (
           <motion.div
-            className="w-[min(62vw,260px)] shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
+            // The shadow sits on the art itself so it follows the art's own radius (round, md or lg).
+            className="w-[min(62vw,260px)] *:shadow-[0_24px_60px_rgb(0_0_0/0.5)]"
             style={{ scale: artScale, opacity: artOpacity, y: artY, transformOrigin: 'center top' }}
           >
             {artwork}

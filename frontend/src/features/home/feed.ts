@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { qk } from '../../api/queries';
 import type { ArtistPage, HistoryEntry, Mixtape, PlaylistSummary, SearchResults, TopResult } from '../../api/types';
 import { mixtapeKey } from '../mixtape/api';
+import { albumIdentity, primaryArtist } from './artistName';
 import { entityRoute } from './entity';
 import type { Entity, EntityKind } from './entity';
 import type { Visit } from './visits';
@@ -30,10 +31,6 @@ function parseTime(s: string): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-/** "Birdman, Lil Wayne" -> "Birdman": the artistId belongs to the first credited artist. */
-function primaryArtist(name: string): string {
-  return name.split(/,\s*|\s+&\s+|\s+x\s+/i)[0]?.trim() || name;
-}
 
 function fromTop(top: TopResult | null): Entity | null {
   switch (top?.type) {
@@ -145,12 +142,16 @@ export function playedEntities(history: HistoryEntry[], qc: QueryClient, now = D
       // Segments carry the song title, not the tape's: only the cached mixtape knows it.
       const m = qc.getQueryData<Mixtape>(mixtapeKey(parent));
       if (m) bump({ kind: 'mixtape', id: parent, title: m.title, subtitle: m.artist, artworkUrl: m.artworkUrl ?? t.artworkUrl }, at);
-    } else if (t.albumId) {
-      bump({ kind: 'album', id: t.albumId, title: t.album ?? t.title, subtitle: primaryArtist(t.artist), artworkUrl: t.artworkUrl }, at);
+    }
+    // The cached artist page knows the real name; the credit line alone can only be split by rule.
+    const page = t.artistId ? qc.getQueryData<ArtistPage>(qk.artist(t.artistId)) : undefined;
+    const artist = primaryArtist(t.artist, page?.name);
+    if (!list && !parent && t.albumId) {
+      bump({ kind: 'album', id: t.albumId, title: t.album ?? t.title, subtitle: artist, artworkUrl: t.artworkUrl }, at);
     }
     if (t.artistId) {
-      const a = qc.getQueryData<ArtistPage>(qk.artist(t.artistId));
-      bump({ kind: 'artist', id: t.artistId, title: a?.name ?? primaryArtist(t.artist), artworkUrl: a?.artworkUrl ?? t.artworkUrl }, at);
+      // Never the song's album art: an artist shows its own picture or the initials placeholder.
+      bump({ kind: 'artist', id: t.artistId, title: artist, artworkUrl: page?.artworkUrl ?? null }, at);
     }
   });
   return [...map.values()];
@@ -200,6 +201,23 @@ export function scoreItems({ plays, visits, searched, playlists, now = Date.now(
     const keep = artistByName.get(name);
     if (!keep) {
       artistByName.set(name, item);
+      continue;
+    }
+    keep.score += item.score;
+    keep.lastAt = Math.max(keep.lastAt, item.lastAt);
+    keep.plays += item.plays;
+    keep.artworkUrl ??= item.artworkUrl;
+    items.delete(item.key);
+  }
+
+  // Likewise one album under several ids (an edition, a re-upload): merge by title and first artist.
+  const albumByName = new Map<string, HomeItem>();
+  for (const item of [...items.values()].filter((i) => i.kind === 'album').sort((a, b) => b.score - a.score)) {
+    const name = albumIdentity(item.title, item.subtitle);
+    if (!name) continue;
+    const keep = albumByName.get(name);
+    if (!keep) {
+      albumByName.set(name, item);
       continue;
     }
     keep.score += item.score;

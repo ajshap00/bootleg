@@ -111,7 +111,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           onClick={onSave}
         />
       )}
-      <IconButton icon="more" label="More" variant="filled" className="size-12" onClick={() => setMore(true)} />
+      <IconButton icon="more" label="More album actions" variant="filled" className="size-12" onClick={() => setMore(true)} />
     </div>
   );
 
@@ -170,6 +170,7 @@ export function AlbumView({ page, route, onSave, saved }: AlbumViewProps) {
           <button
             type="button"
             aria-expanded={descOpen}
+            aria-label={descOpen ? 'Show less of the description' : 'Show full description'}
             onClick={() => setDescOpen((v) => !v)}
             className="mt-1 inline-flex min-h-11 items-center text-caption font-semibold text-fg"
           >
