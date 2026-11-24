@@ -114,25 +114,14 @@ function BandSlider({
     const db = Math.round((EQ_MIN_DB + f * (EQ_MAX_DB - EQ_MIN_DB)) / STEP) * STEP;
     if (db !== value) onChange(index, db);
   };
-  // Touch waits for a vertical move (or a plain tap): a sideways swipe that scrolls the strip must not set the band.
-  const pendingTouch = useRef(false);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (disabled || e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
-    pendingTouch.current = e.pointerType === 'touch';
-    if (!pendingTouch.current) commit(e.clientY);
-  };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
-    pendingTouch.current = false;
     commit(e.clientY);
   };
   const end = (e: PointerEvent<HTMLDivElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    // A tap that never moved still sets the band; a cancel (the browser took the swipe) does not.
-    if (pendingTouch.current && e.type === 'pointerup') commit(e.clientY);
-    pendingTouch.current = false;
     setDragging(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -176,13 +165,12 @@ function BandSlider({
         aria-valuetext={`${spokenDb(value)} dB at ${spokenFreq(freq)}`}
         aria-disabled={disabled || undefined}
         onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
+        onPointerMove={(e) => dragging && commit(e.clientY)}
         onPointerUp={end}
         onPointerCancel={end}
         onDoubleClick={() => !disabled && onChange(index, 0)}
         onKeyDown={onKeyDown}
-        // pan-x: a vertical drag moves the band, a sideways swipe scrolls the band strip.
-        className="group relative h-44 w-full touch-pan-x select-none rounded-md outline-none focus-visible:bg-surface-high"
+        className="group relative h-44 w-full touch-none select-none rounded-md outline-none focus-visible:bg-surface-high"
       >
         <div ref={trackRef} className="absolute inset-x-0 top-3 bottom-3">
           <div className="absolute inset-y-0 left-1/2 w-1 -translate-x-1/2 rounded-full bg-surface-hover" />
@@ -273,15 +261,12 @@ export function EqualizerSection() {
             })}
           </div>
 
-          {/* Touch: every band is at least 44 px wide; on a phone the curve and bands scroll sideways together. */}
-          <div className={cn('no-scrollbar overflow-x-auto overscroll-x-contain px-2 pt-1', off && 'opacity-50')}>
-            <div className="pointer-coarse:min-w-[440px]">
-              <ResponseCurve gains={gains} active={enabled} />
-              <div className="mt-2 grid grid-cols-10">
-                {EQ_FREQUENCIES.map((freq, i) => (
-                  <BandSlider key={freq} index={i} freq={freq} value={gains[i] ?? 0} disabled={off} onChange={setBand} />
-                ))}
-              </div>
+          <div className={cn('px-2 pt-1', off && 'opacity-50')}>
+            <ResponseCurve gains={gains} active={enabled} />
+            <div className="mt-2 grid grid-cols-10">
+              {EQ_FREQUENCIES.map((freq, i) => (
+                <BandSlider key={freq} index={i} freq={freq} value={gains[i] ?? 0} disabled={off} onChange={setBand} />
+              ))}
             </div>
           </div>
 
