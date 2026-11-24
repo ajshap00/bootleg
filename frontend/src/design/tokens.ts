@@ -4,7 +4,7 @@
  */
 
 export const colors = {
-  bg: '#09090b',
+  bg: '#0c0c0f',
   bgElevated: '#121216',
   surface: '#17171c',
   surfaceHigh: '#1f1f26',

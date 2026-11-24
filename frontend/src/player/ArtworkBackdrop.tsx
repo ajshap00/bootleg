@@ -38,7 +38,12 @@ function washStyle(c: ArtworkColors): CSSProperties {
   const a = rgb(toBackdrop(c.dominant));
   const b = rgb(toBackdrop(c.secondary));
   return {
-    background: `radial-gradient(60% 42% at 14% 0%, rgb(${a} / 0.5), transparent 72%), radial-gradient(55% 38% at 92% 4%, rgb(${b} / 0.42), transparent 74%)`,
+    // Corner glows over a top-to-bottom wash of the artwork colour, so the page never reads as flat black.
+    background: [
+      `radial-gradient(60% 42% at 14% 0%, rgb(${a} / 0.5), transparent 72%)`,
+      `radial-gradient(55% 38% at 92% 4%, rgb(${b} / 0.42), transparent 74%)`,
+      `linear-gradient(180deg, rgb(${a} / 0.42) 0%, rgb(${a} / 0.26) 30%, rgb(${b} / 0.15) 65%, rgb(${b} / 0.08) 100%)`,
+    ].join(', '),
   };
 }
 
@@ -49,7 +54,12 @@ function washStyle(c: ArtworkColors): CSSProperties {
  */
 export function AmbientWash() {
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-bg">
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-bg"
+      // Off-black base, a shade lighter at the top, under the artwork wash.
+      style={{ backgroundImage: 'linear-gradient(180deg, #18181e 0%, #121216 50%, #0e0e12 100%)' }}
+    >
       <div
         className="absolute -inset-[12%] will-change-transform"
         style={{ animation: 'ambient-drift 40s ease-in-out infinite alternate' }}
