@@ -1,0 +1,28 @@
+import type { Track } from '../api/types';
+import type { QueueItem } from './store';
+
+/**
+ * What the active device last sent of its queue window. Entry ids alone are not enough: a
+ * resolve-on-play entry keeps its id when its audio resolves, and the server must get the new track.
+ */
+export function queueKeyOf(items: readonly QueueItem[]): string {
+  return items.map((i) => `${i.uid}|${i.track.id}|${i.track.videoId}`).join(',');
+}
+
+type Published = { track: Track; queue: Track[]; queueIds: readonly string[]; index: number };
+
+/**
+ * Whether the published queue's slot at `index` is the current entry: the same track, or the
+ * publisher's entry for it (a parallel entry id at `index`) holding an older copy of the track.
+ */
+export function slotIsCurrent(r: Published): boolean {
+  const slot = r.queue[r.index];
+  if (!slot) return false;
+  return slot.id === r.track.id || (r.queueIds.length === r.queue.length && r.queueIds[r.index] !== undefined);
+}
+
+/** The queue a device takes over from the active one: the whole published window when it lines up, else the current track alone. */
+export function adoptionFor(r: Published): { tracks: Track[]; index: number } {
+  if (!slotIsCurrent(r)) return { tracks: [r.track], index: 0 };
+  return { tracks: r.queue.map((t, i) => (i === r.index ? r.track : t)), index: r.index };
+}

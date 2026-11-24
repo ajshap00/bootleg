@@ -120,10 +120,12 @@ def test_reimport_is_idempotent_and_newer_export_adds_only_new(login, client):
     assert upload(client, ("a.json", old)).json()["playsImported"] == 3
     again = upload(client, ("a.json", old), ("b.json", old)).json()  # same file twice in one upload too
     assert again["playsImported"] == 0 and again["duplicates"] == 6
-    newer = old + [ext("A", "X", at=NOW - timedelta(days=1))]
+    assert again["tracks"] == 0 and again["artists"] == 0  # counts describe what this upload added
+    newer = old + [ext("A", "X", at=NOW - timedelta(days=1)), ext("B", "Y", at=NOW - timedelta(days=2))]
     rep = upload(client, ("c.json", newer)).json()
-    assert rep["playsImported"] == 1 and rep["duplicates"] == 3
-    assert client.get("/api/stats/overview?days=0").json()["totals"]["streams"] == 4
+    assert rep["playsImported"] == 2 and rep["duplicates"] == 3
+    assert rep["tracks"] == 2 and rep["artists"] == 2
+    assert client.get("/api/stats/overview?days=0").json()["totals"]["streams"] == 5
 
 
 def test_extended_supersedes_account_data_in_its_span(login, client):

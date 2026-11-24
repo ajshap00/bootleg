@@ -48,16 +48,17 @@ export function MoreSheet({ page, open, onClose, extra = [] }: { page: AlbumPage
   for (const e of extra) items.push({ label: e.label, icon: e.icon, danger: e.danger, disabled: e.disabled, run: e.onSelect });
   return (
     <Sheet open={open} onClose={onClose} title={page.title}>
-      <ul className="px-2 pb-4">
+      <ul role="menu" className="px-2 pb-4">
         {items.map((it) => (
-          <li key={it.label}>
+          <li key={it.label} role="none">
             {it.disabled ? (
-              <div className="flex min-h-12 w-full items-center gap-4 px-4 text-body text-fg-2">
+              <div role="menuitem" aria-disabled="true" className="flex min-h-12 w-full items-center gap-4 px-4 text-body text-fg-2">
                 <Icon name={it.icon} size={20} />
                 {it.label}
               </div>
             ) : (
             <Pressable
+              role="menuitem"
               pressScale={0.98}
               onClick={() => {
                 it.run();

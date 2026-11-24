@@ -148,3 +148,19 @@ def test_stored_source_upgrades_youtube_to_ytmusic_only(login, client):
     assert client.get("/api/history?limit=1").json()[0]["track"]["source"] == "ytmusic"  # never back
     client.post("/api/history", json={"track": {**yt_copy, "source": "soundcloud"}})
     assert client.get("/api/history?limit=1").json()[0]["track"]["source"] == "ytmusic"
+
+
+def test_resolved_spotify_play_keeps_one_identity(login, client):
+    """A `spotify:` track playing its YouTube match is one song: history, likes and the stored row
+    keep the catalog id, and the row stays resolve-on-play (the server picks the audio each play)."""
+    login()
+    played = track("spotify:abc", videoId="yt000000001", source="spotify", title="Song", artist="Artist")
+    client.put("/api/library/likes", json=played)
+    client.post("/api/history", json={"track": played, "position": 30})
+    client.post("/api/history", json={"track": played})
+    assert client.get("/api/library/like-ids").json() == ["spotify:abc"]
+    hist = client.get("/api/history?limit=5").json()
+    assert [h["track"]["id"] for h in hist] == ["spotify:abc", "spotify:abc"]
+    stored = hist[0]["track"]
+    assert (stored["videoId"], stored["source"], stored["artist"]) == ("spotify:abc", "spotify", "Artist")
+    assert client.get("/api/stats/overview?days=30").json()["tracks"][0]["streams"] == 2

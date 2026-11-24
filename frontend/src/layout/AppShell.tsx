@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Outlet } from 'react-router';
 import { AmbientWash } from '../player/ArtworkBackdrop';
+import { useIsOffline } from '../api/connectivity';
+import { Icon } from '../ui/Icons';
 import { ToastHost } from '../ui/ToastHost';
 import { cn } from '../ui/cn';
 import { PageTransition } from './PageTransition';
@@ -60,6 +62,7 @@ function useDocumentPinned() {
  */
 export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent }: AppShellProps) {
   const desktop = useIsDesktop();
+  const offline = useIsOffline();
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore(panelVisible);
   useDocumentPinned();
@@ -120,6 +123,16 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
           className="glass fixed inset-x-0 bottom-0 z-nav border-t border-[var(--glass-edge)]"
           style={{ height: 'var(--chrome-bottom)' }}
         />
+      )}
+      {/* Pages already open keep showing what they loaded: this says it may be stale. Under overlays and toasts. */}
+      {offline && (
+        <p
+          className="glass-float pointer-events-none fixed left-1/2 z-nav flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-caption font-semibold text-fg-2"
+          style={{ bottom: 'calc(var(--chrome-bottom, var(--safe-bottom)) + 12px)', marginLeft: desktop ? `calc((var(--sidebar-w) - ${panelOpen ? 'var(--right-panel-w)' : '0px'}) / 2)` : 0 }}
+        >
+          <Icon name="offline" size={14} />
+          Offline
+        </p>
       )}
       <PlayerSlot />
       {!desktop && <TabBar />}

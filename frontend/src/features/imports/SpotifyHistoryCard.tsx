@@ -17,6 +17,11 @@ function formatDay(iso: string | null): string | null {
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/** "1 play", "2 plays". */
+function count(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
+}
+
 function Stat({ value, label }: { value: number; label: string }) {
   return (
     <div className="flex flex-col">
@@ -29,17 +34,21 @@ function Stat({ value, label }: { value: number; label: string }) {
 function Summary({ result }: { result: SpotifyHistoryImport }) {
   const from = formatDay(result.range.from);
   const to = formatDay(result.range.to);
+  const nothingNew = result.playsImported === 0;
+  const heading = !nothingNew ? 'History imported' : result.duplicates > 0 ? 'Already imported — nothing new' : 'No plays to import';
   return (
     <div role="status" className="flex flex-col gap-4 rounded-md border border-line bg-surface p-4">
       <div className="flex items-center gap-2">
         <Icon name="check" size={18} className="text-success" />
-        <p className="text-body font-semibold text-fg">History imported</p>
+        <p className="text-body font-semibold text-fg">{heading}</p>
       </div>
-      <div className="grid grid-cols-3 gap-3">
-        <Stat value={result.playsImported} label="Plays" />
-        <Stat value={result.tracks} label="Songs" />
-        <Stat value={result.artists} label="Artists" />
-      </div>
+      {!nothingNew && (
+        <div className="grid grid-cols-3 gap-3">
+          <Stat value={result.playsImported} label={result.playsImported === 1 ? 'Play' : 'Plays'} />
+          <Stat value={result.tracks} label={result.tracks === 1 ? 'Song' : 'Songs'} />
+          <Stat value={result.artists} label={result.artists === 1 ? 'Artist' : 'Artists'} />
+        </div>
+      )}
       <div className="flex flex-col gap-1 text-caption text-fg-2">
         {from && to && (
           <p>
@@ -47,9 +56,9 @@ function Summary({ result }: { result: SpotifyHistoryImport }) {
           </p>
         )}
         <p>
-          {result.playsSkippedShort.toLocaleString()} short plays (under 30 s) skipped
-          {result.duplicates > 0 && ` · ${result.duplicates.toLocaleString()} already imported`}
-          {result.skippedOther > 0 && ` · ${result.skippedOther.toLocaleString()} podcasts or other rows skipped`}
+          {count(result.playsSkippedShort, 'short play')} (under 30 s) skipped
+          {result.duplicates > 0 && ` · ${count(result.duplicates, 'play')} already imported`}
+          {result.skippedOther > 0 && ` · ${count(result.skippedOther, 'podcast or other row', 'podcasts or other rows')} skipped`}
         </p>
       </div>
     </div>
@@ -83,7 +92,7 @@ export function SpotifyHistoryCard() {
       onSuccess: (r) => {
         setResult(null);
         imp.reset();
-        toast(`Removed ${r.removed.toLocaleString()} imported plays`);
+        toast(`Removed ${count(r.removed, 'imported play')}`);
       },
       onError: (e) => toast(`Couldn't undo the import: ${e.message}`),
     });

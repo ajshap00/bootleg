@@ -240,6 +240,18 @@ def _count(session: Session, user_id: int) -> int:
     ).scalar_one()
 
 
+def _stored_keys(session: Session, user_id: int, plays: list[Play]) -> set[tuple[str, datetime]]:
+    """(track id, naive UTC time) of the user's stored plays in the span of `plays`."""
+    if not plays:
+        return set()
+    times = [p.played_at for p in plays]
+    rows = session.execute(
+        select(HistoryRow.track_id, HistoryRow.played_at)
+        .where(HistoryRow.user_id == user_id, HistoryRow.played_at >= min(times), HistoryRow.played_at <= max(times))  # type: ignore[operator]
+    ).all()
+    return {(tid, at.replace(tzinfo=None)) for tid, at in rows}
+
+
 def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
     """Insert tracks and plays (blocking; run through `run_db`). Idempotent per (user, track, time).
 
@@ -304,6 +316,9 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
                 HistoryRow.user_id == user_id, HistoryRow.source == SHORT,
                 HistoryRow.played_at >= span[0], HistoryRow.played_at <= span[1],  # type: ignore[index]
             )).rowcount
+        # The plays this import adds, for the songs / artists it reports (a re-upload adds none).
+        stored = _stored_keys(session, user_id, unique)
+        new = [p for p in unique if (p.track_id, p.played_at.replace(tzinfo=None)) not in stored]
         for i in range(0, len(rows), CHUNK):
             session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
         imported = _count(session, user_id) - before + deleted
@@ -313,8 +328,8 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
     times = [p.played_at for p in plays]
     return s.SpotifyHistoryImport(
         plays_imported=imported, plays_skipped_short=parsed.short, skipped_other=parsed.other,
-        duplicates=duplicates, tracks=len({p.track_id for p in plays}),
-        artists=len({_key(p.artist) for p in plays}),
+        duplicates=duplicates, tracks=len({p.track_id for p in new}),
+        artists=len({_key(p.artist) for p in new}),
         range=s.ImportRange(**{"from": iso(min(times)) if times else None, "to": iso(max(times)) if times else None}),
     )
 

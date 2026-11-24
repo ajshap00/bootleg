@@ -23,6 +23,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 OFFLINE_SECONDS = 30.0  # active device with no PUT for this long goes inactive (state kept, paused)
+# ... and this long once its event stream closed too (tab closed, app quit). Above the client's
+# 5 s heartbeat, so a device still playing with its stream dropped keeps the session.
+CLOSED_GRACE_SECONDS = 8.0
 HEARTBEAT_SECONDS = 15.0  # SSE comment ping interval
 FORGET_SECONDS = 600.0  # disconnected, inactive devices drop off the device list
 MAX_CONNECTIONS = 10  # open event streams per user; the oldest is closed beyond this
@@ -193,21 +196,29 @@ class ConnectHub:
         if dev and dev.conn is conn:  # identity: a replacing stream must survive the old one's cleanup
             dev.conn = None
             dev.last_seen = now_ms()
+            if u.active == dev.id:  # time out sooner than a silent device that is still connected
+                self._arm(user_id, u, max(0.0, self._time_left(u)))
             self._broadcast(u, devices=True)
 
     # ---- liveness --------------------------------------------------------------------
 
-    def _arm(self, user_id: int, u: UserSession) -> None:
+    def _arm(self, user_id: int, u: UserSession, after: float = OFFLINE_SECONDS) -> None:
         if u.timer:
             u.timer.cancel()
         with contextlib.suppress(RuntimeError):
-            u.timer = asyncio.get_running_loop().call_later(OFFLINE_SECONDS + 0.05, self.sweep, user_id)
+            u.timer = asyncio.get_running_loop().call_later(after + 0.05, self.sweep, user_id)
+
+    def _time_left(self, u: UserSession) -> float:
+        """Seconds until the active device times out: sooner once its event stream has closed."""
+        dev = u.devices.get(u.active) if u.active else None
+        limit = OFFLINE_SECONDS if dev and dev.conn else min(OFFLINE_SECONDS, CLOSED_GRACE_SECONDS)
+        return limit - (time.monotonic() - u.last_publish)
 
     def sweep(self, user_id: int) -> None:
         """Time out a silent active device and forget long-gone ones. Cheap; called often."""
         u = self.session(user_id)
         changed = False
-        if u.active and time.monotonic() - u.last_publish > OFFLINE_SECONDS:
+        if u.active and self._time_left(u) < 0:
             p, at = u.playback, now_ms()
             p.position, p.playing, p.updated_at = p.position_now(at), False, at
             u.active = None
@@ -219,6 +230,8 @@ class ConnectHub:
             changed = True
         if changed:
             self._broadcast(u, state=True, devices=True)
+        if u.active:  # not yet: check again when its window ends
+            self._arm(user_id, u, self._time_left(u))
 
     # ---- operations ------------------------------------------------------------------
 
@@ -255,7 +268,7 @@ class ConnectHub:
         p.updated_at = now_ms()
         u.version += 1
         u.last_publish = time.monotonic()
-        self._arm(user_id, u)
+        self._arm(user_id, u, self._time_left(u))
         self._broadcast(u, state=True, devices=devices_changed)
         return True
 
@@ -284,7 +297,7 @@ class ConnectHub:
         u.active, target.last_seq = to_id, 0
         u.version += 1
         u.last_publish = time.monotonic()  # the target gets a full timeout window to start publishing
-        self._arm(user_id, u)
+        self._arm(user_id, u, self._time_left(u))
         if old:
             self._command(u, old, {"action": "transferAway", "fromDeviceId": from_id})
         snap = self.snapshot(user_id)

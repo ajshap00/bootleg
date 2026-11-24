@@ -130,7 +130,7 @@ export function LikedSongsPage() {
         title="Liked Songs"
         subtitle={subtitle}
         onBack={() => void navigate(-1)}
-        artwork={<LikedArt className="rounded-md" iconSize={64} />}
+        artwork={<LikedArt className="w-full rounded-md" iconSize={64} />}
       >
         {actions}
       </CollapsingHeader>

@@ -435,7 +435,7 @@ export const usePlayerStore = create<PlayerState>()(
           .get<Track[]>(`/api/related/${encodeURIComponent(seed.track.videoId)}`)
           .then((related) => {
             const cur = get();
-            const known = new Set([...cur.queue, ...cur.nextUp].map((i) => i.track.id));
+            const known = new Set([...cur.queue, ...cur.nextUp].flatMap((i) => [i.track.id, i.track.videoId]));
             const fresh = related.filter((t) => !known.has(t.id));
             if (fresh.length === 0 || !cur.current) return;
             const items = makeItems(fresh);

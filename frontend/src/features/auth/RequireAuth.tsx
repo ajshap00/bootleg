@@ -29,7 +29,7 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
   if (isError && data === undefined) {
     return (
       <div className="fixed inset-0 flex items-center justify-center bg-bg">
-        <ErrorState error={error} onRetry={() => void refetch()} />
+        <ErrorState error={error} onRetry={() => void refetch()} downloadsLink={false} />
       </div>
     );
   }

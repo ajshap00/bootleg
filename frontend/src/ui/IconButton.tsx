@@ -40,7 +40,7 @@ export function IconButton({
       className={cn(
         'inline-flex min-h-11 min-w-11 items-center justify-center rounded-full transition-colors duration-150',
         variants[variant],
-        active && 'text-accent',
+        active && variant !== 'accent' && 'text-accent',
         className,
       )}
       {...rest}

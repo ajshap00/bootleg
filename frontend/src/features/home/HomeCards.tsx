@@ -120,7 +120,7 @@ export function PlayButton({
 }
 
 function Art({ item }: { item: HomeItem }) {
-  if (item.playlist) return <PlaylistArt playlist={item.playlist} />;
+  if (item.playlist) return <PlaylistArt playlist={item.playlist} className="w-full" />;
   return (
     <Artwork
       src={item.artworkUrl}
@@ -199,7 +199,7 @@ function TileArt({ item }: { item: HomeItem }) {
     // Explicit size: Safari gives an aspect-ratio box with only a stretched height zero width.
     <div className={cn('size-14 shrink-0 lg:size-16', item.kind === 'artist' && '@max-[200px]/tile:overflow-hidden @max-[200px]/tile:rounded-full')}>
       {item.playlist ? (
-        <PlaylistArt playlist={item.playlist} shape="none" />
+        <PlaylistArt playlist={item.playlist} shape="none" className="w-full" />
       ) : (
         <Artwork
           src={item.artworkUrl}

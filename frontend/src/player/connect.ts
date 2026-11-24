@@ -22,6 +22,7 @@ import type {
   Track,
 } from '../api/types';
 import { toast } from '../ui/toast';
+import { adoptionFor, queueKeyOf, slotIsCurrent } from './connectQueue';
 import { getEngine } from './engine';
 import { useProgress } from './progress';
 import type { ProgressState } from './progress';
@@ -284,7 +285,7 @@ function schedulePublish(claim: boolean): void {
 function buildBody(s: PlayerState, playing: boolean): { body: ConnectPublish; queueKey: string } {
   const { items, index } = flattenQueue(s);
   const upcomingTotal = s.current ? s.nextUp.length + Math.max(0, s.queue.length - 1 - s.index) : 0;
-  const queueKey = items.map((i) => i.uid).join(',');
+  const queueKey = queueKeyOf(items);
   // Full body every time: the server overwrites every field except `queue` on each PUT.
   const body: ConnectPublish = {
     deviceId: useConnect.getState().deviceId,
@@ -404,10 +405,9 @@ function moveLocal(uid: string, toIndex: number): void {
 /** Load the remote session here at `position`. Synchronous up to `play()`, so a tap counts as the gesture. */
 function adoptRemote(r: ConnectState & { queue: Track[] }, position: number, playing: boolean): void {
   if (!r.track) return;
-  const track = r.track;
-  const inQueue = r.queue[r.index]?.id === track.id;
+  const { tracks, index } = adoptionFor({ track: r.track, queue: r.queue, queueIds: r.queueIds ?? [], index: r.index });
   const store = usePlayerStore.getState();
-  store.adopt(inQueue ? r.queue : [track], inQueue ? r.index : 0, (r.context as PlaybackContext | null) ?? null, playing, {
+  store.adopt(tracks, index, (r.context as PlaybackContext | null) ?? null, playing, {
     shuffle: r.shuffle,
     repeat: r.repeat,
   });
@@ -437,13 +437,33 @@ function sendCommand(cmd: { action: ConnectRemoteAction; position?: number } | C
     api.post('/api/connect/command', { deviceId, ...cmd }, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) }).then(
       () => true,
       (e: unknown) => {
-        toast(isApiError(e) && e.error === 'no_active_device' ? 'That device is no longer playing' : "Couldn't reach the other device");
+        if (isApiError(e) && e.error === 'no_active_device') fallBackLocal(cmd.action === 'play');
+        else toast("Couldn't reach the other device");
         return false;
       },
     ),
   );
   sendChain = sent;
   return sent;
+}
+
+/**
+ * The device we were driving stopped (closed or went offline) before the server noticed. Stop
+ * showing it as playing and carry on here from what it last published: playing when the user
+ * pressed Play (iOS may still hold that until the next tap), else paused with an offer to play.
+ */
+function fallBackLocal(play: boolean): void {
+  const c = useConnect.getState();
+  const r = c.remote;
+  if (!r?.track || !isPassive()) {
+    toast('That device is no longer playing');
+    return;
+  }
+  const position = extrapolate(r, c.skew);
+  useConnect.setState({ remote: { ...r, activeDeviceId: null, playing: false }, queueEdit: null });
+  adoptRemote(r, position, play);
+  if (play) toast('That device stopped — playing here');
+  else toast('That device stopped playing', { action: { label: 'Play here', onClick: () => usePlayerStore.getState().resume() } });
 }
 
 function remoteCommand(action: ConnectRemoteAction, position?: number): void {
@@ -499,9 +519,10 @@ export interface RemoteQueueView {
 /** The active device's queue from its published window, with a pending optimistic edit applied. */
 function remoteQueueView(r: RemoteState | null, edit: RemoteQueueEdit | null): RemoteQueueView {
   if (!r?.track) return { current: null, nextUp: [], rest: [], more: 0, editable: false };
-  const aligned = r.queue[r.index]?.id === r.track.id;
+  const playingTrack = r.track;
+  const aligned = slotIsCurrent({ ...r, track: playingTrack });
   const editable = aligned && r.queueIds.length === r.queue.length;
-  const items = r.queue.map((track, i) => ({ uid: editable ? (r.queueIds[i] as string) : `remote-${i}`, track }));
+  const items = r.queue.map((track, i) => ({ uid: editable ? (r.queueIds[i] as string) : `remote-${i}`, track: i === r.index ? playingTrack : track }));
   const current = aligned ? (items[r.index] as QueueItem) : { uid: 'remote-current', track: r.track };
   const upcoming = aligned ? items.slice(r.index + 1) : [];
   const more = r.upcomingTotal != null ? Math.max(0, r.upcomingTotal - upcoming.length) : 0;

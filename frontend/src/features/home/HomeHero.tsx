@@ -149,7 +149,7 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
 }
 
 function HeroArt({ item }: { item: HomeItem }) {
-  if (item.playlist) return <PlaylistArt playlist={item.playlist} />;
+  if (item.playlist) return <PlaylistArt playlist={item.playlist} className="w-full" />;
   return (
     <Artwork
       src={item.artworkUrl}
@@ -201,7 +201,7 @@ export function LikedHero({ count, className }: { count: number; className?: str
     <HeroShell
       tint="82 44 150"
       label="Liked Songs"
-      art={<LikedArt className="rounded-md" iconSize={44} />}
+      art={<LikedArt className="w-full rounded-md" iconSize={44} />}
       title="Liked Songs"
       meta={<span className="font-semibold text-white/85">{`${count} ${count === 1 ? 'song' : 'songs'}`}</span>}
       to="/library/liked"

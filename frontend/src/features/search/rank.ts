@@ -88,9 +88,16 @@ const LOOSE: Record<string, RegExp> = {
   og: /\b(?:og|original version)\b/,
   cover: /\b(?:cover|tribute)\b/,
   instrumental: /\b(?:instrumental|inst|acapella|a cappella)\b/,
+  extended: /\bextended\b/,
 };
 /** Qualifiers that never change which recording it is ("Radio Edit", "Original Mix"). */
 const NEUTRAL = /\b(?:radio edit|original mix|single version|album version|(?:\d{4} )?remaster(?:ed)?(?: version)?(?: \d{4})?)\b/g;
+
+/** Bracketed and dash-suffix qualifiers of the title and the uploader name, normalized. */
+function qualifiers(track: Pick<Track, 'title' | 'originalTitle' | 'artist'>): string {
+  const parts = [...bracketParts(track.originalTitle), ...bracketParts(track.title), ...bracketParts(track.artist)];
+  return normalize([...parts, ...track.originalTitle.split(DASH).slice(1), ...track.title.split(DASH).slice(1)].join(' '));
+}
 
 /** Version flags from the raw title, the cleaned title and the source labels. */
 export function versionFlags(track: Pick<Track, 'title' | 'originalTitle' | 'labels'>): Set<string> {
@@ -119,7 +126,13 @@ const JUNK: { id: string; hit: RegExp; ask: RegExp }[] = [
   { id: 'type_beat', hit: /\btype ?beat\b|\bfree beat\b/, ask: /\bbeat\b/ },
   { id: 'reaction', hit: /\b(?:reaction|reacts?|reacting|review)\b/, ask: /react|review/ },
   { id: 'cover', hit: /\bin the style of\b/, ask: /cover|tribute/ },
+  // Tested on bracket / dash qualifiers only (`qualifiers`): "10,000 Hours" and "On Repeat" are songs.
+  { id: 'loop', hit: /\b(?:\d+ hours?|one hour|an hour|loop(?:ed)?|on repeat)\b/, ask: /\b(?:hours?|loop|repeat)\b/ },
+  { id: 'bass_boost', hit: /\bbass ?boost(?:ed)?\b/, ask: /bass/ },
 ];
+/** A single song is rarely this long: a loop, a compilation or a full set, unless the query asks for one. */
+const LONG_SECONDS = 20 * 60;
+const ASKS_LONG = /\b(?:hours?|loop|repeat|mix|full|album|tape|set|compilation|playlist|live|concert)\b/;
 const COVER_ACT = /karaoke|tribute|cover|string quartet|lullaby|music box|hit crew|8d|nightcore/;
 const LYRIC_SCREEN = /\blyrics?\b/;
 /** Same-song versions that are fine but rank under the studio cut unless asked for. */
@@ -127,6 +140,7 @@ const MILD: { flag: string; ask: RegExp }[] = [
   { flag: 'live', ask: /\blive\b/ },
   { flag: 'remix', ask: /remix|mix\b|edit\b/ },
   { flag: 'acoustic', ask: /acoustic|stripped/ },
+  { flag: 'extended', ask: /extended/ },
 ];
 
 // ------------------------------------------------------------------ scoring
@@ -136,6 +150,9 @@ const SC_OFFICIAL_PRIOR = 4;
 // Larger than an artist-plus-title match is worth over an artist-only one, so junk sinks below real songs.
 const JUNK_PENALTY = 45;
 const MILD_PENALTY = 6;
+// A catalog song whose title names an artist the query names, credited to someone else: a cover or
+// tribute ("Radiohead Creep" by another act). Sinks it under the named artist's own song.
+const OTHER_ARTIST_PENALTY = 20;
 
 /** Credited artists: "A, B & C feat. D" -> [["a"], ["b"], ["c"], ["d"]] as token lists. */
 function artistTokenSets(artist: string): string[][] {
@@ -228,13 +245,45 @@ export function scoreTrack(query: string, track: Track, origin: Origin): number 
   const artistNorm = normalize(track.artist);
   for (const j of JUNK) {
     if (j.ask.test(nq)) continue;
-    const hit = j.id === 'lyrics' ? LYRIC_SCREEN.test(normalize(track.originalTitle)) : j.hit.test(rawNorm);
+    const hit = j.id === 'lyrics' ? LYRIC_SCREEN.test(normalize(track.originalTitle)) : j.hit.test(j.id === 'loop' ? qualifiers(track) : rawNorm);
     const coverAct = j.id === 'cover' && (flags.has('cover') || COVER_ACT.test(artistNorm));
     // A lyric video is the song with words on screen: worth a small nudge only.
     if (hit || coverAct) score -= j.id === 'lyrics' ? 4 : JUNK_PENALTY;
   }
+  if (track.duration >= LONG_SECONDS && !ASKS_LONG.test(nq)) score -= JUNK_PENALTY;
   for (const v of MILD) if (flags.has(v.flag) && !v.ask.test(nq)) score -= MILD_PENALTY;
   return score;
+}
+
+/**
+ * Catalog-credited artists whose whole name is in the query, with words left over for a title
+ * ("radiohead creep" names Radiohead; "creep" names no one even if an uploader is called "creep").
+ */
+function namedArtists(q: readonly string[], items: readonly { track: Track; origin: Origin }[]): string[][] {
+  const named = new Map<string, string[]>();
+  for (const i of items) {
+    if (i.origin !== 'ytm-song') continue;
+    for (const a of artistTokenSets(i.track.artist)) if (a.length < q.length && a.every((w) => q.includes(w))) named.set(a.join(' '), a);
+  }
+  return [...named.values()];
+}
+
+/** A catalog song titled after an artist the query names but credited to another act. */
+function titledAfterOther(track: Track, origin: Origin, named: readonly string[][]): boolean {
+  if (origin !== 'ytm-song' || named.length === 0) return false;
+  const credited = artistTokenSets(track.artist).map((a) => a.join(' '));
+  if (named.some((n) => credited.includes(n.join(' ')))) return false;
+  const title = normalize(track.title).split(' ');
+  return named.some((n) => n.every((w) => title.includes(w)));
+}
+
+function scoreAll(query: string, items: readonly { track: Track; origin: Origin }[], bonus?: ReadonlyMap<string, number>): Hit[] {
+  const named = namedArtists(tokens(query), items);
+  return items.map((i) => {
+    let score = scoreTrack(query, i.track, i.origin) + (bonus?.get(i.track.id) ?? 0);
+    if (titledAfterOther(i.track, i.origin, named)) score -= OTHER_ARTIST_PENALTY;
+    return { ...i, key: i.track.id, score };
+  });
 }
 
 // ------------------------------------------------------------------ dedupe
@@ -296,11 +345,16 @@ export function sameRecording(a: Track, b: Track): boolean {
 
 /**
  * Score, dedupe and sort. Each group of copies shows its best copy (by `tier`) and ranks by the
- * best score among its copies. Keys in `pinned` (rows already on screen) always keep their row,
+ * best score among its copies; `bonus` adds upstream evidence per key (`upstreamBonus`). Keys in `pinned` (rows already on screen) always keep their row,
  * so a late better copy never replaces what the user sees.
  */
-export function rankSongs(query: string, items: readonly { track: Track; origin: Origin }[], pinned?: ReadonlySet<string>): Hit[] {
-  const hits: Hit[] = items.map((i) => ({ ...i, key: i.track.id, score: scoreTrack(query, i.track, i.origin) }));
+export function rankSongs(
+  query: string,
+  items: readonly { track: Track; origin: Origin }[],
+  pinned?: ReadonlySet<string>,
+  bonus?: ReadonlyMap<string, number>,
+): Hit[] {
+  const hits = scoreAll(query, items, bonus);
   const order = hits.slice().sort((a, b) => {
     const pa = pinned?.has(a.key) ? 1 : 0;
     const pb = pinned?.has(b.key) ? 1 : 0;
@@ -320,16 +374,29 @@ export function rankSongs(query: string, items: readonly { track: Track; origin:
 /** Rank one source's list on its own (SoundCloud / YouTube chips): no dedupe beyond identical ids. */
 export function rankList(query: string, items: readonly { track: Track; origin: Origin }[]): Hit[] {
   const seen = new Set<string>();
-  return items
-    .filter((i) => (seen.has(i.track.id) ? false : (seen.add(i.track.id), true)))
-    .map((i) => ({ ...i, key: i.track.id, score: scoreTrack(query, i.track, i.origin) }))
-    .sort((a, b) => b.score - a.score);
+  const unique = items.filter((i) => (seen.has(i.track.id) ? false : (seen.add(i.track.id), true)));
+  return scoreAll(query, unique).sort((a, b) => b.score - a.score);
 }
 
 // ------------------------------------------------------------------ stable order
 
 /** Rows this close to the top never move once frozen (about one phone screen). */
 export const PROTECTED_ROWS = 10;
+
+/**
+ * The single re-rank when the late sources arrive: the top `PROTECTED_ROWS` of the YT-Music-only
+ * view (`early`, already on screen) keep their places and copies; everything else from `all` is
+ * ranked in below them.
+ */
+export function mergeBelowShown(
+  query: string,
+  early: readonly { track: Track; origin: Origin }[],
+  all: readonly { track: Track; origin: Origin }[],
+  bonus?: ReadonlyMap<string, number>,
+): Hit[] {
+  const shown = rankSongs(query, early, undefined, bonus).slice(0, PROTECTED_ROWS).map((h) => h.key);
+  return applyFrozen(shown, rankSongs(query, all, new Set(shown), bonus), shown.length);
+}
 
 /**
  * Keep a frozen order stable: frozen rows stay in their order (rows that vanished drop out), new
@@ -357,23 +424,23 @@ export function applyFrozen(frozen: readonly string[], ranked: readonly Hit[], p
   return out;
 }
 
+// Spotify's order among its songs: the first gets this much, the n-th SPOTIFY_BONUS / n. Breaks ties
+// and near-ties in Spotify's (popularity-aware) order but never lifts a penalized or weak match.
+const SPOTIFY_BONUS = 10;
+// YT Music matched a lyrics-like query on words in the song itself: its top songs get about a
+// title match's worth, the first most.
+const LYRIC_BONUS = 60;
+
 /**
- * Spotify ordered the official songs (`data.spotify`): official rows keep the slots relevance gave
- * them among unofficial rows, but fill those slots in the server's order.
+ * Score added per track id for what the upstream already knows: Spotify-first results
+ * (`data.spotify`) rank their songs by `data.songs` order; `lyricKeys` (`relevantResults`) are
+ * YT Music's picks for a lyrics query.
  */
-export function serverOrder(hits: readonly Hit[], order: readonly Track[]): Hit[] {
-  const index = new Map(order.map((t, i) => [t.id, i]));
-  const rank = (h: Hit) => index.get(h.key) ?? order.length;
-  const slots: number[] = [];
-  hits.forEach((h, i) => {
-    if (h.origin === 'ytm-song' && index.has(h.key)) slots.push(i);
-  });
-  const official = slots.map((i) => hits[i] as Hit).sort((a, b) => rank(a) - rank(b));
-  const out = hits.slice();
-  slots.forEach((slot, j) => {
-    out[slot] = official[j] as Hit;
-  });
-  return out;
+export function upstreamBonus(data: SearchResults, lyricKeys: readonly string[] = []): Map<string, number> {
+  const bonus = new Map<string, number>();
+  if (data.spotify) data.songs.forEach((t, i) => bonus.set(t.id, SPOTIFY_BONUS / (i + 1)));
+  lyricKeys.forEach((k, i) => bonus.set(k, (bonus.get(k) ?? 0) + LYRIC_BONUS - 10 * i));
+  return bonus;
 }
 
 // ------------------------------------------------------------------ inputs
@@ -386,6 +453,152 @@ export function collectSongs(data: SearchResults, soundcloud?: SoundCloudResults
     ...data.youtube.map((track) => ({ track, origin: 'ytm-video' as const })),
     ...(youtube ?? []).map((track) => ({ track, origin: 'youtube' as const })),
   ];
+}
+
+// ------------------------------------------------------------------ relevance cutoff
+
+/** Words too common to show a result is about the query (unless the query is only these). */
+const STOP = new Set([
+  'a', 'an', 'the', 'of', 'to', 'in', 'on', 'at', 'is', 'it', 'i', 'im', 'me', 'my', 'you', 'your', 'we', 'our',
+  'be', 'this', 'that', 'or', 'for', 'so', 'no', 'do', 'de', 'la', 'el', 'le', 'les', 'y', 'e', 'o',
+]);
+const LATIN_WORD = /^[\p{Script=Latin}\p{N}]+$/u;
+const DIGITS = /^\p{N}+$/u;
+/** On `normalize`d text: a letter from any script but Latin. */
+const HAS_OTHER = /[^\p{Script=Latin}\p{N}\s]/u;
+/** YT Music's top songs and videos a lyrics-like query keeps without any word in common. */
+const LYRIC_DEPTH = 3;
+
+/** Edit distance counting a swap of neighbours as one edit ("kayne"); gives up (max + 1) past `max`. */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let before: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min((prev[j] as number) + 1, (cur[j - 1] as number) + 1, (prev[j - 1] as number) + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, (before[j - 2] as number) + 1);
+      cur.push(v);
+      best = Math.min(best, v);
+    }
+    if (best > max) return max + 1;
+    before = prev;
+    prev = cur;
+  }
+  return prev[b.length] as number;
+}
+
+/** Query word `q` matches text word `w`: equal, a typed prefix either way, or a near spelling ("kanyee"). */
+function wordMatch(q: string, w: string, prefix = true): boolean {
+  if (q === w) return true;
+  if (prefix && q.length >= 3 && w.startsWith(q)) return true;
+  if (prefix && w.length >= 4 && q.startsWith(w)) return true;
+  const max = q.length >= 8 ? 2 : q.length >= 5 ? 1 : 0;
+  return max > 0 && editDistance(q, w, max) <= max;
+}
+
+/**
+ * Does the text (title, artist, album...) share a meaningful word with the query? Words match
+ * loosely (`wordMatch`), or run together ("jcole", unspaced CJK). A non-Latin query word against
+ * text with no non-Latin letters (a Japanese query, a romanized credit) cannot be judged: when no
+ * query word can be, the result stays. Latin words are always judged: filler uploads titled in
+ * other scripts would otherwise pass any Latin query.
+ */
+export function relevant(query: string, ...texts: (string | null | undefined)[]): boolean {
+  const q = tokens(query);
+  const strong = q.filter((w) => !STOP.has(w));
+  const want = strong.length > 0 ? strong : q;
+  if (want.length === 0) return true;
+  const text = normalize(texts.filter(Boolean).join(' '));
+  const words = text.split(' ').filter(Boolean);
+  // Neighbouring words joined, matched whole: "jayz" is "JAY-Z", "acdc" is "AC/DC".
+  const pairs = words.slice(1).map((w, i) => `${words[i]}${w}`);
+  const joined = text.replace(/ /g, '');
+  const hasOther = HAS_OTHER.test(text);
+  let judged = false;
+  for (const w of want) {
+    const latin = LATIN_WORD.test(w);
+    if (!latin && !hasOther) continue;
+    judged = true;
+    if (words.some((x) => wordMatch(w, x)) || pairs.some((x) => wordMatch(w, x, false))) return true;
+    if ((latin ? w.length >= 5 : w.length >= 2) && joined.includes(w)) return true;
+  }
+  return !judged;
+}
+
+/** Three or more real-looking words: YT Music may have matched them in a song's lyrics. */
+export function lyricLike(query: string): boolean {
+  const q = tokens(query).filter((w) => !DIGITS.test(w));
+  return q.length >= 3 && q.every((w) => !LATIN_WORD.test(w) || /[aeiouy]/.test(w));
+}
+
+const trackRelevant = (query: string, t: Track) => relevant(query, t.title, t.artist, t.originalTitle, t.album);
+const listRelevant = (query: string, p: YtPlaylistSummary) => relevant(query, p.title, p.author);
+
+function topRelevant(query: string, top: TopResult, kept: ReadonlySet<string>): boolean {
+  switch (top.type) {
+    case 'track':
+      return kept.has(top.track.id) || trackRelevant(query, top.track);
+    case 'album':
+      return relevant(query, top.album.title, top.album.artist);
+    case 'artist':
+      return relevant(query, top.artist.name);
+    case 'playlist':
+      return listRelevant(query, top.playlist);
+  }
+}
+
+/**
+ * The YT Music / Spotify results without rows that have nothing to do with the query (a gibberish
+ * query gets popular filler back). A lyrics-like query keeps YT Music's top few songs and videos
+ * even with no word in common; their ids come back as `lyricKeys`, best first.
+ */
+export function relevantResults(data: SearchResults): { data: SearchResults; lyricKeys: string[] } {
+  const q = data.query;
+  const lyric = lyricLike(q);
+  const lyricKeys: string[] = [];
+  // Depth counts YT Music's own rows only: Spotify-first merges list Spotify's rows ahead of them.
+  const keepFrom = (list: Track[], catalog: boolean) => {
+    let depth = 0;
+    return list.filter((t) => {
+      if (t.source === 'spotify') return trackRelevant(q, t);
+      depth += 1;
+      if (trackRelevant(q, t)) return true;
+      // YT Music matched a Latin query to a song credited only in another script ("yoasobi" ->
+      // YOASOBIの曲 by ヨアソビ): the romanized name it matched isn't in our text, so trust its song rows.
+      if (catalog && !/[a-z]/i.test(`${t.title} ${t.artist}`)) return true;
+      if (!lyric || depth > LYRIC_DEPTH) return false;
+      lyricKeys.push(t.id);
+      return true;
+    });
+  };
+  const songs = keepFrom(data.songs, true);
+  const youtube = keepFrom(data.youtube, false);
+  const kept = new Set([...songs, ...youtube].map((t) => t.id));
+  return {
+    data: {
+      ...data,
+      top: data.top && topRelevant(q, data.top, kept) ? data.top : null,
+      songs,
+      youtube,
+      artists: data.artists.filter((a) => relevant(q, a.name)),
+      albums: data.albums.filter((a) => relevant(q, a.title, a.artist)),
+      playlists: data.playlists.filter((p) => listRelevant(q, p)),
+    },
+    lyricKeys,
+  };
+}
+
+/** SoundCloud results that share a meaningful word with the query. */
+export function relevantSoundcloud(query: string, sc: SoundCloudResults): SoundCloudResults {
+  return { tracks: relevantTracks(query, sc.tracks), sets: sc.sets.filter((p) => listRelevant(query, p)) };
+}
+
+/** Tracks that share a meaningful word with the query. */
+export function relevantTracks(query: string, tracks: readonly Track[]): Track[] {
+  return tracks.filter((t) => trackRelevant(query, t));
 }
 
 // ------------------------------------------------------------------ top result

@@ -1,19 +1,7 @@
 import { api, isApiError } from '../api/client';
 import type { Track } from '../api/types';
 
-/**
- * Tracks with no audio of their own: imported Spotify history and catalog album tracks YouTube
- * hides (`spotify:<id>`), and Apple catalog tracks (`itunes:<id>`). The server finds a playable match.
- */
-const RESOLVE_PREFIXES = ['spotify:', 'itunes:'] as const;
-
-export function isResolveOnPlayId(videoId: string): boolean {
-  return RESOLVE_PREFIXES.some((p) => videoId.startsWith(p));
-}
-
-export function isResolveOnPlay(track: Pick<Track, 'videoId'>): boolean {
-  return isResolveOnPlayId(track.videoId);
-}
+export { isResolveOnPlay, isResolveOnPlayId } from './resolvedTrack';
 
 /** id → playable match, or null when the server found none (404). Failed lookups are not kept. */
 const cache = new Map<string, Promise<Track | null>>();

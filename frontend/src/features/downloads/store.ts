@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Track } from '../../api/types';
+import { isResolveOnPlayId } from '../../player/resolvedTrack';
 import { coreTitle, sameRecording } from '../search/rank';
 
 export type CollectionKind = 'album' | 'ytplaylist' | 'playlist' | 'mixtape' | 'unofficial';
@@ -80,6 +81,8 @@ function songsByTitle(collections: Record<string, DownloadedCollection>): Map<st
  */
 export function downloadedIdFor(track: Track, s: IndexState = useDownloads.getState()): string | null {
   if (s.tracks[track.videoId]?.status === 'done') return track.videoId;
+  // A resolve-on-play track playing its match keeps its catalog id, which is what a download stored.
+  if (isResolveOnPlayId(track.id) && s.tracks[track.id]?.status === 'done') return track.id;
   const key = coreTitle(track.title);
   if (!key) return null;
   const copy = songsByTitle(s.collections)

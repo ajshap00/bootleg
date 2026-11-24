@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AlbumSummary, SearchResults, SoundCloudResults, Track, YtPlaylistSummary } from '../../api/types';
-import { applyFrozen, collectSongs, pickTop, rankList, rankSongs, serverOrder } from './rank';
+import { applyFrozen, collectSongs, mergeBelowShown, pickTop, rankList, rankSongs, relevantResults, relevantSoundcloud, relevantTracks, upstreamBonus } from './rank';
 import type { Hit, TopPick } from './rank';
 
 /** Longest the late sources may hold the single re-rank. */
@@ -47,21 +47,26 @@ interface Frozen {
 
 const isMixtapeAlbum = (a: AlbumSummary) => a.kind === 'mixtape';
 
-/** Spotify-first results keep Spotify's order among the official songs. */
-const officialOrder = (data: SearchResults, songs: Hit[]) => (data.spotify ? serverOrder(songs, data.songs) : songs);
-
 /**
  * Merge the three search requests into one ranked view without rows jumping around.
- * YT Music renders first in its own ranked order. The merged order is computed once, when both
+ * Rows sharing no meaningful word with the query are dropped first (`relevantResults`), so a
+ * gibberish query ends in the empty state. YT Music renders first in its own ranked order. The merged order is computed once, when both
  * late sources settle or `HOLD_MS` passes, whichever is first; after that the order is frozen and
- * later arrivals only slot in below the fold (`applyFrozen`). A new `data.query` starts over.
+ * later arrivals only slot in below the fold (`applyFrozen`). The top rows already painted from
+ * YT Music alone keep their places through that re-rank, so a tap never lands on a row that just
+ * moved. A new `data.query` starts over.
  */
 export function useUnifiedResults(
-  data: SearchResults | undefined,
+  rawData: SearchResults | undefined,
   soundcloud: Late<SoundCloudResults>,
   youtube: Late<Track[]>,
 ): UnifiedResults | null {
-  const query = data?.query ?? '';
+  const query = rawData?.query ?? '';
+  const filtered = useMemo(() => (rawData ? relevantResults(rawData) : null), [rawData]);
+  const data = filtered?.data;
+  const bonus = useMemo(() => (filtered ? upstreamBonus(filtered.data, filtered.lyricKeys) : undefined), [filtered]);
+  const scData = useMemo(() => (soundcloud.data ? relevantSoundcloud(query, soundcloud.data) : undefined), [query, soundcloud.data]);
+  const ytData = useMemo(() => (youtube.data ? relevantTracks(query, youtube.data) : undefined), [query, youtube.data]);
   const [expired, setExpired] = useState<string | null>(null);
   useEffect(() => {
     if (!query) return;
@@ -72,15 +77,21 @@ export function useUnifiedResults(
   const lateSettled = !soundcloud.pending && !youtube.pending;
   const holdOver = lateSettled || expired === query;
   const [frozen, setFrozen] = useState<Frozen | null>(null);
+  // The query whose YT-Music-only view has been rendered (render-phase update, no effect).
+  const [earlyShown, setEarlyShown] = useState<string | null>(null);
 
-  const all = useMemo(() => (data ? collectSongs(data, soundcloud.data, youtube.data) : []), [data, soundcloud.data, youtube.data]);
+  const all = useMemo(() => (data ? collectSongs(data, scData, ytData) : []), [data, scData, ytData]);
+  const early = useMemo(() => all.filter((i) => i.origin === 'ytm-song' || i.origin === 'ytm-video'), [all]);
   const ytItems = useMemo(() => all.filter((i) => i.origin === 'ytm-video' || i.origin === 'youtube'), [all]);
-  const scSets = useMemo(() => soundcloud.data?.sets ?? [], [soundcloud.data]);
+  const scSets = useMemo(() => scData?.sets ?? [], [scData]);
+
+  if (data && !holdOver && earlyShown !== query) setEarlyShown(query);
 
   // The single re-rank: capture the merged order once per query (render-phase update, no effect).
   const freezeNow = !!data && holdOver && frozen?.query !== query;
   if (freezeNow && data) {
-    const songs = officialOrder(data, rankSongs(query, all));
+    // Rows already on screen keep their places; the merged ranking fills in below them.
+    const songs = earlyShown === query ? mergeBelowShown(query, early, all, bonus) : rankSongs(query, all, undefined, bonus);
     setFrozen({
       query,
       songs: songs.map((h) => h.key),
@@ -96,13 +107,12 @@ export function useUnifiedResults(
     let yt: Hit[];
     let top: TopPick | null;
     if (live) {
-      songs = applyFrozen(live.songs, rankSongs(query, all, new Set(live.songs)));
+      songs = applyFrozen(live.songs, rankSongs(query, all, new Set(live.songs), bonus));
       yt = applyFrozen(live.youtube, rankList(query, ytItems));
       top = live.top;
     } else {
       // Holding: YT Music only (songs + its videos), ranked on their own.
-      const early = all.filter((i) => i.origin === 'ytm-song' || i.origin === 'ytm-video');
-      songs = officialOrder(data, rankSongs(query, early));
+      songs = rankSongs(query, early, undefined, bonus);
       yt = rankList(query, ytItems.filter((i) => i.origin === 'ytm-video'));
       top = pickTop(query, data, songs);
     }
@@ -141,5 +151,5 @@ export function useUnifiedResults(
       empty,
       counts,
     };
-  }, [data, live, query, all, ytItems, scSets, soundcloud.pending, youtube.pending]);
+  }, [data, live, query, all, early, bonus, ytItems, scSets, soundcloud.pending, youtube.pending]);
 }

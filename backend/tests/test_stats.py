@@ -8,6 +8,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
+import pytest
 from sqlmodel import Session
 
 from app import db, genres
@@ -88,6 +89,31 @@ def test_timezone_moves_plays_across_days(login, client):
     prev = (day - timedelta(days=1)).isoformat()
     west = get(client, "/api/stats/overview", **{"from": prev, "to": prev}, tz=-300)
     assert west["totals"]["streams"] == 1 and west["timeline"]["points"] == [{"start": prev, "streams": 1, "seconds": 200.0}]
+
+
+@pytest.mark.parametrize("tz", [-300, 0, 330])
+def test_day_ranges_are_calendar_days_in_the_users_zone(login, client, monkeypatch, tz):
+    """"Last 7 days" = today and the 6 days before it, from local midnight: 7 timeline points."""
+    from app.routers import stats as stats_router
+    login()
+    a = track("a1111111111", title="A", artist="X", duration=60)
+    put_tracks(a)
+    offset = timedelta(minutes=tz)
+    now = datetime(2026, 3, 10, 1, 30, tzinfo=timezone.utc)
+    monkeypatch.setattr(stats_router, "_now", lambda: now)
+    today = (now + offset).date()
+    first = today - timedelta(days=6)
+    midnight = datetime.combine(first, datetime.min.time(), timezone.utc) - offset  # local midnight, in UTC
+    play(a, at=midnight + timedelta(minutes=1))  # first minute of the range
+    play(a, at=midnight - timedelta(minutes=1), n=2)  # last minute of the day before: outside
+    week = get(client, "/api/stats/overview", days=7, tz=tz)
+    pts = week["timeline"]["points"]
+    assert week["range"] == {"days": 7, "start": first.isoformat(), "end": today.isoformat()}
+    assert [p["start"] for p in pts] == [(first + timedelta(days=i)).isoformat() for i in range(7)]
+    assert week["totals"]["streams"] == 1 and pts[0]["streams"] == 1
+    month = get(client, "/api/stats/overview", days=30, tz=tz)
+    assert len(month["timeline"]["points"]) == 30 and month["totals"]["streams"] == 3
+    assert month["range"]["start"] == (today - timedelta(days=29)).isoformat()
 
 
 def test_timeline_buckets_and_days_active(login, client):

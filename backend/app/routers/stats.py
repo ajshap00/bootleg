@@ -80,8 +80,10 @@ def period(
         raise HTTPException(422, f"days must be one of {', '.join(map(str, RANGES))}")
     if days == 0:
         return Period(0, None, today, tz, None, None)
-    lo = now - timedelta(days=days)
-    return Period(days, (lo + offset).date(), today, tz, lo, None)
+    # Calendar days in the client's zone: today and the days - 1 before it, from local midnight.
+    start = today - timedelta(days=days - 1)
+    lo = datetime.combine(start, datetime.min.time(), timezone.utc) - offset
+    return Period(days, start, today, tz, lo, None)
 
 
 PeriodDep = Annotated[Period, Depends(period)]

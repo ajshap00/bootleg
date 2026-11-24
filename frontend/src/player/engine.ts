@@ -11,6 +11,7 @@ import { recordPlay, startHistoryOutbox } from './history';
 import { levelGainDb, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
 import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
+import { withResolvedAudio } from './resolvedTrack';
 import { usePlayerStore } from './store';
 import type { QueueItem } from './store';
 
@@ -275,6 +276,7 @@ class Engine {
       this.resolveThenLoad(item, token);
       return;
     }
+    if (isOffline() && !downloadedIdFor(item.track)) return this.skipNotDownloaded(item);
     const adopt = this.crossfadeUid === item.uid;
     this.crossfadeUid = null;
     this.gaplessPending = null;
@@ -358,7 +360,7 @@ class Engine {
     if (this.raf === 0 && playing) this.startFrameLoop();
   }
 
-  /** Resolve-on-play tracks have no audio: swap in the server's playable match, then load that. */
+  /** Resolve-on-play tracks have no audio: fold in the server's playable match (same track id), then load that. */
   private resolveThenLoad(item: QueueItem, token: number): void {
     // Offline: a downloaded album keeps its catalog ids, and the SW serves /api/stream/<that id>
     // (a match resolved earlier this session was never downloaded under its own id).
@@ -381,14 +383,39 @@ class Engine {
         if (!stillWanted()) return;
         if (!match) return this.skipUnresolved(item, `Couldn't find ${item.track.title} to play`);
         const store = usePlayerStore.getState();
-        store.replaceTrack(item.uid, match);
-        this.load({ ...item, track: match }, token);
+        const track = withResolvedAudio(item.track, match);
+        store.replaceTrack(item.uid, track);
+        this.load({ ...item, track }, token);
       })
       .catch(() => {
         if (!stillWanted()) return;
         if (isOffline()) this.load(item, token, true); // went offline while resolving
         else this.skipUnresolved(item, `Couldn't play ${item.track.title} — skipped`);
       });
+  }
+
+  /**
+   * Offline, a track that is not on the device cannot play: say so, and while playing move on to
+   * the next downloaded entry; else stay paused on it (a later tap, back online, plays it).
+   */
+  private skipNotDownloaded(item: QueueItem): void {
+    this.crossfadeUid = null;
+    this.gaplessPending = null;
+    this.finishFade();
+    this.clearTimers();
+    this.handoff = null;
+    this.session = emptySession();
+    setProgress({ position: 0, duration: item.track.duration, buffered: 0 });
+    const store = usePlayerStore.getState();
+    const next = store.playing ? store.getUpcoming(Infinity).find((i) => downloadedIdFor(i.track)) : undefined;
+    toast(next ? `Not downloaded — you're offline. Skipped ${item.track.title}` : "Not downloaded — you're offline", {
+      group: 'offline-not-downloaded',
+    });
+    // Moving on: the next load takes over the output (iOS keeps the audio session alive meanwhile).
+    if (next) return store.playItem(next.uid);
+    this.stopSilence();
+    this.silenceAll();
+    usePlayerStore.setState({ playing: false, status: 'paused' });
   }
 
   /** Loop silence on the current element while a resolve-on-play track resolves. */
@@ -1197,13 +1224,8 @@ class Engine {
       usePlayerStore.getState().setStatus('paused');
       return;
     }
-    if (isOffline() && !downloadedIdFor(item.track)) {
-      // Offline and not downloaded: the downloads layer already told the user; just stop quietly.
-      this.session.failed = true;
-      this.pauseEl(this.el);
-      usePlayerStore.setState({ playing: false, status: 'paused' });
-      return;
-    }
+    // Offline and not downloaded (often learned only from this failure): same notice as a tap.
+    if (isOffline() && !downloadedIdFor(item.track)) return this.skipNotDownloaded(item);
     this.session.advanced = true;
     toast(`Couldn't play ${item.track.title} — skipped`);
     this.failures += 1;
@@ -1266,9 +1288,9 @@ class Engine {
     if (!this.session.started) return;
     for (const item of usePlayerStore.getState().getUpcoming(2)) {
       if (isResolveOnPlay(item.track)) {
-        // Swap the match into the queue now: Up Next shows its artwork and the stream gets prepared.
+        // Fold the match's audio into the queue now, so the stream gets prepared.
         resolveTrack(item.track.videoId)
-          .then((match) => match && usePlayerStore.getState().replaceTrack(item.uid, match))
+          .then((match) => match && usePlayerStore.getState().replaceTrack(item.uid, withResolvedAudio(item.track, match)))
           .catch(() => undefined);
       } else if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
     }

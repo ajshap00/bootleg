@@ -97,7 +97,7 @@ export function LyricsView({ compact = false, className }: LyricsViewProps) {
   const stale = q.isPlaceholderData;
   if (!track) return <EmptyState icon="lyrics" title="No lyrics yet" description="Lyrics appear while a track plays." />;
   if (q.isPending || stale) return <LyricsSkeleton compact={compact} className={className} />;
-  if (q.isError) return <ErrorState title="Couldn't load lyrics" error={q.error} onRetry={() => void q.refetch()} />;
+  if (q.isError) return <ErrorState title="Couldn't load lyrics" error={q.error} onRetry={() => void q.refetch()} downloadsLink={false} />;
   const data = q.data;
   if (data?.synced && data.synced.length > 0) {
     return (

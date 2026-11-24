@@ -1,8 +1,6 @@
 import type { Track } from '../../api/types';
-import { isOffline } from '../../api/connectivity';
-import { usePlayerStore } from '../../player/store';
 import { toast } from '../../ui/toast';
-import { collectionKey, downloadedIdFor, isDownloaded, useDownloads } from './store';
+import { collectionKey, isDownloaded, useDownloads } from './store';
 import type { CollectionKind, DownloadedCollection, TrackDownload } from './store';
 
 // Cache names shared with the service worker (frontend/sw/sw.js).
@@ -286,27 +284,9 @@ export async function removeAll(): Promise<void> {
   for (const key of Object.keys(useDownloads.getState().collections)) await removeCollection(key);
 }
 
-// ----- boot: reconcile with Cache Storage, resume, offline playback guard -----
+// ----- boot: reconcile with Cache Storage, resume -----
 
 let booted = false;
-let lastGuardToast = 0;
-
-/** Offline, a track that is not on the device cannot play: skip to the next downloaded one. */
-function guardOfflinePlayback(): void {
-  usePlayerStore.subscribe((s, prev) => {
-    if (s.loadToken === prev.loadToken || !s.current || !isOffline()) return;
-    if (downloadedIdFor(s.current.track)) return;
-    const title = s.current.track.title;
-    const next = s.queue.slice(s.index + 1).find((i) => downloadedIdFor(i.track));
-    if (Date.now() - lastGuardToast > 3000) {
-      lastGuardToast = Date.now();
-      toast(next ? `You're offline: "${title}" isn't downloaded, skipped` : `You're offline: "${title}" isn't downloaded`);
-    }
-    if (next) s.playItem(next.uid);
-    else s.pause();
-  });
-}
-
 /** Tracks in a kept collection JSON: `tracks` (album, YT playlist, mixtape, unofficial) or `entries[].track` (playlist). */
 function tracksOfJson(json: unknown): Track[] {
   const j = json as { tracks?: unknown; entries?: { track?: Track }[] } | null;
@@ -338,7 +318,6 @@ async function backfillItems(): Promise<void> {
 export async function initDownloads(): Promise<void> {
   if (booted) return;
   booted = true;
-  guardOfflinePlayback();
   window.addEventListener('online', pump);
   if (!downloadsSupported()) return;
   const keys = await (await caches.open(AUDIO)).keys();

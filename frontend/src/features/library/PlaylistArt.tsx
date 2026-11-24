@@ -23,7 +23,7 @@ export function PlaylistArt({
 
   return (
     <div
-      className={cn('relative aspect-square w-full shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
+      className={cn('relative aspect-square shrink-0 overflow-hidden bg-surface-high', radius[shape], className)}
     >
       {!coverUrl && cells ? (
         <div className="grid size-full grid-cols-2 grid-rows-2">

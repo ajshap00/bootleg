@@ -13,7 +13,7 @@ import { ContextLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { DownloadedMark } from '../features/downloads/DownloadedMark';
 import { PlayingIndicator } from './PlayingIndicator';
-import { queueActions, useConnect, useDisplayPlaying, usePassive } from './connect';
+import { queueActions, useConnect, useDisplayContext, useDisplayPlaying, usePassive } from './connect';
 import { usePlayerStore } from './store';
 import { useQueueView } from './queueView';
 import type { QueueItem } from './store';
@@ -47,7 +47,14 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProp
         disabled={current || readOnly}
         className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-100"
       >
-        <Artwork src={track.artworkUrl} shape="sm" size={44} />
+        <span className="relative shrink-0">
+          <Artwork src={track.artworkUrl} shape="sm" size={44} />
+          {current && (
+            <span className="absolute inset-0 flex items-center justify-center rounded-sm bg-black/50">
+              <PlayingIndicator playing={playing} />
+            </span>
+          )}
+        </span>
         <span className="min-w-0 flex-1">
           <span className={cn('block truncate text-body font-semibold', current ? 'text-accent' : 'text-fg')}>{track.title}</span>
           <span className="flex min-w-0 items-center gap-1.5">
@@ -56,11 +63,7 @@ function QueueRow({ item, bg, current, readOnly, onHandleDown, narrow }: RowProp
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </span>
-        {current ? (
-          <PlayingIndicator playing={playing} />
-        ) : (
-          duration && <span className="tabular text-caption text-fg-3">{duration}</span>
-        )}
+        {!current && duration && <span className="tabular text-caption text-fg-3">{duration}</span>}
       </Pressable>
       <ContextMenuTrigger label={`More options for ${track.title}`} />
       {onHandleDown && (
@@ -109,10 +112,13 @@ function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: stri
   );
 }
 
-function SectionHeader({ children, action }: { children: React.ReactNode; action?: React.ReactNode }) {
+/** `label` replaces the heading's name when its content holds a link whose own name would leak into it. */
+function SectionHeader({ children, action, label }: { children: React.ReactNode; action?: React.ReactNode; label?: string }) {
   return (
     <div className="flex items-center justify-between px-3 pt-5 pb-1">
-      <h3 className="text-caption font-bold tracking-wide text-fg-2 uppercase">{children}</h3>
+      <h3 aria-label={label} className="text-caption font-bold tracking-wide text-fg-2 uppercase">
+        {children}
+      </h3>
       {action}
     </div>
   );
@@ -146,6 +152,7 @@ export function Queue({ rowBg = 'bg-elevated', className, narrow }: QueueProps) 
   const nextUp = drag?.section === 'nextUp' ? drag.items : view.nextUp;
   const upcoming = drag?.section === 'rest' ? drag.items : view.rest;
   const hasContext = passive ? remoteContext !== null : context !== null;
+  const contextLabel = useDisplayContext()?.label;
 
   const reorder = (section: Section, items: QueueItem[]) => {
     if (!passive) {
@@ -203,7 +210,7 @@ export function Queue({ rowBg = 'bg-elevated', className, narrow }: QueueProps) 
 
       {upcoming.length > 0 && (
         <>
-          <SectionHeader>
+          <SectionHeader label={hasContext && contextLabel ? `From ${contextLabel}` : undefined}>
             {hasContext ? (
               <>
                 From <ContextLink fallback="" closeOverlay className="text-fg" />
@@ -215,14 +222,17 @@ export function Queue({ rowBg = 'bg-elevated', className, narrow }: QueueProps) 
           {upcoming.length <= REORDER_LIMIT ? (
             rows('rest', upcoming)
           ) : (
-            <VirtualList
-              items={upcoming}
-              estimateSize={ROW_H}
-              overscan={14}
-              scrollParent={scrollRef}
-              getKey={(item) => item.uid}
-              renderItem={(item) => <QueueRow item={item} bg={rowBg} narrow={narrow} readOnly={!editable} />}
-            />
+            <>
+              {editable && <p className="px-3 pb-1 text-caption text-fg-3">{`Drag to reorder is off past ${REORDER_LIMIT} songs`}</p>}
+              <VirtualList
+                items={upcoming}
+                estimateSize={ROW_H}
+                overscan={14}
+                scrollParent={scrollRef}
+                getKey={(item) => item.uid}
+                renderItem={(item) => <QueueRow item={item} bg={rowBg} narrow={narrow} readOnly={!editable} />}
+              />
+            </>
           )}
         </>
       )}

@@ -45,7 +45,7 @@ function ShareRow({ share, fresh }: { share: Share; fresh: boolean }) {
         </Pressable>
       ) : playlist ? (
         <div className="size-14 shrink-0 overflow-hidden rounded-sm">
-          <PlaylistArt playlist={playlist} className="rounded-sm" />
+          <PlaylistArt playlist={playlist} className="w-full rounded-sm" />
         </div>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-1">

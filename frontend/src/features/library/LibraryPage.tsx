@@ -174,7 +174,7 @@ function renderItem(item: Item, view: LibraryView, qc: QueryClient) {
           title={p.name}
           subtitle={`Playlist · ${pluralSongs(p.trackCount)}`}
           badge={<CollectionDownloadedMark downloadKey={collectionKey('playlist', String(p.id))} />}
-          art={<PlaylistArt playlist={p} shape="none" />}
+          art={<PlaylistArt playlist={p} shape="none" className="w-full" />}
           onIntent={() => prefetchPlaylist(qc, p.id)}
         />
       );
@@ -268,7 +268,7 @@ export function LibraryPage() {
       to="/library/liked"
       title="Liked Songs"
       subtitle={`Playlist · ${likedCount === undefined ? '…' : pluralSongs(likedCount)}`}
-      art={<LikedArt iconSize={view === 'list' ? 22 : 40} />}
+      art={<LikedArt className="w-full" iconSize={view === 'list' ? 22 : 40} />}
     />
   );
 

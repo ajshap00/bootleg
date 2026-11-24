@@ -83,7 +83,7 @@ function SharedPlaylists({ shown }: { shown: Share[] }) {
     <Shelf title="Shared with you" gutter={GUTTER} seeAll={<SeeAll to="/shares">Open inbox</SeeAll>}>
       {shown.map((s) => (
         <PressableLink key={s.id} to="/shares" className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-          <PlaylistArt playlist={s.playlist!} />
+          <PlaylistArt playlist={s.playlist!} className="w-full" />
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="truncate text-body font-semibold text-fg">{s.playlist!.name}</span>
             <span className="truncate text-caption text-fg-2">{`From ${s.from.username}`}</span>
@@ -107,7 +107,7 @@ function LikedCard({ count }: { count: number }) {
   return (
     <div className="group/card relative w-full min-w-0">
       <PressableLink to="/library/liked" className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-        <LikedArt className="rounded-md" />
+        <LikedArt className="w-full rounded-md" />
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-body font-semibold text-fg">Liked Songs</span>
           <span className="truncate text-caption text-fg-2">{`${count} ${count === 1 ? 'song' : 'songs'}`}</span>

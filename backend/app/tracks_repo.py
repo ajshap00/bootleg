@@ -17,6 +17,10 @@ from .models import Playlist, PlaylistEntry, TrackRow, utcnow
 log = logging.getLogger(__name__)
 
 
+# Ids with no audio of their own; the server resolves a playable match on play.
+RESOLVE_PREFIXES = ("spotify:", "itunes:")
+
+
 def iso(dt: datetime) -> str:
     dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
@@ -28,7 +32,13 @@ def upsert_track(session: Session, track: s.Track) -> None:
 
     For a track already stored, the audio (`videoId`) never changes: every user plays from this
     row, so a client copy must not swap the audio. `source` only upgrades youtube -> ytmusic. Only server code
-    (resolvers, overrides) decides what plays."""
+    (resolvers, overrides) decides what plays.
+
+    A resolve-on-play id (`spotify:`, `itunes:`) is stored as itself: a client playing its match
+    sends the match's audio, but which upload plays is decided again by the resolver on each play."""
+    if track.id.startswith(RESOLVE_PREFIXES) and track.video_id != track.id:
+        source = "spotify" if track.id.startswith("spotify:") else "itunes"
+        track = track.model_copy(update={"video_id": track.id, "source": source})
     row = session.get(TrackRow, track.id)
     if row is None:
         track = overrides.keep_original(None, track, None, overrides.album_arts(session))

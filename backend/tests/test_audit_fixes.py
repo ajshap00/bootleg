@@ -394,3 +394,4 @@ def test_failed_songs_call_caches_artist_briefly(monkeypatch, songs_browse_id, b
     assert [t.duration for t in page.top_songs] == [0.0]
     expires = catalog.artist_cache._items["UCshelf"][0] - time.monotonic()
     assert (expires <= catalog.DEGRADED_TTL) is brief
+

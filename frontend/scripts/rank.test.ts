@@ -2,7 +2,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SearchResults, Track } from '../src/api/types.ts';
-import { applyFrozen, normalize, pickTop, rankSongs, sameSong, serverOrder, versionFlags } from '../src/features/search/rank.ts';
+import {
+  applyFrozen,
+  lyricLike,
+  mergeBelowShown,
+  normalize,
+  pickTop,
+  rankSongs,
+  relevant,
+  relevantResults,
+  relevantSoundcloud,
+  sameSong,
+  upstreamBonus,
+  versionFlags,
+} from '../src/features/search/rank.ts';
 import type { Hit, Origin } from '../src/features/search/rank.ts';
 
 let n = 0;
@@ -135,16 +148,133 @@ test('top result: artist pick stays, strong set match wins, else best song', () 
   assert.equal(pickTop('halo', single, halo)?.kind, 'song');
 });
 
-test('Spotify-first: official rows keep relevance slots but follow the server order', () => {
+test('Spotify-first: Spotify order breaks ties among equal matches', () => {
   const q = 'j cole';
   const a = t('Neighbors', 'J. Cole', { id: 'a' });
   const b = t('Love Yourz', 'J. Cole', { id: 'b' });
-  const leak = t('J. Cole - Leak Song', 'fan', { id: 'sc:1', title: 'Leak Song (J Cole)' });
-  const ranked = rankSongs(q, [item(a, 'ytm-song'), item(b, 'ytm-song'), item(leak, 'soundcloud')]);
-  const ordered = serverOrder(ranked, [b, a]);
-  const officialKeys = ordered.filter((h) => h.origin === 'ytm-song').map((h) => h.key);
-  assert.deepEqual(officialKeys, ['b', 'a']);
-  assert.equal(ordered.findIndex((h) => h.key === 'sc:1'), ranked.findIndex((h) => h.key === 'sc:1'));
+  const data: SearchResults = { ...empty, query: q, songs: [b, a], spotify: true };
+  const ranked = rankSongs(q, [item(a, 'ytm-song'), item(b, 'ytm-song')], undefined, upstreamBonus(data));
+  assert.deepEqual(ranked.map((h) => h.key), ['b', 'a']);
+});
+
+test('Spotify order never lifts a cover, loop or slowed copy over the artist\'s own song', () => {
+  const q = 'radiohead creep';
+  const cover = t('Radiohead Creep', 'Aiden Yoo', { id: 'cover' });
+  const slowed = t('creep - slowed + reverb', 'slō, twilight', { id: 'slowed' });
+  const real = t('Creep', 'Radiohead', { id: 'real', duration: 239 });
+  const data: SearchResults = { ...empty, query: q, songs: [cover, slowed, real], spotify: true };
+  const ranked = rankSongs(
+    q,
+    [
+      item(cover, 'ytm-song'),
+      item(slowed, 'ytm-song'),
+      item(real, 'ytm-song'),
+      item(t('Creep', '[1 hourOriginal] Radiohead', { id: 'sc:loop', duration: 3823 }), 'soundcloud'),
+      item(t('Radiohead - Creep (10 Hours)', 'Loops', { id: 'loop10' }), 'youtube'),
+      item(t('Creep (Bass Boosted)', 'bassfan', { id: 'sc:bass' }), 'soundcloud'),
+    ],
+    undefined,
+    upstreamBonus(data),
+  );
+  assert.equal(ranked[0]?.key, 'real');
+  const idx = (k: string) => ranked.findIndex((h) => h.key === k);
+  for (const k of ['cover', 'slowed', 'sc:loop', 'loop10', 'sc:bass']) assert.ok(idx(k) > idx('real'), k);
+  // Asked for: the 10-hour loop leads.
+  assert.equal(rankSongs('radiohead creep 10 hours', ranked)[0]?.key, 'loop10');
+});
+
+test('a title-only query never treats an uploader named like the song as a named artist', () => {
+  const ranked = rankSongs('creep', [
+    item(t('Creep', 'Radiohead', { id: 'real' }), 'ytm-song'),
+    item(t('Radiohead (Blues Version)', 'creep', { id: 'sc:x' }), 'soundcloud'),
+  ]);
+  assert.equal(ranked[0]?.key, 'real');
+});
+
+test('song titles that contain loop words are not loops', () => {
+  const songs = [item(t('10,000 Hours', 'Dan + Shay', { id: 'h' }), 'ytm-song'), item(t('On Repeat', 'Some Act', { id: 'r' }), 'ytm-song')];
+  assert.ok((rankSongs('10,000 hours', songs).find((x) => x.key === 'h')?.score ?? 0) > 50);
+  const long = item(t('Vampire', 'Olivia Rodrigo', { id: 'long', duration: 1500 }), 'ytm-song');
+  const ok = item(t('Vampire', 'Olivia Rodrigo', { id: 'ok', duration: 219 }), 'ytm-song');
+  assert.equal(rankSongs('olivia rodrigo vampire', [long, ok])[0]?.key, 'ok'); // "olivia" does not ask for "live"
+});
+
+test('extended mixes rank under the original unless asked for', () => {
+  const songs = [item(t('Yebisah - Extended Mix', 'Mark Knight', { id: 'ext' }), 'ytm-song'), item(t('Yebisah', 'Mark Knight', { id: 'og' }), 'ytm-song')];
+  assert.equal(rankSongs('yebisah', songs)[0]?.key, 'og');
+  assert.equal(rankSongs('yebisah extended', songs)[0]?.key, 'ext');
+});
+
+test('rows already on screen keep their places when late sources arrive', () => {
+  const q = 'chief keef almighty so';
+  const early = [item(t('Love Sosa', 'Chief Keef', { id: 'a' }), 'ytm-song'), item(t('Faneto', 'Chief Keef', { id: 'b' }), 'ytm-song')];
+  const leak = item(t('Almighty So', 'Chief Keef', { id: 'sc:1', source: 'soundcloud' }), 'soundcloud');
+  const before = rankSongs(q, early).map((h) => h.key);
+  const after = mergeBelowShown(q, early, [...early, leak]).map((h) => h.key);
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.equal(after.at(-1), 'sc:1');
+});
+
+// ------------------------------------------------------------------ relevance cutoff
+
+test('relevance: gibberish shares nothing with popular filler', () => {
+  const q = 'qzxvjwkqpzzxq zzqxj';
+  assert.equal(relevant(q, 'All I Want for Christmas Is You', 'Mariah Carey', 'Merry Christmas'), false);
+  assert.equal(relevant(q, 'ᝎᝑᝎᝊᝍᝍᝊ꒫꒫꒫', 'ᝥᝪᝥᝪᝮ'), false); // filler in another script
+  const data: SearchResults = {
+    ...empty,
+    query: q,
+    top: { type: 'artist', artist: { browseId: 'UC1', name: 'Gummibär' } },
+    songs: [t('All I Want for Christmas Is You', 'Mariah Carey', { source: 'spotify' }), t('Bluey Theme Tune', 'Bluey')],
+    youtube: [t('GRIMACE', 'CG5')],
+    artists: [{ browseId: 'UC2', name: 'Bluey' }],
+    albums: [{ browseId: 'MP1', title: 'The Gummy Bear Album', artist: 'Gummibär', kind: 'album' }],
+    playlists: [{ playlistId: 'PL1', title: 'Kids hits', author: 'YouTube' }],
+  };
+  const out = relevantResults(data).data;
+  assert.equal(out.top, null);
+  for (const k of ['songs', 'youtube', 'artists', 'albums', 'playlists'] as const) assert.equal(out[k].length, 0, k);
+  assert.deepEqual(relevantSoundcloud(q, { tracks: [t('Bluey', 'x')], sets: [{ playlistId: 's', title: 'mix' }] }), { tracks: [], sets: [] });
+});
+
+test('relevance: misspellings, prefixes, run-together names and single-word artists survive', () => {
+  assert.ok(relevant('kanyee', 'Runaway', 'Kanye West'));
+  assert.ok(relevant('kayne', 'Runaway', 'Kanye West')); // swapped letters
+  assert.ok(relevant('rhianna', 'Umbrella', 'Rihanna'));
+  assert.ok(relevant('jayz', 'Empire State of Mind', 'JAY-Z'));
+  assert.ok(relevant('acdc', 'Thunderstruck', 'AC/DC'));
+  assert.ok(relevant('kendrik lamar humble', 'HUMBLE.', 'Kendrick Lamar'));
+  assert.ok(relevant('radioh', 'Creep', 'Radiohead'));
+  assert.ok(relevant('jcole', 'No Role Modelz', 'J. Cole'));
+  assert.ok(relevant('drake', 'Hotline Bling', 'Drake'));
+  assert.ok(relevant('yebu', 'Kanye West / YEBU', 'So Soon (V1)'));
+  assert.ok(relevant('the weeknd', 'Blinding Lights', 'The Weeknd'));
+  assert.equal(relevant('yebu', 'Ye', 'Burna Boy'), false);
+  assert.equal(relevant('the weeknd', 'The Way', 'Ariana Grande'), false); // "the" alone is not a match
+});
+
+test('relevance: non-Latin queries match native titles and keep romanized credits', () => {
+  assert.ok(relevant('夜に駆ける', '夜に駆ける', 'YOASOBI'));
+  assert.ok(relevant('夜に', '夜に駆ける', 'YOASOBI')); // unspaced CJK: a part of the title
+  assert.ok(relevant('夜に駆ける', 'Yoru ni Kakeru', 'YOASOBI')); // cannot be judged: kept
+  assert.equal(relevant('夜に駆ける', '群青', 'YOASOBI'), false);
+});
+
+test('relevance: a lyrics query keeps YT Music\'s top songs, not Spotify filler', () => {
+  const q = 'is this the real life is this just fantasy';
+  assert.ok(lyricLike(q));
+  assert.equal(lyricLike('qzxvjwkqpzzxq zzqxj bvc'), false);
+  const queen = t('Bohemian Rhapsody', 'Queen', { id: 'queen', source: 'youtube' });
+  const data: SearchResults = {
+    ...empty,
+    query: q,
+    songs: [queen, t('With Or Without You', 'Vika Barcellos', { source: 'spotify' }), t('Is This the Real Life', 'Emery', { id: 'emery', source: 'spotify' })],
+  };
+  const { data: out, lyricKeys } = relevantResults(data);
+  assert.deepEqual(out.songs.map((s) => s.id), ['queen', 'emery']);
+  assert.deepEqual(lyricKeys, ['queen']);
+  const ranked = rankSongs(q, out.songs.map((s) => item(s, 'ytm-song')), undefined, upstreamBonus(out, lyricKeys));
+  assert.equal(ranked[0]?.key, 'queen');
 });
 
 test('Spotify-first: an album beats its own title track for the top card', () => {

@@ -466,3 +466,24 @@ def test_queue_command_validation(app):
         await c.aclose()
 
     asyncio.run(go())
+
+
+def test_active_device_closing_its_stream_times_out_sooner(app, monkeypatch):
+    monkeypatch.setattr(hub_mod, "CLOSED_GRACE_SECONDS", 0.2)
+
+    async def go():
+        c, cookie = await _client(app)
+        async with Stream(app, cookie, PHONE) as phone:
+            await phone.next("state")
+            async with Stream(app, cookie, PC) as pc:
+                await pc.next("state")
+                await c.put("/api/connect/state", json=body(PC, 1))
+                assert (await phone.next("state"))["activeDeviceId"] == PC
+            # the PC's stream closed: far sooner than OFFLINE_SECONDS (30 s), it stops being active
+            st = await phone.next("state", timeout=2)
+            assert st["activeDeviceId"] is None and st["playing"] is False
+            r = await c.post("/api/connect/command", json={"deviceId": PHONE, "action": "play"})
+            assert r.status_code == 409 and r.json()["error"] == "no_active_device"
+        await c.aclose()
+
+    asyncio.run(go())
