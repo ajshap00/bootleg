@@ -51,7 +51,7 @@ export function LikedSongsPage() {
 
   const actions = empty ? null : (
     <div className="mt-4 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
-      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} className="min-w-38" onClick={playAll} disabled={!tracks?.length}>
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} className="min-[360px]:min-w-38" onClick={playAll} disabled={!tracks?.length}>
         {nowPlaying ? 'Pause' : 'Play'}
       </Button>
       <ShuffleToggle disabled={!tracks?.length} />

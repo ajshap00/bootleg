@@ -151,7 +151,9 @@ export function ContextMenu({ items, children, className, disabled, header, onHo
 
       <Sheet open={!!open?.touch} onClose={close}>
         {header && <div className="mx-4 mb-2 border-b border-line pb-3">{header}</div>}
-        <MenuItems items={items} onDone={close} />
+        <div role="menu" onKeyDown={menuKeyDown}>
+          <MenuItems items={items} onDone={close} />
+        </div>
       </Sheet>
 
       {createPortal(

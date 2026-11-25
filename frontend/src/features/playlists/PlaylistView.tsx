@@ -184,7 +184,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
 
   const actions = (
     <div className="mt-2 flex items-center justify-center gap-3 lg:flex-wrap lg:justify-start">
-      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} className="min-w-38" onClick={playAll} disabled={empty}>
+      <Button variant="primary" size="lg" icon={nowPlaying ? 'pause' : 'play'} className="min-[360px]:min-w-38" onClick={playAll} disabled={empty}>
         {nowPlaying ? 'Pause' : 'Play'}
       </Button>
       <ShuffleToggle disabled={empty} />

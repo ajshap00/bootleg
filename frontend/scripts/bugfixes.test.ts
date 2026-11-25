@@ -51,3 +51,10 @@ test('mixtape time parsing', () => {
   assert.deepEqual(e, { start: 0, artist: 'Artist', title: 'Song A' });
   assert.equal(parseDescription('3:45 Artist - Song')[0]?.artist, 'Artist');
 });
+
+test('filter: other scripts keep words whole; squashing never joins fields', () => {
+  assert.equal(matchesTrack(t('नमस', 1, 'तारा'), queryWords('नमस्ते')), false);
+  assert.equal(matchesTrack(t('ابحرم', 1), queryWords('مَرْحَبًا')), false);
+  assert.ok(matchesTrack(t('Tum Hi Ho', 1, 'अरिजीत सिंह'), queryWords('सिंह')));
+  assert.equal(matchesTrack(t('Halo', 1, 'Beyoncé'), queryWords('oBey')), false);
+});
