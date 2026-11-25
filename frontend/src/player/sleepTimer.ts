@@ -78,14 +78,15 @@ export const useSleepTimer = create<SleepTimerState>((set, get) => {
           // Repeat-one restarts the same uid, so the position wraps instead of reaching the end.
           const wrapped = prev.position >= prev.duration - 1.5 && p.position < 1;
           if (p.duration - p.position <= 0.4 || wrapped) {
-            usePlayerStore.getState().pause();
+            // finish() first: pause() notifies the store listeners at once, and this one must be gone by then.
             finish();
+            usePlayerStore.getState().pause();
           }
         }),
         usePlayerStore.subscribe((s) => {
           if (s.current?.uid !== armed.uid) {
-            usePlayerStore.getState().pause();
             finish();
+            usePlayerStore.getState().pause();
           }
         }),
       );

@@ -112,8 +112,8 @@ export const newQueueUid = (): string => `q${uidPrefix}${++uidCounter}`;
 const makeItems = (tracks: Track[], uids?: string[]): QueueItem[] =>
   tracks.map((track, i) => ({ uid: uids?.[i] ?? newQueueUid(), track }));
 let seekCounter = 0;
-let autoplayInFlight = false;
-let playWhenFilled = false;
+/** The related-tracks fetch in flight: the queue it fills, and whether to play once it lands. */
+let autoplayFill: { queue: QueueItem[]; current: QueueItem; playAfter: boolean } | null = null;
 
 function shuffled<T>(list: readonly T[]): T[] {
   const a = list.slice();
@@ -435,28 +435,38 @@ export const usePlayerStore = create<PlayerState>()(
         const s = get();
         if (!s.autoplay || !s.current || s.repeat === 'all') return;
         if (upcomingCount(s) > 0) return;
-        if (playAfter) playWhenFilled = true;
-        if (autoplayInFlight) return;
+        if (autoplayFill && autoplayFill.queue === s.queue && autoplayFill.current === s.current) {
+          if (playAfter) autoplayFill.playAfter = true;
+          return;
+        }
+        // A fetch for an older queue may still be out; its reply is dropped when it lands.
+        const req = { queue: s.queue, current: s.current, playAfter };
+        autoplayFill = req;
         const seed = s.nextUp[s.nextUp.length - 1] ?? s.queue[s.queue.length - 1] ?? s.current;
-        autoplayInFlight = true;
         api
           .get<Track[]>(`/api/related/${encodeURIComponent(seed.track.videoId)}`)
           .then((related) => {
+            if (autoplayFill !== req) return;
+            autoplayFill = null;
             const cur = get();
+            // The user played or changed something else while we waited: these tracks belong to the old queue.
+            if (cur.queue !== req.queue || cur.current !== req.current) {
+              // Same track, queue only reordered: an ended queue still wants to play on.
+              get().fillAutoplay(req.playAfter && cur.current === req.current);
+              return;
+            }
             const known = new Set([...cur.queue, ...cur.nextUp].flatMap((i) => [i.track.id, i.track.videoId]));
             const fresh = related.filter((t) => !known.has(t.id));
-            if (fresh.length === 0 || !cur.current) return;
+            if (fresh.length === 0) return;
             const items = makeItems(fresh);
             set({
               queue: [...cur.queue, ...items],
               unshuffled: cur.unshuffled ? [...cur.unshuffled, ...items] : null,
             });
-            if (playWhenFilled && !get().playing && cur.current === get().current) get().next(false);
+            if (req.playAfter && !get().playing) get().next(false);
           })
-          .catch(() => undefined)
-          .finally(() => {
-            autoplayInFlight = false;
-            playWhenFilled = false;
+          .catch(() => {
+            if (autoplayFill === req) autoplayFill = null;
           });
       },
     }),

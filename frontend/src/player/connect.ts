@@ -75,6 +75,14 @@ function randomId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function saveDeviceId(id: string): void {
+  try {
+    sessionStorage.setItem(DEVICE_KEY, id);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 /** Per tab: two tabs on one computer are two devices. */
 function loadDeviceId(): string {
   try {
@@ -84,12 +92,42 @@ function loadDeviceId(): string {
     /* storage unavailable */
   }
   const id = randomId();
-  try {
-    sessionStorage.setItem(DEVICE_KEY, id);
-  } catch {
-    /* storage unavailable */
-  }
+  saveDeviceId(id);
   return id;
+}
+
+type DeviceClaim = { type: 'claim' | 'taken'; id: string };
+
+/**
+ * A duplicated or window.open'd tab gets a copy of sessionStorage, so its saved id may belong to
+ * a live tab. Announce the id; a live tab holding it answers, and this tab takes a new one.
+ * A reload keeps its id: the old page is gone and cannot answer. The channel stays open so this
+ * tab answers later tabs. Resolves once the id is settled.
+ */
+export function ensureUniqueDeviceId(channel: BroadcastChannel, waitMs = 250): Promise<void> {
+  const asked = useConnect.getState().deviceId;
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = () => {
+      settled = true;
+      resolve();
+    };
+    const timer = window.setTimeout(settle, waitMs);
+    channel.onmessage = (e: MessageEvent<DeviceClaim>) => {
+      const mine = useConnect.getState().deviceId;
+      if (e.data?.type === 'claim' && e.data.id === mine) {
+        channel.postMessage({ type: 'taken', id: mine } satisfies DeviceClaim);
+      } else if (!settled && e.data?.type === 'taken' && e.data.id === asked) {
+        // Once settled, the id is in use on the stream; a late 'taken' is another tab's answer.
+        const id = randomId();
+        saveDeviceId(id);
+        useConnect.setState({ deviceId: id });
+        window.clearTimeout(timer);
+        settle();
+      }
+    };
+    channel.postMessage({ type: 'claim', id: asked } satisfies DeviceClaim);
+  });
 }
 
 function deviceName(): string {
@@ -758,6 +796,8 @@ let backoff = 1_000;
 let retryTimer: number | undefined;
 /** The server ended our stream with `bye`: reopen only on the next visibility or focus. */
 let byeWait = false;
+/** The device id is checked against other tabs (ensureUniqueDeviceId); no stream before that. */
+let idSettled = false;
 
 function parse<T>(e: Event): T | null {
   try {
@@ -776,7 +816,7 @@ function closeStream(): void {
 
 function openStream(): void {
   closeStream();
-  if (stopped || byeWait || isOffline()) return;
+  if (!idSettled || stopped || byeWait || isOffline()) return;
   appliedVersion = -1;
   resyncPending = true;
   const { deviceId, deviceName: name } = useConnect.getState();
@@ -931,5 +971,11 @@ export function startConnect(): void {
     if (e.persisted) reopen();
   });
 
-  openStream();
+  // Settle the id first, so a duplicated tab never connects under the original tab's id.
+  const settled = () => {
+    idSettled = true;
+    openStream();
+  };
+  if (typeof BroadcastChannel === 'undefined') settled();
+  else void ensureUniqueDeviceId(new BroadcastChannel('bootleg-connect-device')).then(settled);
 }

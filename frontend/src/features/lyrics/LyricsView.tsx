@@ -315,7 +315,8 @@ function SyncedLyrics({
       // Like Apple Music: a tapped line plays from there, also when paused or freshly relaunched.
       const t = seekPositionFor(lineTime, currentLatency(), delayRef.current);
       if (isPassive()) {
-        // Another device plays: seek it, and start it if it was paused.
+        // Another device holds the session: seek it there. If it was paused, play moves playback to
+        // this device, as the Play button does.
         transport.seek(t);
         if (!useConnect.getState().remote?.playing) transport.toggle();
       } else {
