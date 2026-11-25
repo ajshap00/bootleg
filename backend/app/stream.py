@@ -10,7 +10,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -47,6 +47,10 @@ IMG_HOSTS = (
     _SUB + r"mzstatic\.com",  # Apple
     r"coverartarchive\.org",
 )
+# Hosts the proxy fetches only under one path prefix: a host serving much more than images we show.
+IMG_HOST_PATHS = {
+    "www.gstatic.com": "/youtube/",  # YT Music's default artist avatar (artist_avatar@1200.png)
+}
 # Cover Art Archive redirects into archive.org storage; reachable only as a redirect hop, never as `u`.
 IMG_REDIRECT_HOSTS = (r"(?:[a-z0-9-]+\.)*archive\.org",)
 IMG_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
@@ -615,7 +619,8 @@ async def _head_then_rest(
 # ------------------------------------------------------------------ images
 
 def host_allowed(url: str, hosts: tuple[str, ...] = IMG_HOSTS) -> bool:
-    """An http(s) URL on the default port whose host fully matches one of `hosts`."""
+    """An http(s) URL on the default port whose host fully matches one of `hosts`, or whose host and
+    path are allowed by IMG_HOST_PATHS."""
     try:
         parsed = urlparse(url)
         port = parsed.port
@@ -623,7 +628,14 @@ def host_allowed(url: str, hosts: tuple[str, ...] = IMG_HOSTS) -> bool:
         return False
     host = (parsed.hostname or "").lower()
     default = {"https": 443, "http": 80}.get(parsed.scheme)
-    return default is not None and port in (None, default) and any(re.fullmatch(h, host) for h in hosts)
+    if default is None or port not in (None, default):
+        return False
+    if any(re.fullmatch(h, host) for h in hosts):
+        return True
+    prefix = IMG_HOST_PATHS.get(host)
+    # No dot segments: a client may resolve "/youtube/../x" to "/x".
+    return prefix is not None and parsed.path.startswith(prefix) and not any(
+        seg in (".", "..") for seg in unquote(parsed.path).split("/"))
 
 
 class _ImageTooLarge(Exception):

@@ -107,7 +107,53 @@ async def search(q: str = Query("")) -> s.SearchResults:
     if cached is None:
         cached, degraded = await _search_spotify_first(q)
         search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return await ov.apply_overrides(cached)
+    _check_artists(cached.artists)
+    return await ov.apply_overrides(_without_empty_artists(cached))
+
+
+def _without_empty_artists(results: s.SearchResults) -> s.SearchResults:
+    """The results minus artists whose page is known to be empty (`yt.is_empty_artist`)."""
+    artists = [a for a in results.artists if not yt.is_empty_artist(a.browse_id)]
+    top = results.top
+    if top is not None and top.artist is not None and yt.is_empty_artist(top.artist.browse_id):
+        top = None
+    if len(artists) == len(results.artists) and top is results.top:
+        return results
+    return results.model_copy(update={"artists": artists, "top": top})
+
+
+# Each YouTube artist id a search lists is opened once in the background (and again after a day):
+# an empty page (`yt.is_empty_artist`) hides it from later searches.
+_artists_checked: TTLCache[bool] = TTLCache(24 * 3600, max_items=4096)
+ARTIST_CHECKS = 2  # at a time, so the checks never crowd out the lookups a user is waiting on
+_artist_checks: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+def _artist_check_slots() -> asyncio.Semaphore:
+    """One semaphore per event loop (tests run several)."""
+    global _artist_checks
+    loop = asyncio.get_running_loop()
+    if _artist_checks is None or _artist_checks[0] is not loop:
+        _artist_checks = (loop, asyncio.Semaphore(ARTIST_CHECKS))
+    return _artist_checks[1]
+
+
+def _check_artists(artists: list[s.ArtistSummary]) -> None:
+    for artist in artists:
+        bid = artist.browse_id
+        if bid.startswith("UC") and _artists_checked.get(bid) is None:
+            _artists_checked.set(bid, True)
+            _in_background(_task(_check_artist(bid)))
+
+
+async def _check_artist(browse_id: str) -> None:
+    async with _artist_check_slots():
+        try:
+            await unreleased_mod.fetch_artist_raw(browse_id)
+        except ApiError:
+            pass  # an empty page is now known (`yt.is_empty_artist`); other 404s stay listed
+        except Exception:
+            _artists_checked.pop(browse_id)  # failed or timed out: check again on a later search
 
 
 async def _search_spotify_first(q: str) -> tuple[s.SearchResults, bool]:

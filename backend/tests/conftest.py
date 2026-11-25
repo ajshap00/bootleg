@@ -45,6 +45,14 @@ def _no_artist_lookups(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_search_artist_checks(monkeypatch):
+    """Search never opens its listed artists in the background in tests; tests of it patch this again."""
+    from app.routers import catalog
+
+    monkeypatch.setattr(catalog, "_check_artists", lambda _artists: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_soundcloud(monkeypatch):
     """SoundCloud is never reached in tests: every request answers 503 unless a test patches it."""
     import httpx

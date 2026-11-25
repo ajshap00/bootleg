@@ -761,9 +761,10 @@ def _artist_songs_blocking(browse_id: str | None) -> list[dict[str, Any]]:
     return _with_plays(tracks, _plays_by_video(cap.responses))
 
 
-def _get_artist(ytm: Any, browse_id: str) -> dict[str, Any]:
-    """`get_artist` with the songs shelf's play counts kept (as `views`)."""
-    cap = _Capture(ytm)
+def _get_artist(ytm: Any, browse_id: str, cap: _Capture | None = None) -> dict[str, Any]:
+    """`get_artist` with the songs shelf's play counts kept (as `views`). `cap`: records the raw
+    answers for the caller (kept when the page does not parse)."""
+    cap = cap or _Capture(ytm)
     raw = type(ytm).get_artist(cap, browse_id)
     _with_plays((raw.get("songs") or {}).get("results") or [], _plays_by_video(cap.responses))
     return raw
@@ -778,22 +779,60 @@ def _artist_or_channel_blocking(browse_id: str) -> tuple[dict[str, Any], bool]:
     parses that layout. Returns `(raw, is_channel)`.
     """
     ytm = _ytmusic()
+    cap = _Capture(ytm)
     try:
-        return _get_artist(ytm, browse_id), False
+        raw = _get_artist(ytm, browse_id, cap)
+        _empty_artists.pop(browse_id, None)
+        return raw, False
     except (KeyError, IndexError, TypeError) as artist_exc:
         try:
             user = ytm.get_user(browse_id)
         except Exception:
             user = None
         if user and user.get("name"):
+            _empty_artists.pop(browse_id, None)
             return user, True
         # Neither layout parsed: a real artist page on a client gone bad looks exactly like this.
         if _renew_ytmusic(f"artist page {browse_id} did not parse"):
+            ytm = _ytmusic()
+            cap = _Capture(ytm)
             try:
-                return _get_artist(_ytmusic(), browse_id), False
+                raw = _get_artist(ytm, browse_id, cap)
+                _empty_artists.pop(browse_id, None)
+                return raw, False
             except (KeyError, IndexError, TypeError):
                 pass
+        if cap.responses and _is_empty_artist_page(cap.responses[0]):
+            _empty_artists[browse_id] = time.monotonic() + EMPTY_ARTIST_TTL
         raise ApiError(404, "not an artist page", "not_an_artist") from artist_exc
+
+
+# YT Music search lists some channels as artists whose page is an empty shell: an artist header and
+# one "Music" tab with no content, and no YouTube uploads either. Search hides the ids found so.
+EMPTY_ARTIST_TTL = 7 * 24 * 3600.0  # outlives search's daily recheck, which refreshes it
+_empty_artists: dict[str, float] = {}  # browse id -> hidden from search until (monotonic)
+
+
+def _is_empty_artist_page(response: Any) -> bool:
+    """A well-formed artist page with nothing on it (not a page that failed to parse)."""
+    if not isinstance(response, dict):
+        return False
+    header = (response.get("header") or {}).get("musicImmersiveHeaderRenderer") or {}
+    if not ((header.get("title") or {}).get("runs") or [{}])[0].get("text"):
+        return False
+    tabs = ((response.get("contents") or {}).get("singleColumnBrowseResultsRenderer") or {}).get("tabs")
+    return bool(tabs) and all(not (tab.get("tabRenderer") or {}).get("content") for tab in tabs)
+
+
+def is_empty_artist(browse_id: str) -> bool:
+    """`browse_id` was last seen as an empty artist page (`_is_empty_artist_page`)."""
+    until = _empty_artists.get(browse_id)
+    if until is None:
+        return False
+    if until < time.monotonic():
+        _empty_artists.pop(browse_id, None)
+        return False
+    return True
 
 
 async def _channel_uploads(raw: dict[str, Any]) -> list[s.Track]:

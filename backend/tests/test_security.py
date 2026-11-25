@@ -252,6 +252,15 @@ def test_client_artwork_is_served_through_the_proxy(login, client):
     ("https://i.ytimg.com:99999/x", False),
     ("ftp://i.ytimg.com/x", False),
     ("https://[::1/x", False),
+    ("https://www.gstatic.com/youtube/media/ytm/images/artist_avatar@1200.png?sqp=CPLw1tgF&rs=ALLJMc", True),
+    ("https://www.gstatic.com/images/branding/x.png", False),
+    ("https://www.gstatic.com/youtube/../images/x.png", False),
+    ("https://www.gstatic.com/youtube/%2e%2e/images/x.png", False),
+    ("https://evil.gstatic.com/youtube/x.png", False),
+    ("https://gstatic.com/youtube/x.png", False),
+    ("https://www.gstatic.com.evil.com/youtube/x.png", False),
+    ("https://www.gstatic.com@evil.com/youtube/x.png", False),
+    ("https://www.gstatic.com:8443/youtube/x.png", False),
 ])
 def test_image_host_allowlist(url, ok):
     assert stream.host_allowed(url) is ok
