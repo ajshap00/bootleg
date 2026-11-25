@@ -142,7 +142,6 @@ function TrackRowImpl({
                   {shownLabels.slice(0, 2).map((l) => (
                     <LabelChip key={l} label={l} />
                   ))}
-                  <SyncedLyricsChip track={track} />
                   <DownloadedMark track={track} />
                   <ExplicitBadge explicit={track.explicit} />
                   <span className="truncate text-caption text-fg-2">{track.artist}</span>
@@ -158,6 +157,7 @@ function TrackRowImpl({
               )}
               {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
               {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
+              <SyncedLyricsChip track={track} />
               {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
               {trailing}
             </Pressable>

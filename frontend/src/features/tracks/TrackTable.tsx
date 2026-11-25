@@ -135,7 +135,6 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
             {labels.slice(0, 2).map((l) => (
               <LabelChip key={l} label={l} />
             ))}
-            <SyncedLyricsChip track={track} />
             <DownloadedMark track={track} />
             <ExplicitBadge explicit={track.explicit} />
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
@@ -146,6 +145,7 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
       <span className="pointer-events-none relative flex items-center justify-end gap-2">
         {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
         {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
+        <SyncedLyricsChip track={track} />
         {/* The cell stays (empty) so the grid columns line up. */}
         <span className="tabular text-caption text-fg-3">{trackDuration(track.duration)}</span>
       </span>

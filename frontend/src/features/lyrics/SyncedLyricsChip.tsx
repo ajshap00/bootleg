@@ -1,15 +1,21 @@
 import type { Track } from '../../api/types';
-import { Icon } from '../../ui/Icons';
 import { cn } from '../../ui/cn';
 import { useHasSyncedLyrics } from './syncedTag';
 
-/** A small, quiet lyrics mark (no pill): time-synced lyrics exist for this version. */
+/** Quiet "S" chip, styled like the row ExplicitBadge, shown beside the runtime: time-synced lyrics exist for this version. */
 export function SyncedLyricsChip({ track, className }: { track: Track; className?: string }) {
   if (!useHasSyncedLyrics(track)) return null;
   return (
-    <span className={cn('inline-flex shrink-0 items-center text-fg-3', className)} title="Time-synced lyrics for this version">
-      <Icon name="lyrics" size={12} />
-      <span className="sr-only">Synced lyrics</span>
+    <span
+      role="img"
+      aria-label="Synced lyrics"
+      title="Time-synced lyrics for this version"
+      className={cn(
+        'inline-flex size-3.5 shrink-0 select-none items-center justify-center rounded-[3px] bg-surface-high text-[9px] font-bold leading-none text-fg-2',
+        className,
+      )}
+    >
+      S
     </span>
   );
 }

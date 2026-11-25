@@ -35,7 +35,6 @@ function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
         ))}
-        <SyncedLyricsChip track={track} />
         <DownloadedMark track={track} />
         <ExplicitBadge explicit={track.explicit} />
         <span className="truncate text-caption text-fg-2">{track.artist}</span>
@@ -112,6 +111,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
               </span>
               <Text entry={entry} active={active} />
               {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
+              <SyncedLyricsChip track={track} />
               {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
             </Pressable>
             <ContextMenuTrigger label={`More options for ${track.title}`} />
