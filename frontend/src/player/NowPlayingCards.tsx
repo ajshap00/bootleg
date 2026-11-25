@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
@@ -72,50 +71,24 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
 
 // ---- current line under the cover (mobile) ----
 
-/**
- * The song's time-synced lines once loaded for this track (never the previous song's placeholder),
- * undefined while they load, null when the song has none.
- */
-export function useSyncedLines(track: Track): LyricLine[] | null | undefined {
+/** The song's time-synced lines once loaded for this track (never the previous song's placeholder), else null. */
+export function useSyncedLines(track: Track): LyricLine[] | null {
   const params = lyricsParams(track);
   const q = useLyrics(params);
-  if (!params) return null;
-  if (q.isPlaceholderData || (q.isPending && q.fetchStatus !== 'idle')) return undefined;
-  if (!q.data) return null;
+  if (!params || !q.data || q.isPlaceholderData) return null;
   const { synced } = q.data;
   return synced && synced.some((l) => /[\p{L}\p{N}]/u.test(l.text)) ? synced : null;
 }
 
 /**
- * The line being sung, one at a time, in a fixed two-line box (nothing reflows). Each new line
- * rises in as the old one rises out; instrumental gaps show nothing.
+ * The lyrics preview, one line tall: the same card, line looks and slide-up as the Lyrics card,
+ * showing only the line being sung. The window follows that line's height (one or two lines).
  */
-export function CurrentLyricLine({ trackKey, lines, onOpen }: { trackKey: string; lines: LyricLine[]; onOpen: () => void }) {
-  const [delay] = useLyricsDelay(trackKey);
-  const active = useActiveLine(lines, delay);
-  const line = (lines[active]?.text ?? '').trim();
-  const text = /[\p{L}\p{N}]/u.test(line) ? line : '';
+export function LyricLineCard({ trackKey, lines, onOpen }: { trackKey: string; lines: LyricLine[]; onOpen: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-label="Show lyrics"
-      className="relative block h-11 w-full overflow-hidden px-8 text-center"
-    >
-      <AnimatePresence initial={false}>
-        {text && (
-          <motion.span
-            key={active}
-            className="absolute inset-x-8 top-0 line-clamp-2 text-sub font-bold text-fg"
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0, transition: { duration: 0.38, ease: [0.16, 1, 0.3, 1] } }}
-            exit={{ opacity: 0, y: -14, transition: { duration: 0.24, ease: [0.4, 0, 1, 1] } }}
-          >
-            {text}
-          </motion.span>
-        )}
-      </AnimatePresence>
-    </button>
+    <Pressable pressScale={0.98} onClick={onOpen} aria-label="Show lyrics" className="fill-glass block w-full rounded-md px-4 py-3 text-left">
+      <SyncedPreview trackKey={trackKey} lines={lines} single />
+    </Pressable>
   );
 }
 
@@ -155,7 +128,7 @@ const WINDOW_PX = PREVIEW_LINES * 22;
  * full view). Every line is laid out once in a clipped window; a line change slides the list up
  * by transform (a CSS transition, off the main thread) instead of re-rendering a new set of lines.
  */
-function SyncedPreview({ trackKey, lines }: { trackKey: string; lines: LyricLine[] }) {
+function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; lines: LyricLine[]; single?: boolean }) {
   const [delay] = useLyricsDelay(trackKey);
   const active = useActiveLine(lines, delay);
   // Blank and "♪" (instrumental) lines are skipped.
@@ -167,13 +140,21 @@ function SyncedPreview({ trackKey, lines }: { trackKey: string; lines: LyricLine
   const found = rows.findIndex((r) => r.i >= active);
   const top = found < 0 ? Math.max(0, rows.length - 1) : found;
   const list = useRef<HTMLSpanElement>(null);
+  const frame = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = list.current;
     const row = el?.children[top];
-    if (el && row instanceof HTMLElement) el.style.transform = `translateY(${-row.offsetTop}px)`;
-  }, [top, rows]);
+    if (!el || !(row instanceof HTMLElement)) return;
+    el.style.transform = `translateY(${-row.offsetTop}px)`;
+    if (single && frame.current) frame.current.style.height = `${row.offsetHeight}px`;
+  }, [top, rows, single]);
   return (
-    <span className="block overflow-hidden" style={{ height: WINDOW_PX }} aria-hidden="true">
+    <span
+      ref={frame}
+      className={cn('block overflow-hidden', single && 'motion-safe:transition-[height] motion-safe:duration-500 motion-safe:ease-[var(--ease-out)]')}
+      style={{ height: single ? 22 : WINDOW_PX }}
+      aria-hidden="true"
+    >
       <span
         ref={list}
         className="relative block will-change-transform motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-[var(--ease-out)]"

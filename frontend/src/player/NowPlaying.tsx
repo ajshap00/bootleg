@@ -23,7 +23,7 @@ import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
 import { NextButton, PlayPauseButton, PlayerToggle, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
-import { CurrentLyricLine, NowPlayingCards, useSyncedLines } from './NowPlayingCards';
+import { LyricLineCard, NowPlayingCards, useSyncedLines } from './NowPlayingCards';
 import { useIsDesktop } from '../layout/useMediaQuery';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
@@ -333,12 +333,11 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
   const videoId = lyricsParams(track)?.videoId;
   // While the next song's lyrics load, the row stays as it was, so a skip does not collapse and reopen it.
   const lines = !desktop && videoId ? synced : null;
-  const [open, setOpen] = useState(false);
-  if (lines !== undefined && open !== (lines !== null)) setOpen(lines !== null);
+  const open = lines !== null;
   return (
     <>
       <ArtCarousel reduce={reduce} compact={open} />
-      {/* The row opens under the cover, nudging it up (the column is centred), then the line plays in it. */}
+      {/* Opens under the cover once this song's synced lyrics load, nudging it up (the column is centred); closes on a skip. */}
       <AnimatePresence initial={false}>
         {open && (
           <motion.div
@@ -348,12 +347,8 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
             animate={{ height: 'auto', opacity: 1, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ height: 0, opacity: 0, transition: fadeFast }}
           >
-            <div className="pt-4">
-              {lines && videoId ? (
-                <CurrentLyricLine key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />
-              ) : (
-                <div className="h-11" />
-              )}
+            <div className="mx-auto max-w-[26rem] px-6 pt-4">
+              {lines && videoId && <LyricLineCard key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
             </div>
           </motion.div>
         )}
@@ -388,7 +383,7 @@ function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean })
               className={cn(
                 'aspect-square transition-[width] duration-300 ease-[var(--ease-out)]',
                 // Room for the lyric line under the cover when the song has synced lyrics.
-                compact ? 'w-[min(100%,calc(100dvh-28rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
+                compact ? 'w-[min(100%,calc(100dvh-29rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
                 'lg:w-[min(100%,calc(100dvh-22rem),34rem)]',
               )}
             >
