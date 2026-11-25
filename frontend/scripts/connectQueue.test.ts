@@ -1,7 +1,7 @@
 // Unit tests for Connect queue publishing and adoption (src/player/connectQueue.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adoptionFor, queueKeyOf, sessionOrphaned } from '../src/player/connectQueue.ts';
+import { adoptionFor, afterReconnect, queueKeyOf, sessionOrphaned } from '../src/player/connectQueue.ts';
 import type { Track } from '../src/api/types.ts';
 
 const t = (id: string, videoId = id) => ({ id, videoId, title: id }) as Track;
@@ -46,4 +46,13 @@ test('a session whose other device timed out is orphaned for this device', () =>
   // Still held, or nothing to take.
   assert.equal(sessionOrphaned('other', { activeDeviceId: 'other', track: t('a') }, 'me'), false);
   assert.equal(sessionOrphaned('other', { activeDeviceId: null, track: null }, 'me'), false);
+});
+
+test('a device playing when it reconnects yields to another playing device, else claims', () => {
+  assert.equal(afterReconnect(true, 'me', { activeDeviceId: 'other', playing: true }), 'yield');
+  assert.equal(afterReconnect(true, 'me', { activeDeviceId: 'other', playing: false }), 'claim');
+  assert.equal(afterReconnect(true, 'me', { activeDeviceId: null, playing: false }), 'claim');
+  // Still the active device, or not playing here: nothing to settle.
+  assert.equal(afterReconnect(true, 'me', { activeDeviceId: 'me', playing: true }), 'none');
+  assert.equal(afterReconnect(false, 'me', { activeDeviceId: 'other', playing: true }), 'none');
 });

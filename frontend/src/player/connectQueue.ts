@@ -40,3 +40,17 @@ export function sessionOrphaned(
 ): boolean {
   return !!prevActiveId && prevActiveId !== me && next.activeDeviceId === null && next.track !== null;
 }
+
+/**
+ * What a device that is playing does with the first session state after it reconnects (it may
+ * have played while offline, unseen by the server): `yield` to another device that is playing,
+ * else `claim` the session, since this device is the one playing.
+ */
+export function afterReconnect(
+  localPlaying: boolean,
+  me: string,
+  next: { activeDeviceId: string | null; playing: boolean },
+): 'none' | 'yield' | 'claim' {
+  if (!localPlaying || next.activeDeviceId === me) return 'none';
+  return next.activeDeviceId !== null && next.playing ? 'yield' : 'claim';
+}

@@ -8,6 +8,7 @@
  */
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { api, isApiError } from '../api/client';
 import { isOffline, useConnectivity } from '../api/connectivity';
 import type {
@@ -22,7 +23,7 @@ import type {
   Track,
 } from '../api/types';
 import { toast } from '../ui/toast';
-import { adoptionFor, queueKeyOf, sessionOrphaned, slotIsCurrent } from './connectQueue';
+import { adoptionFor, afterReconnect, queueKeyOf, sessionOrphaned, slotIsCurrent } from './connectQueue';
 import { getEngine } from './engine';
 import { isGestureActive, onGestureEnd } from './gesture';
 import { useProgress } from './progress';
@@ -219,22 +220,46 @@ export function useDisplayProgress<T>(select: (p: { position: number; duration: 
 
 /** Version floor; reset on every (re)open because the server restarts its counter at 0. */
 let appliedVersion = -1;
+/** The stream (re)opened: the next state settles audio this device played while the server could not see it. */
+let resyncPending = false;
+/** Yielded on reconnect to this device before its name was known: toast once the device list arrives. */
+let yieldToastFor: string | null = null;
 
 function applyState(s: ConnectState): void {
   if (s.version < appliedVersion) return;
   appliedVersion = s.version;
   const c = useConnect.getState();
+  const resync = resyncPending;
+  resyncPending = false;
   const kept = c.remote && c.remote.queueRev === s.queueRev ? c.remote : null;
-  const queue = s.queue ?? kept?.queue ?? (s.track ? [s.track] : []);
-  const queueIds = s.queue ? (s.queueIds ?? []) : (kept?.queueIds ?? []);
+  // Every heartbeat echoes the session as fresh objects: keep the old ones while their content is
+  // the same, so components selecting the track, context or queue do not re-render every 5 s.
+  const track = unchanged(c.remote?.track, s.track);
+  const context = unchanged(c.remote?.context, s.context);
+  const queue = unchanged(kept?.queue, s.queue ?? kept?.queue ?? (track ? [track] : []));
+  const queueIds = unchanged(kept?.queueIds, s.queue ? (s.queueIds ?? []) : (kept?.queueIds ?? []));
   const active = s.activeDeviceId === c.deviceId;
   const queueEdit = c.queueEdit && c.queueEdit.rev === s.queueRev ? c.queueEdit : null;
-  useConnect.setState({ remote: { ...s, queue, queueIds }, skew: s.serverTime - Date.now(), active, queueEdit });
+  useConnect.setState({
+    remote: { ...s, track, context, queue, queueIds },
+    skew: s.serverTime - Date.now(),
+    active,
+    queueEdit,
+  });
   if (c.active && !active && s.activeDeviceId !== null && !transferring) loseActivity();
   // The device that held the session timed out (paused and asleep): hold its track here, paused, so
   // Play continues the session on this device rather than resuming this device's own older track.
   if (!transferring && !usePlayerStore.getState().playing && sessionOrphaned(c.remote?.activeDeviceId, s, c.deviceId)) {
     adoptRemote({ ...s, queue, queueIds }, s.position, false);
+  }
+  if (resync && !transferring) {
+    const action = afterReconnect(usePlayerStore.getState().playing, c.deviceId, s);
+    if (action === 'yield' && s.activeDeviceId) {
+      // Another device played on while this one was offline: stop here rather than fight it.
+      loseActivity();
+      yieldToastFor = s.activeDeviceId;
+      toastYield(c.devices);
+    } else if (action === 'claim' && !active) schedulePublish(true);
   }
   // Silent too long and timed out, but still playing here: publishing makes this device active again.
   // (`claim` lets a non-active device PUT; the server ignores it while no device is active.)
@@ -242,8 +267,21 @@ function applyState(s: ConnectState): void {
   tickRemote();
 }
 
+/** `prev` when it holds the same data as `next` (both plain JSON from the server), else `next`. */
+function unchanged<T>(prev: T | undefined, next: T): T {
+  return prev !== undefined && JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+}
+
 function applyDevices(d: ConnectDevices): void {
   useConnect.setState({ devices: d.devices, skew: d.serverTime - Date.now() });
+  toastYield(d.devices);
+}
+
+function toastYield(devices: ConnectDevice[]): void {
+  const name = devices.find((d) => d.id === yieldToastFor)?.name;
+  if (!name) return;
+  yieldToastFor = null;
+  toast(`Playing on ${name}`);
 }
 
 /** Another device took over: stop local audio and turn passive. */
@@ -554,8 +592,13 @@ export interface RemoteQueueView {
   editable: boolean;
 }
 
+type RemoteQueueSource = Pick<
+  RemoteState,
+  'track' | 'queue' | 'queueIds' | 'index' | 'queueRev' | 'nextUpCount' | 'upcomingTotal'
+>;
+
 /** The active device's queue from its published window, with a pending optimistic edit applied. */
-function remoteQueueView(r: RemoteState | null, edit: RemoteQueueEdit | null): RemoteQueueView {
+function remoteQueueView(r: RemoteQueueSource | null, edit: RemoteQueueEdit | null): RemoteQueueView {
   if (!r?.track) return { current: null, nextUp: [], rest: [], more: 0, editable: false };
   const playingTrack = r.track;
   const aligned = slotIsCurrent({ ...r, track: playingTrack });
@@ -570,7 +613,22 @@ function remoteQueueView(r: RemoteState | null, edit: RemoteQueueEdit | null): R
 }
 
 export function useRemoteQueue(): RemoteQueueView {
-  const remote = useConnect((c) => c.remote);
+  // Only the queue fields: position and version change on every heartbeat.
+  const remote = useConnect(
+    useShallow((c): RemoteQueueSource | null =>
+      c.remote
+        ? {
+            track: c.remote.track,
+            queue: c.remote.queue,
+            queueIds: c.remote.queueIds,
+            index: c.remote.index,
+            queueRev: c.remote.queueRev,
+            nextUpCount: c.remote.nextUpCount,
+            upcomingTotal: c.remote.upcomingTotal,
+          }
+        : null,
+    ),
+  );
   const edit = useConnect((c) => c.queueEdit);
   return useMemo(() => remoteQueueView(remote, edit), [remote, edit]);
 }
@@ -720,6 +778,7 @@ function openStream(): void {
   closeStream();
   if (stopped || byeWait || isOffline()) return;
   appliedVersion = -1;
+  resyncPending = true;
   const { deviceId, deviceName: name } = useConnect.getState();
   const src = new EventSource(`/api/connect/events?deviceId=${encodeURIComponent(deviceId)}&name=${encodeURIComponent(name)}`);
   es = src;
