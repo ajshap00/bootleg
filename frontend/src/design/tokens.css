@@ -591,3 +591,54 @@ html[data-nav='back']::view-transition-new(page) {
     box-shadow: none;
   }
 }
+
+/*
+ * Opening sequence (layout/intro.ts steps <html data-intro> 0 -> 1 -> 2 -> 3, then removes it):
+ * 1 the background, 2 the chrome and page boxes and text, 3 artwork and the colour wash.
+ * Media fades by filter: opacity(), so it composes with Artwork's own inline load fade.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-intro] {
+    background: #000;
+  }
+  html[data-intro] .ambient-wash {
+    transition: opacity 480ms var(--ease-out);
+  }
+  html[data-intro='0'] .ambient-wash {
+    opacity: 0;
+  }
+
+  html[data-intro] .app-shell > :not(main, .ambient-wash),
+  html[data-intro] #page-scroll > :not(.ambient-wash) {
+    transition:
+      opacity 420ms var(--ease-out),
+      translate 520ms var(--ease-out);
+  }
+  html[data-intro] #page-scroll > :not(.ambient-wash) {
+    transition-delay: 90ms;
+  }
+  html[data-intro='0'] .app-shell > :not(main, .ambient-wash),
+  html[data-intro='1'] .app-shell > :not(main, .ambient-wash),
+  html[data-intro='0'] #page-scroll > :not(.ambient-wash),
+  html[data-intro='1'] #page-scroll > :not(.ambient-wash) {
+    opacity: 0;
+  }
+  html[data-intro='0'] #page-scroll > :not(.ambient-wash),
+  html[data-intro='1'] #page-scroll > :not(.ambient-wash) {
+    translate: 0 10px;
+  }
+  /* Home's staggered section rise waits for the boxes step. */
+  html[data-intro='0'] .home-reveal,
+  html[data-intro='1'] .home-reveal {
+    animation-play-state: paused;
+  }
+
+  html[data-intro] #root img,
+  html[data-intro] .ambient-wash > * {
+    transition: filter 560ms var(--ease-out);
+  }
+  html[data-intro]:not([data-intro='3']) #root img,
+  html[data-intro]:not([data-intro='3']) .ambient-wash > * {
+    filter: opacity(0);
+  }
+}

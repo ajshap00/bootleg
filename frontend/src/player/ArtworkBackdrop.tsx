@@ -56,7 +56,7 @@ export function AmbientWash() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-bg"
+      className="ambient-wash pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-bg"
       // Off-black base, a shade lighter at the top, under the artwork wash.
       style={{ backgroundImage: 'linear-gradient(180deg, #18181e 0%, #121216 50%, #0e0e12 100%)' }}
     >

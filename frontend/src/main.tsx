@@ -5,6 +5,7 @@ import { App } from './App';
 import { queryClient } from './api/queryClient';
 import { persistQueryCache } from './api/persist';
 import { preloadMainRoutes, preloadRoute } from './layout/lazyRoutes';
+import { playIntro } from './layout/intro';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
@@ -21,6 +22,7 @@ createRoot(root).render(
     <App />
   </StrictMode>,
 );
+playIntro();
 preloadMainRoutes();
 
 // Offline support (app shell, downloaded music). Service workers need a secure context:
