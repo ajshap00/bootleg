@@ -41,6 +41,7 @@ export function RightPanel({ content }: RightPanelProps) {
       {kind && (
         <motion.aside
           key="right-panel"
+          data-vt="right-panel"
           aria-label={TITLES[kind]}
           className="fixed top-0 right-0 bottom-[var(--player-bar-h)] z-panel w-[var(--right-panel-w)] border-l border-line bg-elevated"
           initial={{ opacity: 0, x: reduce ? 0 : 40 }}

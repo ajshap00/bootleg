@@ -15,6 +15,7 @@ export function TabBar() {
     // The bottom safe-area inset is applied here and nowhere else.
     <nav
       aria-label="Primary"
+      data-vt="tabbar"
       className="fixed inset-x-0 bottom-0 z-nav pb-safe"
       style={{ paddingLeft: 'var(--safe-left)', paddingRight: 'var(--safe-right)' }}
     >
@@ -25,6 +26,7 @@ export function TabBar() {
             <li key={item.to} className="relative flex-1">
               <PressableLink
                 to={item.to}
+                viewTransition={false}
                 aria-current={active ? 'page' : undefined}
                 pressScale={0.92}
                 className={cn(

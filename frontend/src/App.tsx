@@ -22,6 +22,7 @@ import { PaletteHost } from './features/palette';
 import { LyricsPrefetcher } from './features/lyrics';
 import { DownloadsHost } from './features/downloads';
 import { loadedModule, routeLoaders } from './layout/lazyRoutes';
+import { installNavTransitions } from './layout/navTransition';
 import { Skeleton, SkeletonTrackRow } from './ui/Skeleton';
 
 /**
@@ -130,6 +131,8 @@ const router = createBrowserRouter([
     ],
   },
 ]);
+
+installNavTransitions(router);
 
 // Back online (device or server): reload whatever failed or showed cached data while offline.
 useConnectivity.subscribe((s, prev) => {

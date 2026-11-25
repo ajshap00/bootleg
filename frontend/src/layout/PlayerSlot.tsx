@@ -43,6 +43,7 @@ export function PlayerSlot() {
       <div
         ref={setSlot}
         id="player-slot"
+        data-vt="player"
         data-slot={desktop ? 'bar' : 'mini'}
         className={
           desktop

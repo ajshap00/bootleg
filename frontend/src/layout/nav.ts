@@ -70,3 +70,35 @@ export function activeTabTo(items: readonly NavItem[], pathname: string): string
   if (hit) return hit.to;
   return lastTab !== null && items.some((item) => item.to === lastTab) ? lastTab : null;
 }
+
+/** How a page change animates: the new page slides in over the old ('push'), the reverse ('back'), or no slide. */
+export type NavSlide = 'push' | 'back' | 'none';
+
+/**
+ * Screens that switching to never slides: the tab roots (mobile) or sidebar sections (desktop,
+ * where Stats, Import, Shares and Settings are sections too; on mobile they are pushed screens).
+ */
+function isSectionRoot(pathname: string, desktop: boolean): boolean {
+  if (pathname === '/login') return true;
+  if (NAV_ITEMS.some((i) => i.to === pathname)) return true;
+  return desktop && (pathname === '/settings' || SECONDARY_NAV_ITEMS.some((i) => i.to === pathname));
+}
+
+/**
+ * Slide for a link or navigate() from `from` to `to` (pathnames). Same path (query-string tabs)
+ * and section roots do not slide; a link up the hierarchy ("/stats/artist/x" to "/stats", when
+ * that is not a section root) slides back; everything else is a pushed detail screen.
+ */
+export function pushSlide(from: string, to: string, desktop: boolean): NavSlide {
+  if (from === to || isSectionRoot(to, desktop)) return 'none';
+  return from.startsWith(`${to}/`) ? 'back' : 'push';
+}
+
+/**
+ * Slide for a history step (back/forward button, navigate(-1)): it mirrors how the page being
+ * left (back) or re-entered (forward) was first opened, so only entries that slid in slide out.
+ */
+export function popSlide(back: boolean, slidIn: boolean): NavSlide {
+  if (!slidIn) return 'none';
+  return back ? 'back' : 'push';
+}

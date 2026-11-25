@@ -473,3 +473,121 @@ html[data-resizing] * {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
+
+/*
+ * iOS-style page slides (layout/navTransition.ts). <html data-nav> is set only while a view
+ * transition runs: "push" slides the new page in from the right over the old one, which drifts
+ * 30% left and dims; "back" is the reverse; "none" commits at once. Only #page-scroll slides
+ * (it carries the ambient wash, so each page is opaque); the chrome is named so it stays still,
+ * showing its live state. Artwork never gets a name: no shared-element morphs.
+ */
+html[data-nav] #page-scroll { view-transition-name: page; }
+html[data-nav] [data-vt='safe-top'] { view-transition-name: safe-top; }
+html[data-nav] [data-vt='sidebar'] { view-transition-name: sidebar; }
+html[data-nav] [data-vt='right-panel'] { view-transition-name: right-panel; }
+html[data-nav] [data-vt='dock'] { view-transition-name: dock; }
+html[data-nav] [data-vt='offline'] { view-transition-name: offline; }
+html[data-nav] [data-vt='player'] { view-transition-name: player; }
+html[data-nav] [data-vt='tabbar'] { view-transition-name: tabbar; }
+html[data-nav] [data-vt='toasts'] { view-transition-name: toasts; }
+html[data-nav] [data-vt='now-playing'] { view-transition-name: now-playing; }
+
+html[data-nav]::view-transition-group(*) {
+  animation: none;
+}
+html[data-nav]::view-transition-old(*) {
+  display: none;
+}
+html[data-nav]::view-transition-new(*) {
+  animation: none;
+}
+html[data-nav]::view-transition-group(safe-top),
+html[data-nav]::view-transition-group(sidebar),
+html[data-nav]::view-transition-group(right-panel),
+html[data-nav]::view-transition-group(dock),
+html[data-nav]::view-transition-group(offline),
+html[data-nav]::view-transition-group(player),
+html[data-nav]::view-transition-group(tabbar),
+html[data-nav]::view-transition-group(toasts),
+html[data-nav]::view-transition-group(now-playing) {
+  z-index: 1;
+}
+/* A snapshot has no backdrop: blur the sliding page under the glass chrome here instead. */
+html[data-nav]::view-transition-group(safe-top),
+html[data-nav]::view-transition-group(dock),
+html[data-nav]::view-transition-group(sidebar) {
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+@media (min-width: 1024px) {
+  html[data-nav]::view-transition-group(player) {
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+}
+/* Desktop: the slide stays inside the main column. */
+html[data-nav]::view-transition-group(page) {
+  overflow: clip;
+}
+html[data-nav]::view-transition-image-pair(page) {
+  isolation: auto;
+}
+html[data-nav]::view-transition-old(page),
+html[data-nav]::view-transition-new(page) {
+  mix-blend-mode: normal;
+}
+html[data-nav='push']::view-transition-old(page),
+html[data-nav='back']::view-transition-old(page) {
+  display: block;
+}
+html[data-nav='push']::view-transition-old(page) {
+  animation: nav-under-out var(--nav-duration) var(--nav-ease) both;
+}
+html[data-nav='push']::view-transition-new(page) {
+  animation: nav-over-in var(--nav-duration) var(--nav-ease) both;
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.45);
+}
+html[data-nav='back']::view-transition-old(page) {
+  z-index: 1;
+  animation: nav-over-out var(--nav-duration) var(--nav-ease) both;
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.45);
+}
+html[data-nav='back']::view-transition-new(page) {
+  animation: nav-under-in var(--nav-duration) var(--nav-ease) both;
+}
+:root {
+  --nav-duration: 380ms;
+  --nav-ease: cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@keyframes nav-over-in {
+  from { transform: translate3d(100%, 0, 0); }
+}
+@keyframes nav-over-out {
+  to { transform: translate3d(100%, 0, 0); }
+}
+/* Over the near-black canvas, fading the under page reads as iOS's dim. */
+@keyframes nav-under-out {
+  to { transform: translate3d(-30%, 0, 0); opacity: 0.6; }
+}
+@keyframes nav-under-in {
+  from { transform: translate3d(-30%, 0, 0); opacity: 0.6; }
+}
+@keyframes nav-fade-out {
+  to { opacity: 0; }
+}
+@keyframes nav-fade-in {
+  from { opacity: 0; }
+}
+/* Reduced motion: a short crossfade instead of the slide. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-nav='push']::view-transition-old(page),
+  html[data-nav='back']::view-transition-old(page) {
+    animation: nav-fade-out 180ms ease-out both;
+    box-shadow: none;
+  }
+  html[data-nav='push']::view-transition-new(page),
+  html[data-nav='back']::view-transition-new(page) {
+    animation: nav-fade-in 180ms ease-out both;
+    box-shadow: none;
+  }
+}

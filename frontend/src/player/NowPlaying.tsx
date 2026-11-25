@@ -143,6 +143,7 @@ function Overlay() {
       role="dialog"
       aria-label="Now Playing"
       aria-modal="true"
+      data-vt="now-playing"
       className="fixed inset-0 z-overlay overflow-hidden outline-none"
       exit={reduce ? { opacity: 0, transition: fadeFast } : { y: '100%', transition: springs.sheet }}
       // Its own compositing layer: drag, entrance and exit move it without repainting the page.

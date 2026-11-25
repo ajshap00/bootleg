@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { useLocation, useNavigationType } from 'react-router';
 import { PAGE_RISE, TAB_RISE, pageEnter, pageFade, pageVariants, useIsReducedMotion } from '../design/motion';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav';
+import { isSliding } from './navTransition';
 import { ScrollRestorer } from './ScrollRestorer';
 
 const TAB_ROOTS = new Set([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((i) => i.to));
@@ -12,6 +13,7 @@ const TAB_ROOTS = new Set([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((i) => i.to
  * Route wrapper. Eases each new path in on one persistent element (no remount, no exit, so the
  * page is interactive at once). A push rises and fades; a tab switch rises a little; back
  * navigation only fades, which keeps transforms off the scroll-restore path. Query-string updates do not animate.
+ * Where the View Transitions API runs a page slide instead, this enter is skipped.
  * Restores/resets page scroll.
  */
 export function PageTransition({ children }: { children: ReactNode }) {
@@ -32,6 +34,8 @@ export function PageTransition({ children }: { children: ReactNode }) {
     const el = ref.current;
     if (!el?.animate) return;
     running.current?.cancel();
+    // A view-transition slide (navTransition.ts) already moves the page; an enter on top would blank it.
+    if (isSliding()) return;
     const tab = TAB_ROOTS.has(pathname);
     const rise = reduce || navType === 'POP' ? 0 : tab ? TAB_RISE : PAGE_RISE;
     const t = rise && !tab ? pageEnter : pageFade;

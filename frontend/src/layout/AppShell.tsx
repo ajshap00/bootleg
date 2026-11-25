@@ -8,6 +8,7 @@ import { Icon } from '../ui/Icons';
 import { ToastHost } from '../ui/ToastHost';
 import { cn } from '../ui/cn';
 import { PageTransition } from './PageTransition';
+import { useNavTransitionAttr } from './navTransition';
 import { PAGE_SCROLL_ID } from './pageScroll';
 import { watchSizes } from './panelSizes';
 import { PlayerSlot } from './PlayerSlot';
@@ -67,6 +68,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore(panelVisible);
   useDocumentPinned();
+  useNavTransitionAttr();
   useEffect(() => (desktop ? watchSizes() : undefined), [desktop]);
 
   // Height of fixed chrome under the content; pages and toasts clear it.
@@ -83,13 +85,15 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
   }, [chromeBottom]);
 
   return (
+    // data-vt: still chrome during a page slide (navTransition.ts, tokens.css); the page scroller slides.
     <div className="app-shell">
-      <AmbientWash />
+      {/* Desktop: a second wash under the sidebar and panel, which a page slide does not cover (in step with the one in <main>). */}
+      {desktop && <AmbientWash />}
       <FpsHud />
       {desktop ? (
         <Sidebar playlists={sidebarPlaylists} onCreatePlaylist={onCreatePlaylist} />
       ) : (
-        <div aria-hidden="true" className="glass fixed inset-x-0 top-0 z-nav h-[var(--safe-top)]" />
+        <div aria-hidden="true" data-vt="safe-top" className="glass fixed inset-x-0 top-0 z-nav h-[var(--safe-top)]" />
       )}
 
       <main
@@ -101,6 +105,8 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
           marginRight: desktop && panelOpen ? 'var(--right-panel-w)' : 0,
         }}
       >
+        {/* Fixed, so it stays put at rest; inside the scroller so a page slide carries it and each page is opaque. */}
+        <AmbientWash />
         {/* 1px taller than the scroller, so short pages still scroll here and never chain to the document. */}
         {/* Desktop: a size container, so pages scale with the main column as the side panels are dragged. */}
         <div
@@ -122,6 +128,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
       {!desktop && (
         <div
           aria-hidden="true"
+          data-vt="dock"
           className="glass fixed inset-x-0 bottom-0 z-nav border-t border-[var(--glass-edge)]"
           style={{ height: 'var(--chrome-bottom)' }}
         />
@@ -129,6 +136,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
       {/* Pages already open keep showing what they loaded: this says it may be stale. Under overlays and toasts. */}
       {offline && (
         <p
+          data-vt="offline"
           className="glass-float pointer-events-none fixed left-1/2 z-nav flex -translate-x-1/2 items-center gap-1.5 rounded-full border px-3 py-1 text-caption font-semibold text-fg-2"
           style={{ bottom: 'calc(var(--chrome-bottom, var(--safe-bottom)) + 12px)', marginLeft: desktop ? `calc((var(--sidebar-w) - ${panelOpen ? 'var(--right-panel-w)' : '0px'}) / 2)` : 0 }}
         >

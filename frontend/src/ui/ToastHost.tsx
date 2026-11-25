@@ -55,6 +55,7 @@ export function ToastHost() {
       className="pointer-events-none fixed inset-x-0 z-toast flex flex-col items-center gap-2 px-4"
       style={{ bottom: 'calc(var(--chrome-bottom, var(--safe-bottom)) + 12px)' }}
       aria-live="polite"
+      data-vt="toasts"
       // Stays usable over a modal (Undo), which inerts the rest of <body>.
       data-modal-exempt=""
     >

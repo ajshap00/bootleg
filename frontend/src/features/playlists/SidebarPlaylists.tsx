@@ -49,6 +49,8 @@ export function SidebarPlaylists({ className }: { className?: string }) {
             <NavLink
               key={p.id}
               to={`/playlist/${p.id}`}
+              // A sidebar section switch, not a push: no page slide.
+              viewTransition={false}
               onPointerEnter={() => prefetchPlaylist(qc, p.id)}
               onPointerDown={() => prefetchPlaylist(qc, p.id)}
               className={({ isActive }) => cn(ROW, isActive ? 'bg-white/10 text-fg' : 'text-fg-2 hover:bg-white/5 hover:text-fg')}

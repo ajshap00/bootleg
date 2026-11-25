@@ -55,6 +55,7 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
   const activeTo = activeSidebarTo([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS], pathname, settingsActive || playlistRowActive);
   return (
     <aside
+      data-vt="sidebar"
       data-collapsed={collapsed || undefined}
       className={cn(
         'fixed top-0 bottom-[var(--player-bar-h)] left-0 z-nav glass-panel flex w-[var(--sidebar-w)] flex-col border-r border-line',
