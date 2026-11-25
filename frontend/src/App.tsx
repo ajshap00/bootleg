@@ -23,6 +23,7 @@ import { LyricsPrefetcher } from './features/lyrics';
 import { DownloadsHost } from './features/downloads';
 import { loadedModule, routeLoaders } from './layout/lazyRoutes';
 import { installNavTransitions } from './layout/navTransition';
+import { installBackToClose } from './ui/useBackToClose';
 import { Skeleton, SkeletonTrackRow } from './ui/Skeleton';
 
 /**
@@ -133,6 +134,8 @@ const router = createBrowserRouter([
 ]);
 
 installNavTransitions(router);
+// After the slide wrapper, so it runs first: overlay history entries come off before any navigation.
+installBackToClose(router);
 
 // Back online (device or server): reload whatever failed or showed cached data while offline.
 useConnectivity.subscribe((s, prev) => {

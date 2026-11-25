@@ -63,7 +63,8 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
             <span className="truncate text-caption text-fg-2">{track.artist}</span>
           </span>
         </span>
-        {!current && duration && <span className="tabular text-caption text-fg-3">{duration}</span>}
+        {/* Phones under 375px wide drop it too: the title needs the room more. */}
+        {!current && duration && <span className="tabular text-caption text-fg-3 max-[374px]:hidden">{duration}</span>}
       </Pressable>
       <ContextMenuTrigger label={`More options for ${track.title}`} />
       {onDragStart && (

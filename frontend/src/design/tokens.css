@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 
+/* A phone on its side: too short for stacked layouts. Below lg, so it never meets the desktop sizes. */
+@custom-variant phone-land (@media (orientation: landscape) and (max-height: 500px) and (max-width: 1023px));
+
 /* Mirrors design/tokens.ts. Tailwind theme reads these variables. */
 :root {
   color-scheme: dark;
@@ -239,6 +242,15 @@
   textarea {
     caret-color: var(--accent);
     font: inherit;
+  }
+  /* iOS zooms the page into a focused field set under 16px. Fields with no size class inherit;
+     those with a small type class are lifted below (outside any layer, so it beats the utility). */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
   }
 
   :focus-visible {
@@ -640,5 +652,13 @@ html[data-nav='back']::view-transition-new(page) {
   html[data-intro]:not([data-intro='3']) #root img,
   html[data-intro]:not([data-intro='3']) .ambient-wash > * {
     filter: opacity(0);
+  }
+}
+
+/* Touch screens: the small type steps on a field read 16px (see the base-layer rule above). Unlayered,
+   so it wins over Tailwind's text-* utilities; desktop (fine pointer) keeps the design sizes. */
+@media (pointer: coarse) {
+  :is(input, textarea, select):is(.text-body, .text-caption, .text-micro) {
+    font-size: 16px;
   }
 }

@@ -99,7 +99,8 @@ interface ShellProps {
  * The panel: lit from the top-left by the cover's own colour (a local variable, never the global
  * accent), cover left, title and context right, one big action at the bottom of the text column.
  * Desktop: a size container (`hero`) that scales its title with its own width and stacks the cover
- * on top below 520px. Phones keep the fixed layout.
+ * on top below 520px. Phones keep the fixed layout (a smaller cover and title under 375px wide, so a
+ * three-line title fits the text column).
  */
 function HeroShell({ tint, label, art, title, meta, to, linkState, action, className }: ShellProps) {
   const body = (
@@ -108,7 +109,7 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-1 pb-16 lg:gap-2 lg:pt-2">
         <h2
           title={title}
-          className="line-clamp-3 text-title font-extrabold text-balance text-white lg:line-clamp-2 lg:text-[clamp(1.75rem,9cqi,4rem)] lg:leading-[1.05] lg:tracking-[-0.035em] lg:break-words"
+          className="line-clamp-3 text-title font-extrabold max-[374px]:text-heading text-balance text-white lg:line-clamp-2 lg:text-[clamp(1.75rem,9cqi,4rem)] lg:leading-[1.05] lg:tracking-[-0.035em] lg:break-words"
         >
           {title}
         </h2>
@@ -120,7 +121,7 @@ function HeroShell({ tint, label, art, title, meta, to, linkState, action, class
     <section
       aria-label={label}
       className={cn(
-        'relative isolate flex overflow-hidden rounded-xl bg-surface [--hero-art:120px] lg:@container/hero lg:[--hero-art:clamp(140px,30cqi,216px)]',
+        'relative isolate flex overflow-hidden rounded-xl bg-surface [--hero-art:120px] max-[374px]:[--hero-art:96px] lg:@container/hero lg:[--hero-art:clamp(140px,30cqi,216px)]',
         className,
       )}
       style={{ '--hero-rgb': tint } as CSSProperties}

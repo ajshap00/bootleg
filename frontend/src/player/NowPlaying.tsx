@@ -13,6 +13,7 @@ import { Pressable } from '../ui/Pressable';
 import { Sheet } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { useModalLayer } from '../ui/useModalLayer';
+import { useBackToClose } from '../ui/useBackToClose';
 import { useSheetSlide, useTouchDismiss } from '../ui/useSheetSlide';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
@@ -63,6 +64,8 @@ function GradientBackground() {
 export function NowPlaying() {
   const open = useNowPlayingUi((s) => s.open);
   const track = useDisplayTrack();
+  // Back closes the overlay (the exit slide runs), not the page behind it.
+  useBackToClose(open && !!track, () => useNowPlayingUi.getState().setOpen(false));
   return createPortal(<AnimatePresence>{open && track && <Overlay />}</AnimatePresence>, document.body);
 }
 
@@ -167,7 +170,7 @@ function Overlay() {
       >
         <GradientBackground />
       </motion.div>
-      <div className="relative mx-auto flex h-full w-full max-w-[520px] flex-col lg:max-w-[720px] px-6 pt-safe pb-safe">
+      <div className="relative mx-auto flex h-full w-full max-w-[520px] flex-col lg:max-w-[720px] phone-land:max-w-[900px] px-6 pt-safe pb-safe">
         <div className="flex shrink-0 items-center justify-between pt-2" onPointerDown={startDrag} style={{ touchAction: 'none' }}>
           <IconButton icon="chevron-down" label="Close Now Playing" onClick={close} onPointerDown={(e) => e.stopPropagation()} />
           <div className="min-w-0 px-2 text-center">
@@ -183,7 +186,8 @@ function Overlay() {
           ref={scroller}
           className={cn('-mx-6 min-h-0 flex-1 px-6 [scrollbar-width:none]', view === 'art' ? 'overflow-y-auto overscroll-y-contain data-scrolled:[mask-image:linear-gradient(to_bottom,transparent,black_24px)]' : 'overflow-hidden')}
         >
-        <div className="relative flex h-full flex-col">
+        {/* A phone on its side: art (or the queue/lyrics panel) left, controls right. */}
+        <div className="relative flex h-full flex-col phone-land:flex-row phone-land:items-center phone-land:gap-6">
         {/* Art and the queue/lyrics panel swap with a crossfade and a short rise (no artwork morph). */}
         <AnimatePresence mode="popLayout" initial={false}>
         {view === 'art' ? (
@@ -191,7 +195,7 @@ function Overlay() {
             key="art"
             ref={setArtEl}
             // Full-bleed: the carousel's neighbours enter at the screen edge.
-            className="-mx-6 flex min-h-0 flex-1 flex-col items-center justify-center py-4"
+            className="-mx-6 flex min-h-0 flex-1 flex-col items-center justify-center py-4 phone-land:mr-0 phone-land:min-w-0"
             data-np-drag=""
             onPointerDown={startMouseDrag}
             initial={{ opacity: 0, scale: reduce ? 1 : 0.94 }}
@@ -203,7 +207,7 @@ function Overlay() {
         ) : (
           <motion.div
             key="panel"
-            className="flex min-h-0 flex-1 flex-col pt-3"
+            className="flex min-h-0 flex-1 flex-col pt-3 phone-land:min-w-0 phone-land:self-stretch"
             initial={{ opacity: 0, y: reduce ? 0 : 24 }}
             animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ opacity: 0, y: reduce ? 0 : 12, transition: fadeFast }}
@@ -233,7 +237,7 @@ function Overlay() {
         </AnimatePresence>
 
         <motion.div
-          className="shrink-0 pt-3 pb-4"
+          className="shrink-0 pt-3 pb-4 phone-land:min-w-0 phone-land:flex-1 phone-land:pt-0"
           initial={{ opacity: 0, y: reduce ? 0 : 20 }}
           animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : { ...springs.sheet, delay: 0.05 } }}
         >
@@ -327,7 +331,7 @@ function Overlay() {
 }
 
 /** Cover width with the lyric line under it (the line shares it). */
-const ART_W_COMPACT = 'w-[min(100%,calc(100dvh-28rem),26rem)]';
+const ART_W_COMPACT = 'w-[min(100%,calc(100dvh-28rem),26rem)] phone-land:w-[min(100%,calc(100dvh-10rem))]';
 
 /** The cover and, on mobile for songs with synced lyrics, the line being sung under it. */
 function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduce: boolean; onOpenLyrics: () => void }) {
@@ -389,7 +393,7 @@ function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean })
               className={cn(
                 'aspect-square transition-[width] duration-300 ease-[var(--ease-out)]',
                 // Room for the lyric line under the cover when the song has synced lyrics.
-                compact ? ART_W_COMPACT : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
+                compact ? ART_W_COMPACT : 'w-[min(100%,calc(100dvh-24rem),26rem)] phone-land:w-[min(100%,calc(100dvh-7rem))]',
                 'lg:w-[min(100%,calc(100dvh-22rem),34rem)]',
               )}
             >

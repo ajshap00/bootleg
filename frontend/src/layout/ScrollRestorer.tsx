@@ -65,7 +65,12 @@ export function ScrollRestorer() {
       window.addEventListener('wheel', abort, { once: true, passive: true });
       window.addEventListener('touchstart', abort, { once: true, passive: true });
     } else if (navType === 'PUSH' && pathChanged) {
-      pageScroller().scrollTo(0, 0);
+      const el = pageScroller();
+      el.scrollTo(0, 0);
+      // A page VirtualList mounting in this commit read the old page's offset at render time and its
+      // first row measurements would scroll back to it; the browser's scroll event comes too late,
+      // so tell it the new offset now.
+      el.dispatchEvent(new Event('scroll'));
     }
     return () => cancel?.();
   }, [location.key, location.pathname, navType]);

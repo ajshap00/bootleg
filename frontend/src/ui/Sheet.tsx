@@ -8,6 +8,7 @@ import { springFrames } from '../design/springFrames';
 import { cn } from './cn';
 import { useModalLayer } from './useModalLayer';
 import { useSheetSlide, useTouchDismiss } from './useSheetSlide';
+import { useBackToClose } from './useBackToClose';
 
 const DISMISS_OFFSET = 110;
 const DISMISS_VELOCITY = 600;
@@ -25,6 +26,7 @@ export interface SheetProps {
  * its top: follows the finger 1:1 and settles back or slides off on distance or flick velocity.
  */
 export function Sheet(props: SheetProps) {
+  useBackToClose(props.open, props.onClose);
   return createPortal(<AnimatePresence>{props.open && <SheetPanel {...props} />}</AnimatePresence>, document.body);
 }
 
