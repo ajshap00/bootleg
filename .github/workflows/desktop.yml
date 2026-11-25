@@ -1,0 +1,86 @@
+name: Desktop app
+
+# Builds the UNSIGNED Windows installer Bootleg-Setup.exe (Tauri, NSIS). See desktop/README.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Also attach Bootleg-Setup.exe to the "desktop-latest" GitHub Release
+        type: boolean
+        default: true
+  push:
+    branches: [master]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+
+permissions:
+  contents: write # only for the desktop-latest release upload
+
+concurrency:
+  group: desktop-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      PUBLISH_RELEASE: ${{ github.event_name == 'push' || inputs.publish_release }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Install
+        run: npm ci
+
+      - name: Launcher tests
+        run: npm test
+
+      - name: Build installer
+        run: |
+          echo '{"version":"0.1.${{ github.run_number }}"}' > ci-version.json
+          npx tauri build --bundles nsis --ci --config ci-version.json
+
+      - name: Collect installer
+        run: |
+          exe=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+          test -f "$exe"
+          cp "$exe" Bootleg-Setup.exe
+          ls -l Bootleg-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bootleg-Setup
+          path: desktop/Bootleg-Setup.exe
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish to the desktop-latest release
+        if: env.PUBLISH_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="Unsigned Windows installer for Bootleg. Built from ${GITHUB_SHA::7} (run ${{ github.run_number }})."
+          if gh release view desktop-latest >/dev/null 2>&1; then
+            gh release upload desktop-latest Bootleg-Setup.exe --clobber
+            gh release edit desktop-latest --notes "$notes"
+          else
+            gh release create desktop-latest Bootleg-Setup.exe --prerelease --title "Bootleg for Windows (latest)" --notes "$notes" --target "$GITHUB_SHA"
+          fi

@@ -1,0 +1,14 @@
+{
+  "name": "bootleg-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Windows desktop app (Tauri) around the Bootleg server running in WSL",
+  "scripts": {
+    "tauri": "tauri",
+    "build": "tauri build --bundles nsis",
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "~2.12.6"
+  }
+}

@@ -3,6 +3,7 @@ import { eqDebug } from './eq';
 import { startColorWatcher } from './color';
 import { startMediaSession } from './mediaSession';
 import { startConnect, useConnect } from './connect';
+import { startDesktopBridge } from './desktopBridge';
 import { useProgress } from './progress';
 import { usePlayerStore } from './store';
 import type { Track } from '../api/types';
@@ -20,6 +21,7 @@ export function initPlayer(): void {
   startMediaSession();
   startColorWatcher();
   startConnect();
+  startDesktopBridge();
 
   if (import.meta.env.DEV) {
     (window as unknown as { __bootleg: unknown }).__bootleg = {
