@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { useArtistForCard, useCredits, useLyrics } from '../api/queries';
 import type { Credit, LyricLine, Track } from '../api/types';
 import { lyricsParams } from '../features/lyrics/params';
+import { isResolveOnPlay } from './resolvedTrack';
 import { Glide } from '../features/lyrics/glide';
 import { LINE_LOOK, LINE_LOOK_TRANSITION } from '../features/lyrics/LyricsView';
 import type { LineState } from '../features/lyrics/LyricsView';
@@ -74,11 +75,17 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
 
 // ---- current line under the cover (mobile) ----
 
-/** The song's time-synced lines once loaded for this track (never the previous song's placeholder), else null. */
-export function useSyncedLines(track: Track): LyricLine[] | null {
+/**
+ * The song's time-synced lines: the lines once loaded for this track, null when it has none, and
+ * undefined while they load (the previous song's placeholder is never returned as this song's).
+ */
+export function useSyncedLines(track: Track): LyricLine[] | null | undefined {
   const params = lyricsParams(track);
   const q = useLyrics(params);
-  if (!params || !q.data || q.isPlaceholderData) return null;
+  if (!params) return isResolveOnPlay(track) ? undefined : null;
+  // Loading only while a request runs: offline (paused) the song counts as having none.
+  if (q.isPlaceholderData || q.isPending) return q.isFetching ? undefined : null;
+  if (!q.data) return null;
   const { synced } = q.data;
   return synced && synced.some((l) => /[\p{L}\p{N}]/u.test(l.text)) ? synced : null;
 }
@@ -128,9 +135,9 @@ const WINDOW_PX = PREVIEW_LINES * 22;
 
 /**
  * The line being sung and the next few, following playback (same timing and line looks as the
- * full view). Every line is laid out once in a clipped window; a line change glides the list up by
- * transform on the compositor (see Glide), keeping its speed when lines change quickly, instead of
- * re-rendering a new set of lines. Rows re-render only when their own look flips.
+ * full view). The lines around the one being sung sit in a clipped window; a line change glides the
+ * list up by transform on the compositor (see Glide), keeping its speed when lines change quickly.
+ * Rows keep their elements as the window moves and re-render only when their own look flips.
  */
 function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; lines: LyricLine[]; single?: boolean }) {
   const [delay] = useLyricsDelay(trackKey);
@@ -144,30 +151,66 @@ function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; 
   // The top row: the line being sung, else the next one to come (before the first line, the top).
   const found = rows.findIndex((r) => r.i >= active);
   const top = found < 0 ? Math.max(0, rows.length - 1) : found;
+  // Only the rows near the top are laid out: the ones gliding out above, the ones the window shows
+  // and the next one waiting below it (so it fades or slides in rather than popping in).
+  const start = Math.max(0, top - ROWS_ABOVE);
+  const shown = rows.slice(start, top + (single ? 3 : PREVIEW_LINES + 2));
   const list = useRef<HTMLSpanElement>(null);
+  const spacer = useRef<HTMLSpanElement>(null);
   const glide = useRef<Glide | null>(null);
   const placed = useRef(false);
+  // Each shown row's offset in the list at the last placement, by line index.
+  const offsets = useRef(new Map<number, number>());
   useLayoutEffect(() => {
     const el = list.current;
-    const row = el?.children[top];
-    if (!el || !(row instanceof HTMLElement)) return;
+    const pad = spacer.current;
+    const row = el?.children[top - start + 1];
+    if (!el || !pad || !(row instanceof HTMLElement)) return;
     glide.current ??= new Glide(el);
+    // The spacer stands in for the rows above the window. When the window moves it takes up the
+    // height that left (or gives back what came in), so the rows still shown keep their place in
+    // the list and only the transform moves. All offsets are read before the spacer is resized.
+    const now: [number, number][] = [];
+    let moved = 0;
+    let anchored = false;
+    for (const child of el.children) {
+      if (!(child instanceof HTMLElement) || !child.dataset.i) continue;
+      const i = Number(child.dataset.i);
+      const was = offsets.current.get(i);
+      if (!anchored && was !== undefined) {
+        moved = child.offsetTop - was;
+        anchored = true;
+      }
+      now.push([i, child.offsetTop]);
+    }
+    const target = row.offsetTop;
+    const height = pad.offsetHeight;
+    const fitted = Math.max(0, height - moved);
+    if (fitted !== height) pad.style.height = `${fitted}px`;
+    const adjust = fitted - height;
+    offsets.current = new Map(now.map(([i, y]) => [i, y + adjust]));
+    // What the spacer could not take up (a jump back past its height) moves the rows; the glide
+    // restarts from where they now are on screen.
+    const left = moved + adjust;
     // The first placement (mount, new rows) lands without motion; line changes glide.
-    glide.current.to(-row.offsetTop, { instant: reduce || !placed.current });
+    const instant = reduce || !placed.current;
+    glide.current.to(-(target + adjust), { from: !instant && left ? glide.current.sample().y - left : undefined, instant });
     placed.current = true;
-  }, [top, rows, reduce]);
+  }, [top, start, rows, reduce]);
   useLayoutEffect(() => () => glide.current?.stop(), []);
   return (
     // Under the cover: a fixed two-line window (a wrapped line fits) showing only the top row, so
     // nothing around it relayouts on a line change; only the list's transform and row opacity move.
     <span className="block overflow-hidden" style={{ height: single ? 44 : WINDOW_PX }} aria-hidden="true">
       <span ref={list} className="relative block">
-        {rows.map(({ i, text }, k) => (
+        <span ref={spacer} className="block" />
+        {shown.map(({ i, text }, k) => (
           <PreviewRow
             key={i}
+            i={i}
             text={text}
             single={single}
-            hidden={single && k !== top}
+            hidden={single && start + k !== top}
             state={i === active ? 'active' : i < active ? 'past' : 'future'}
           />
         ))}
@@ -176,12 +219,17 @@ function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; 
   );
 }
 
+/** Rows kept laid out above the top row: the ones still gliding out when lines change quickly. */
+const ROWS_ABOVE = 2;
+
 const PreviewRow = memo(function PreviewRow({
+  i,
   text,
   single,
   hidden,
   state,
 }: {
+  i: number;
   text: string;
   single: boolean;
   hidden: boolean;
@@ -189,6 +237,7 @@ const PreviewRow = memo(function PreviewRow({
 }) {
   return (
     <span
+      data-i={i}
       style={hidden ? { opacity: 0 } : undefined}
       className={cn(
         'block origin-left line-clamp-2 text-sub motion-reduce:transition-none',

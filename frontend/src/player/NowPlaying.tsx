@@ -237,7 +237,7 @@ function Overlay() {
         </AnimatePresence>
 
         <motion.div
-          className="shrink-0 pt-3 pb-4 phone-land:min-w-0 phone-land:flex-1 phone-land:pt-0"
+          className="relative shrink-0 pt-3 pb-4 phone-land:min-w-0 phone-land:flex-1 phone-land:pt-0"
           initial={{ opacity: 0, y: reduce ? 0 : 20 }}
           animate={{ opacity: 1, y: 0, transition: reduce ? fadeFast : { ...springs.sheet, delay: 0.05 } }}
         >
@@ -272,7 +272,9 @@ function Overlay() {
             </motion.div>
           )}
           </AnimatePresence>
-          <ConnectStatus className="mb-1" />
+          {/* In the art view it floats in the space above the title rather than taking a row, so
+              the cover does not move when another device takes over or hands back. */}
+          <ConnectStatus className={view === 'art' ? 'absolute bottom-full left-0 -mb-1 max-w-full' : 'mb-1'} />
           <Scrubber showTimes />
           <div className="mt-1 flex items-center justify-between">
             <ShuffleButton />
@@ -338,13 +340,16 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
   const desktop = useIsDesktop();
   const synced = useSyncedLines(track);
   const videoId = lyricsParams(track)?.videoId;
-  // While the next song's lyrics load, the row stays as it was, so a skip does not collapse and reopen it.
-  const lines = !desktop && videoId ? synced : null;
-  const open = lines !== null;
+  const lines = desktop ? null : synced;
+  // While this song's lyrics load (undefined) the row keeps its state, so a skip between two songs
+  // with synced lyrics leaves it open (blank until they land) and the cover does not move. It
+  // opens or closes only once the song is known to have synced lyrics or not.
+  const [open, setOpen] = useState(!!lines);
+  if (lines !== undefined && open !== (lines !== null)) setOpen(lines !== null);
   return (
     <>
       <ArtCarousel reduce={reduce} compact={open} />
-      {/* Opens under the cover once this song's synced lyrics load, nudging it up (the column is centred); closes on a skip. */}
+      {/* Opens under the cover for a song with synced lyrics, nudging it up (the column is centred); closes for one without. */}
       <AnimatePresence initial={false}>
         {open && (
           <motion.div
@@ -357,7 +362,12 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
             {/* Same width as the cover, so the line starts at its left edge. */}
             <div className="flex justify-center px-6 pt-5">
               <div className={ART_W_COMPACT}>
-                {lines && videoId && <LyricLineCard key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
+                {lines && videoId ? (
+                  <LyricLineCard key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />
+                ) : (
+                  // The line's two-line window, empty while the song's lyrics load.
+                  <span className="block h-11" />
+                )}
               </div>
             </div>
           </motion.div>

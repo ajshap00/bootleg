@@ -96,6 +96,7 @@ export function ArtistHero({
               variant="primary"
               size="lg"
               icon={nowPlaying ? "pause" : "play"}
+              className="min-w-38"
               onClick={onPlay}
               disabled={empty}
             >

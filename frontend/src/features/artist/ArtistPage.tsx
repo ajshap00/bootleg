@@ -88,6 +88,10 @@ export function ArtistPage() {
               <SkeletonTrackRow key={i} />
             ))}
           </div>
+          {/* The shelf's "Show more" row, so the shelf lands at the skeleton's height. */}
+          <div className="mx-4 mt-1 flex min-h-11 items-center lg:mx-8">
+            <Skeleton className="h-3.5 w-24" />
+          </div>
         </div>
       )}
       {!unreleasedLoading && unreleased.length > 0 && (

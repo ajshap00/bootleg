@@ -120,6 +120,7 @@ export function SearchPage() {
   const dipped = search.isPlaceholderData || (hasQuery && search.isFetching && !!search.data && search.data.query !== q);
   const noResults = !!results && !search.isPlaceholderData && results.empty;
   const showChips = !offline && !showRecents && !!results && !noResults && !(search.isError && !search.data);
+  const reserveChips = !offline && !showRecents && !results && !search.isError;
 
   return (
     <div className="px-4 pb-8 lg:px-8">
@@ -174,7 +175,12 @@ export function SearchPage() {
           </div>
 
         </form>
-        {showChips && results && <SearchChips active={chip} counts={results.counts} onPick={pickChip} />}
+        {showChips && results ? (
+          <SearchChips active={chip} counts={results.counts} onPick={pickChip} />
+        ) : (
+          // While the first results load, the chip row's height is kept, so they do not push the page down.
+          reserveChips && <div aria-hidden="true" className="mt-1.5 -mb-1 h-11" />
+        )}
       </div>
 
       {offline && (
