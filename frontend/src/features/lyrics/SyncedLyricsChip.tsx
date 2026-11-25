@@ -11,7 +11,7 @@ export function SyncedLyricsChip({ track, className }: { track: Track; className
       aria-label="Synced lyrics"
       title="Time-synced lyrics for this version"
       className={cn(
-        'inline-flex size-3.5 shrink-0 select-none items-center justify-center rounded-[3px] bg-accent-soft text-[9px] font-bold leading-none text-accent',
+        'inline-flex size-3.5 shrink-0 select-none items-center justify-center rounded-full bg-accent-soft text-[9px] font-extrabold leading-none text-accent ring-1 ring-inset ring-accent/40',
         className,
       )}
     >

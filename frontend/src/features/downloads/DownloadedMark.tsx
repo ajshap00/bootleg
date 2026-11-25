@@ -5,7 +5,7 @@ import { useCollectionState, useFailedCount } from './store';
 
 /**
  * Small dot for song rows, before the artist line (see `useTrackMark`). Red alert when this id's download
- * failed. Inside a downloaded collection: a muted download dot on songs not on the device yet, nothing on the rest.
+ * failed. Inside a downloaded collection: a muted download dot on songs not on the device yet, the accent dot on the rest.
  * Elsewhere: an accent dot when a copy of the recording is on the device. Renders nothing otherwise.
  */
 export function DownloadedMark({ track }: { track: Track }) {
