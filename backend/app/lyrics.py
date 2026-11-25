@@ -151,8 +151,23 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u0080-\U0010ffff]+", " ", text)).strip()
 
 
+def _drop_script_alias(title: str) -> str:
+    """The title without bracket groups written in another script than the rest ("Idol (アイドル)"
+    -> "Idol", "夜に駆ける (Yoru ni Kakeru)" -> "夜に駆ける"): the alias is optional when matching.
+    Groups in the title's own script ("Song (Remix)") stay."""
+    outer = _norm(_ANY_GROUP_RE.sub(" ", title))
+    if not outer:
+        return title
+
+    def keep(m: re.Match[str]) -> str:
+        alias = _norm(m.group(1))
+        return " " if alias and alias.isascii() != outer.isascii() else m.group(0)
+
+    return _ANY_GROUP_RE.sub(keep, title)
+
+
 def _norm_title(title: str) -> str:
-    return _norm(lyric_title(title))
+    return _norm(lyric_title(_drop_script_alias(title)))
 
 
 def base_title(title: str) -> str | None:

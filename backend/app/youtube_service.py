@@ -76,14 +76,16 @@ class ExtractionError(Exception):
 
 
 def is_not_found(exc: BaseException) -> bool:
-    """The id names nothing on YouTube (not a failed call): ytmusicapi rejects it (user error, HTTP 400),
-    the browse answer has no `contents` at all, or yt-dlp reports the video unavailable / the id truncated.
+    """The id names nothing on YouTube (not a failed call): ytmusicapi rejects it (user error, or HTTP 400
+    "Request contains an invalid argument."), the browse answer has no `contents` at all, or yt-dlp
+    reports the video unavailable / the id truncated.
     A layout change fails deeper in the path and stays an upstream error (502)."""
     while exc is not None:
         if isinstance(exc, YTMusicUserError):
             return True
         text = str(exc.args[0]) if exc.args else ""
-        if isinstance(exc, YTMusicServerError) and "HTTP 400" in text:
+        # Only the id-specific 400: "Precondition check failed." means our client context is stale (502).
+        if isinstance(exc, YTMusicServerError) and "HTTP 400" in text and "invalid argument" in text:
             return True
         if isinstance(exc, KeyError) and text.startswith("Unable to find 'contents' using path ['contents',"):
             return True

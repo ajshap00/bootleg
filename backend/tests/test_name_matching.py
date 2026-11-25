@@ -114,3 +114,65 @@ def test_reverb_alone_is_not_slowed():
     assert _labels("Song slowed + reverb") == ["slowed"]
     assert _labels("Song (Reverb)") == ["slowed"]
     assert _labels("Song & Reverb") == ["slowed"]
+
+
+# ---------------------------------------------------------------- bracketed aliases
+
+def test_artist_with_bracketed_alias_matches_outer_name_or_alias():
+    from app.unofficial_match import Candidate, name_keys, pick_artist, same_name, track_reject
+
+    for artist, title, cand in [
+        ("BTS (방탄소년단)", "Dynamite", "BTS - Dynamite"),
+        ("Kino (Кино)", "Gruppa Krovi", "Kino - Gruppa Krovi"),
+        ("Mr.Children (ミスチル)", "Tomorrow never knows", "Mr.Children - Tomorrow never knows"),
+        ("Yoasobi (ヨアソビ)", "Idol", "YOASOBI - Idol"),
+        ("방탄소년단 (BTS)", "Dynamite", "BTS - Dynamite"),
+        ("BTS (방탄소년단)", "Dynamite", "방탄소년단 - Dynamite"),
+    ]:
+        assert track_reject(artist, title, 200, Candidate("1", cand, "", 200)) is None, artist
+    # A same-script alias is no key of its own: "us" would match almost anything.
+    assert "us" not in name_keys("Nirvana (US)")
+    assert track_reject("Nirvana (US)", "Lithium", 200, Candidate("1", "Lithium us", "", 200)) == "artist"
+    assert name_keys("(G)I-DLE") == ["gidle"]
+    cands = [{"id": "bts", "name": "BTS", "score": 100}, {"id": "other", "name": "Other", "score": 100}]
+    assert pick_artist("BTS (방탄소년단)", cands) == "bts"
+    assert same_name("BTS", "BTS (방탄소년단)")
+    assert not same_name("Кино", "Сплин")
+
+
+def test_lyrics_title_alias_in_another_script_is_optional():
+    for want, theirs in [("Idol (アイドル)", "Idol"), ("Idol", "Idol (アイドル)"),
+                         ("Dynamite (다이너마이트)", "Dynamite"), ("夜に駆ける (Yoru ni Kakeru)", "夜に駆ける")]:
+        assert l._title_matches(theirs, l._norm_title(want)), (want, theirs)
+    assert not l._title_matches("Song (Remix)", l._norm_title("Song"))
+    assert not l._title_matches("アイドル (Y)", l._norm_title("夜に駆ける (X)"))
+    assert not l._title_matches("群青", l._norm_title("夜に駆ける (Yoru ni Kakeru)"))
+
+
+# ---------------------------------------------------------------- live and reverb after the song name
+
+def test_live_after_the_song_name_or_with_performance_words():
+    for title in ("Radiohead - Creep LIVE", "Artist - Song LIVE 2016 HD", "Artist - Song live", "Queen Live Aid 1985",
+                  "Queen - Live Wembley 1986", "Artist Live 2019 full set", "Song - Live Lounge",
+                  "Artist - Song Live Lounge Session", "Song live 1999", "Song Live!", "Song Live - Remaster"):
+        assert _labels(title) == ["live"], title
+    for title in ("Live Your Life", "Live Wire", "LIVE AND LET DIE", "Oasis - Live Forever (Remastered 2014)",
+                  "Queen - Let Me Live", "Taylor Swift - Long Live", "Born to Live", "Alive and well",
+                  "Artist - Live Your Life 2019"):
+        assert _labels(title) == [], title
+
+
+def test_trailing_reverb_after_the_song_name_is_slowed():
+    for title in ("Artist - Song Reverb", "Song | reverb", "Song 8D reverb", "Song reverb ", "Song - Artist reverb",
+                  "Song Reverb Remix"):
+        assert "slowed" in _labels(title), title
+    for title in ("Reverb Park", "Artist - Reverb", "Artist - Reverb Park"):
+        assert _labels(title) == [], title
+
+
+def test_unspaced_slash_splits_multi_word_names_only():
+    assert primary_artist("Jay-Z/Kanye West") == "Jay-Z"
+    assert primary_artist("Eric Clapton/Steve Winwood") == "Eric Clapton"
+    assert primary_artist("AC/DC") == "AC/DC"
+    assert primary_artist("AC/DC & Someone") == "AC/DC"
+    assert primary_artist("AC/DC, X") == "AC/DC"

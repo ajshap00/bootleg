@@ -36,6 +36,32 @@ def norm(text: str | None) -> str:
     return re.sub(r"[^a-z0-9\u0080-\U0010ffff]", "", t.replace("&", "and").replace("$", "s"))
 
 
+# A name with a trailing alias in brackets: "BTS (방탄소년단)", "Mr.Children (ミスチル)".
+_ALIAS = re.compile(r"^(.*?\S)\s*[\(\[]([^\)\]]+)[\)\]]\s*$")
+
+
+def name_keys(name: str | None) -> list[str]:
+    """`norm` keys a name matches on: the whole name first, then for "Outer (Alias)" the outer name
+    and, when it is written in another script than the outer name, the alias alone ("BTS (방탄소년단)"
+    -> "bts방탄소년단", "bts", "방탄소년단"). A same-script alias like "Nirvana (US)" stays only part of
+    the whole name, so "us" never matches on its own."""
+    whole = norm(name)
+    keys = [whole] if whole else []
+    m = _ALIAS.match(name or "")
+    if m:
+        outer, alias = norm(m.group(1)), norm(m.group(2))
+        if outer and outer not in keys:
+            keys.append(outer)
+        if alias and outer and alias.isascii() != outer.isascii() and alias not in keys:
+            keys.append(alias)
+    return keys
+
+
+def same_name(a: str | None, b: str | None) -> bool:
+    """Two artist names are the same act when any key of one equals any key of the other."""
+    return bool(set(name_keys(a)) & set(name_keys(b)))
+
+
 def strip_edition(title: str | None) -> str:
     return _EDITION.sub("", title or "").strip()
 
@@ -61,8 +87,8 @@ class Candidate:
 
 
 def _artist_in(artist: str, cand: Candidate) -> bool:
-    a = norm(artist)
-    return bool(a) and a in norm(cand.title) + norm(cand.channel)
+    hay = norm(cand.title) + norm(cand.channel)
+    return any(k in hay for k in name_keys(artist))
 
 
 def _bad_word(cand_title: str, wanted: str) -> bool:
@@ -181,18 +207,25 @@ def pick_track(artist: str, title: str, length: float, cands: list[Candidate]) -
 # ---------------------------------------------------------------- streaming / list / artist
 
 def is_streaming_album(tape: str, artist: str, album_title: str, album_artist: str) -> bool:
-    return norm(strip_edition(album_title)) == norm(strip_edition(tape)) and norm(artist) in norm(album_artist)
+    if norm(strip_edition(album_title)) != norm(strip_edition(tape)):
+        return False
+    hay = norm(album_artist)
+    return any(k in hay for k in name_keys(artist))
 
 
 def pick_artist(name: str, candidates: list[dict[str, Any]]) -> str | None:
     """MusicBrainz artist id for `name`: one exact normalized name match with score >= 90, else one
     exact alias match ("Kanye West" is an alias of "Ye"), else None."""
-    want = norm(name)
     strong = [c for c in candidates if int(c.get("score") or 0) >= AMBIGUOUS_SCORE]
-    exact = [c for c in strong if norm(c.get("name")) == want]
-    if not exact:
-        exact = [c for c in strong if any(norm(a) == want for a in c.get("aliases") or [])]
-    return exact[0].get("id") if len(exact) == 1 else None
+    # The whole name first; "Outer (Alias)" falls back to its outer name or alias only when the
+    # whole name matches nothing, so the one-match rule does not get looser for plain names.
+    for want in name_keys(name):
+        exact = [c for c in strong if norm(c.get("name")) == want]
+        if not exact:
+            exact = [c for c in strong if any(norm(a) == want for a in c.get("aliases") or [])]
+        if exact:
+            return exact[0].get("id") if len(exact) == 1 else None
+    return None
 
 
 GOOD_STATUSES = {"Official", "Promotion", "Withdrawn"}
@@ -350,7 +383,7 @@ def genius_only(
     out: list[dict[str, Any]] = []
     for p in projects:
         title = p.get("title") or ""
-        if norm(p.get("artist")) != norm(artist) or _GENIUS_SKIP.search(title) or not p.get("id"):
+        if not same_name(p.get("artist"), artist) or _GENIUS_SKIP.search(title) or not p.get("id"):
             continue
         key = tape_key(title)
         if not key or key in taken or norm(strip_edition(title)) in official:

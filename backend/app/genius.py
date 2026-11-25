@@ -97,7 +97,7 @@ async def artist_projects(client: httpx.AsyncClient, name: str) -> list[dict[str
         found = await _get(client, "search/multi", {"q": name})
         artist_id = next((h.get("result", {}).get("id") for sec in found.get("sections") or []
                           if sec.get("type") == "artist" for h in sec.get("hits") or []
-                          if um.norm(h.get("result", {}).get("name")) == um.norm(name)), None)
+                          if um.same_name(h.get("result", {}).get("name"), name)), None)
         if not artist_id:
             return []
         out: list[dict[str, Any]] = []
