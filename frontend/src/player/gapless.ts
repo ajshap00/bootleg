@@ -39,25 +39,36 @@ export function gaplessStep(remaining: number, lead = GAPLESS_LEAD_S): GaplessSt
 
 let silentUrl: string | null = null;
 
-/** A short silent WAV (8 kHz, 8-bit mono) as a data URI, looped to keep the audio session alive. */
+/**
+ * Sample rate and channels of the silence: those of YouTube's m4a audio (44.1 kHz stereo). With the
+ * EQ on, an element's audio reaches Web Audio through a MediaElementAudioSourceNode that keeps the
+ * last format it was told. WebKit tells it the new format on the main thread after the element's
+ * new source is already delivering frames, so a format change between silence and a song plays
+ * the first frames through a resampler set for the old rate (at the wrong speed and pitch). Silence
+ * in the songs' own format makes that hand-over a no-op.
+ */
+const SILENCE_RATE = 44100;
+const SILENCE_CHANNELS = 2;
+
+/** A short silent WAV (44.1 kHz, 8-bit stereo) as a data URI, looped to keep the audio session alive. */
 export function silentWav(seconds = 0.5): string {
   if (silentUrl) return silentUrl;
-  const samples = Math.round(8000 * seconds);
-  const bytes = new Uint8Array(44 + samples);
+  const size = Math.round(SILENCE_RATE * seconds) * SILENCE_CHANNELS;
+  const bytes = new Uint8Array(44 + size);
   const view = new DataView(bytes.buffer);
   const ascii = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
   ascii(0, 'RIFF');
-  view.setUint32(4, 36 + samples, true);
+  view.setUint32(4, 36 + size, true);
   ascii(8, 'WAVEfmt ');
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true); // PCM
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, 8000, true);
-  view.setUint32(28, 8000, true); // byte rate
-  view.setUint16(32, 1, true); // block align
+  view.setUint16(22, SILENCE_CHANNELS, true);
+  view.setUint32(24, SILENCE_RATE, true);
+  view.setUint32(28, SILENCE_RATE * SILENCE_CHANNELS, true); // byte rate
+  view.setUint16(32, SILENCE_CHANNELS, true); // block align
   view.setUint16(34, 8, true); // bits per sample
   ascii(36, 'data');
-  view.setUint32(40, samples, true);
+  view.setUint32(40, size, true);
   bytes.fill(0x80, 44); // 8-bit PCM silence is the midpoint
   let bin = '';
   bytes.forEach((b) => (bin += String.fromCharCode(b)));

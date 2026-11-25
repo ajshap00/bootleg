@@ -46,5 +46,8 @@ test('the silent source is a valid 8-bit PCM WAV of midpoint samples', () => {
   assert.equal(bin.toString('ascii', 0, 4), 'RIFF');
   assert.equal(bin.toString('ascii', 8, 12), 'WAVE');
   assert.equal(bin.readUInt32LE(40), bin.length - 44);
+  // Same format as YouTube's m4a audio, so a captured element's Web Audio source sees no format change.
+  assert.equal(bin.readUInt16LE(22), 2);
+  assert.equal(bin.readUInt32LE(24), 44100);
   assert.ok(bin.subarray(44).every((b) => b === 0x80));
 });

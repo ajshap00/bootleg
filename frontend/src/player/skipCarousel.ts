@@ -100,8 +100,8 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
   /** The slots the DOM shows, as of the last commit. */
   const shown = useRef(slots);
   const placedOn = useRef<HTMLDivElement | null>(null);
-  /** A skip sent from a swipe, until its track arrives: `from` is the current key it left. */
-  const pending = useRef<{ from: string; timer: number } | null>(null);
+  /** A skip sent from a swipe, until its track arrives: `from` is the current key it left, `to` the slot it landed on. */
+  const pending = useRef<{ from: string; to: string; timer: number } | null>(null);
   const slides = useRef<Animation[]>([]);
   const reduceRef = useRef(reduce);
 
@@ -146,8 +146,20 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
     let touch: { x: number; y: number; left: number } | null = null;
     /** Scrolled since the last settle. */
     let moving = false;
+    /**
+     * A finger or wheel moved the strip since the last settle. Only then does landing on a
+     * neighbour mean a skip: a resize (rotating the phone) re-snaps the strip too, and WebKit
+     * re-snaps to whichever slot is nearest the stale offset, often a neighbour.
+     */
+    let gesture = false;
     let timer = 0;
     const centreIndex = () => shown.current.findIndex((s) => s.pos === 0);
+    /** The slot the strip should rest on: where a swipe landed while its skip is pending, else the current one. */
+    const restIndex = () => {
+      const p = pending.current;
+      const i = p ? shown.current.findIndex((s) => s.key === p.to) : -1;
+      return i >= 0 ? i : centreIndex();
+    };
     const settle = () => {
       window.clearTimeout(timer);
       if (touch) return;
@@ -162,11 +174,19 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
       // Between snap points: the browser is still moving it.
       if (off > 1) return;
       const slot = list[at];
+      const user = gesture;
+      gesture = false;
       setHeld(null);
+      if (!user) {
+        // Moved by layout, not by the user: put it back where it belongs, without skipping.
+        place(el, restIndex());
+        return;
+      }
       if (pending.current || !slot || slot.pos === 0) return;
       const from = list[centreIndex()]?.key ?? '';
       pending.current = {
         from,
+        to: slot.key,
         timer: window.setTimeout(() => {
           pending.current = null;
           el.scrollTo({ left: slotLeft(el, centreIndex()), behavior: reduceRef.current ? 'instant' : 'smooth' });
@@ -179,6 +199,7 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
       const t = e.touches[0];
       if (!t) return;
       touch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, left: el.scrollLeft } : touch;
+      gesture = true;
       slides.current.forEach((a) => a.finish());
       slides.current = [];
       setHeld((h) => h ?? shown.current);
@@ -197,6 +218,19 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
       if (!moving) settle();
       else if (!hasScrollEnd) timer = window.setTimeout(settle, SETTLE_MS);
     };
+    // A trackpad's horizontal swipe on desktop scrolls the strip with no touch events.
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaX !== 0 || e.shiftKey) gesture = true;
+    };
+    // Slot widths follow the strip's, so a resize leaves the offset stale: re-place it on the slot
+    // it was showing before the browser's re-snap can land it on a neighbour.
+    let width = el.clientWidth;
+    const resize = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      if (!touch) place(el, restIndex());
+    });
+    resize.observe(el);
     const onScroll = () => {
       moving = true;
       if (hasScrollEnd) return;
@@ -206,10 +240,13 @@ export function useSkipCarousel(reduce: boolean): SkipCarousel {
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
     if (hasScrollEnd) el.addEventListener('scrollend', settle);
     return () => {
       window.clearTimeout(timer);
+      resize.disconnect();
+      el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
