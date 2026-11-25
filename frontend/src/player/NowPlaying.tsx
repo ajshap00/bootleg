@@ -191,7 +191,7 @@ function Overlay() {
             key="art"
             ref={setArtEl}
             // Full-bleed: the carousel's neighbours enter at the screen edge.
-            className="-mx-6 flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-4"
+            className="-mx-6 flex min-h-0 flex-1 flex-col items-center justify-center py-4"
             data-np-drag=""
             onPointerDown={startMouseDrag}
             initial={{ opacity: 0, scale: reduce ? 1 : 0.94 }}
@@ -331,11 +331,33 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
   const desktop = useIsDesktop();
   const synced = useSyncedLines(track);
   const videoId = lyricsParams(track)?.videoId;
+  // While the next song's lyrics load, the row stays as it was, so a skip does not collapse and reopen it.
   const lines = !desktop && videoId ? synced : null;
+  const [open, setOpen] = useState(false);
+  if (lines !== undefined && open !== (lines !== null)) setOpen(lines !== null);
   return (
     <>
-      <ArtCarousel reduce={reduce} compact={!!lines} />
-      {lines && videoId && <CurrentLyricLine key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
+      <ArtCarousel reduce={reduce} compact={open} />
+      {/* The row opens under the cover, nudging it up (the column is centred), then the line plays in it. */}
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="lyric-line"
+            className="w-full shrink-0 overflow-hidden"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1, transition: reduce ? fadeFast : springs.smooth }}
+            exit={{ height: 0, opacity: 0, transition: fadeFast }}
+          >
+            <div className="pt-4">
+              {lines && videoId ? (
+                <CurrentLyricLine key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />
+              ) : (
+                <div className="h-11" />
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
@@ -353,7 +375,7 @@ function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean })
   return (
     <div
       ref={scroller}
-      className="no-scrollbar -mt-4 -mb-20 w-full snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain pt-4 pb-20"
+      className="no-scrollbar -mt-4 -mb-20 w-full shrink-0 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain pt-4 pb-20"
     >
       <div className="relative flex">
         {slots.map((s) => (
@@ -366,7 +388,7 @@ function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean })
               className={cn(
                 'aspect-square transition-[width] duration-300 ease-[var(--ease-out)]',
                 // Room for the lyric line under the cover when the song has synced lyrics.
-                compact ? 'w-[min(100%,calc(100dvh-27.5rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
+                compact ? 'w-[min(100%,calc(100dvh-28rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
                 'lg:w-[min(100%,calc(100dvh-22rem),34rem)]',
               )}
             >

@@ -72,11 +72,16 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
 
 // ---- current line under the cover (mobile) ----
 
-/** The song's time-synced lines once loaded for this track (never the previous song's placeholder), else null. */
-export function useSyncedLines(track: Track): LyricLine[] | null {
+/**
+ * The song's time-synced lines once loaded for this track (never the previous song's placeholder),
+ * undefined while they load, null when the song has none.
+ */
+export function useSyncedLines(track: Track): LyricLine[] | null | undefined {
   const params = lyricsParams(track);
   const q = useLyrics(params);
-  if (!params || !q.data || q.isPlaceholderData) return null;
+  if (!params) return null;
+  if (q.isPlaceholderData || (q.isPending && q.fetchStatus !== 'idle')) return undefined;
+  if (!q.data) return null;
   const { synced } = q.data;
   return synced && synced.some((l) => /[\p{L}\p{N}]/u.test(l.text)) ? synced : null;
 }
