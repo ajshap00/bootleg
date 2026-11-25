@@ -142,13 +142,15 @@ export function FromYouTube({
       <ul className="px-1 lg:px-5">
         {tracks.map((t, i) => (
           <li key={`${t.id}:${i}`} className="flex items-center">
-            <TrackRow
-              track={t}
-              className="min-w-0 flex-1"
-              onPlay={() =>
-                usePlayerStore.getState().play(tracks.slice(), i, context)
-              }
-            />
+            {/* The row's swipe wrapper sizes itself, so the flex share goes on a wrapper of its own. */}
+            <div className="min-w-0 flex-1">
+              <TrackRow
+                track={t}
+                onPlay={() =>
+                  usePlayerStore.getState().play(tracks.slice(), i, context)
+                }
+              />
+            </div>
             {t.labels.includes("mixtape") && (
               <IconButton
                 icon="library"
