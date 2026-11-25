@@ -1,11 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import { useArtistForCard, useCredits, useLyrics } from '../api/queries';
 import type { Credit, LyricLine, Track } from '../api/types';
 import { lyricsParams } from '../features/lyrics/params';
-import { LINE_LOOK } from '../features/lyrics/LyricsView';
+import { Glide } from '../features/lyrics/glide';
+import { LINE_LOOK, LINE_LOOK_TRANSITION } from '../features/lyrics/LyricsView';
+import type { LineState } from '../features/lyrics/LyricsView';
 import { useActiveLine, useLyricsDelay } from '../features/lyrics/sync';
+import { useIsReducedMotion } from '../design/motion';
 import { Artwork } from '../ui/Artwork';
 import { cn } from '../ui/cn';
 import { Pressable } from '../ui/Pressable';
@@ -125,12 +128,14 @@ const WINDOW_PX = PREVIEW_LINES * 22;
 
 /**
  * The line being sung and the next few, following playback (same timing and line looks as the
- * full view). Every line is laid out once in a clipped window; a line change slides the list up
- * by transform (a CSS transition, off the main thread) instead of re-rendering a new set of lines.
+ * full view). Every line is laid out once in a clipped window; a line change glides the list up by
+ * transform on the compositor (see Glide), keeping its speed when lines change quickly, instead of
+ * re-rendering a new set of lines. Rows re-render only when their own look flips.
  */
 function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; lines: LyricLine[]; single?: boolean }) {
   const [delay] = useLyricsDelay(trackKey);
   const active = useActiveLine(lines, delay);
+  const reduce = useIsReducedMotion();
   // Blank and "♪" (instrumental) lines are skipped.
   const rows = useMemo(
     () => lines.flatMap((l, i) => (/[\p{L}\p{N}]/u.test(l.text) ? [{ i, text: l.text.trim() }] : [])),
@@ -140,42 +145,63 @@ function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; 
   const found = rows.findIndex((r) => r.i >= active);
   const top = found < 0 ? Math.max(0, rows.length - 1) : found;
   const list = useRef<HTMLSpanElement>(null);
-  const frame = useRef<HTMLSpanElement>(null);
+  const glide = useRef<Glide | null>(null);
+  const placed = useRef(false);
   useLayoutEffect(() => {
     const el = list.current;
     const row = el?.children[top];
     if (!el || !(row instanceof HTMLElement)) return;
-    el.style.transform = `translateY(${-row.offsetTop}px)`;
-    if (single && frame.current) frame.current.style.height = `${row.offsetHeight}px`;
-  }, [top, rows, single]);
+    glide.current ??= new Glide(el);
+    // The first placement (mount, new rows) lands without motion; line changes glide.
+    glide.current.to(-row.offsetTop, { instant: reduce || !placed.current });
+    placed.current = true;
+  }, [top, rows, reduce]);
+  useLayoutEffect(() => () => glide.current?.stop(), []);
   return (
-    <span
-      ref={frame}
-      className={cn('block overflow-hidden', single && 'motion-safe:transition-[height] motion-safe:duration-500 motion-safe:ease-[var(--ease-out)]')}
-      style={{ height: single ? 22 : WINDOW_PX }}
-      aria-hidden="true"
-    >
-      <span
-        ref={list}
-        className="relative block will-change-transform motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-[var(--ease-out)]"
-      >
-        {rows.map(({ i, text }) => (
-          <span
+    // Under the cover: a fixed two-line window (a wrapped line fits) showing only the top row, so
+    // nothing around it relayouts on a line change; only the list's transform and row opacity move.
+    <span className="block overflow-hidden" style={{ height: single ? 44 : WINDOW_PX }} aria-hidden="true">
+      <span ref={list} className="relative block">
+        {rows.map(({ i, text }, k) => (
+          <PreviewRow
             key={i}
-            className={cn(
-              'block origin-left line-clamp-2 text-sub transition-[opacity,transform] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
-              // Under the cover it sits below the title in weight, like a caption.
-              single ? 'font-semibold text-fg/80' : 'font-bold text-fg',
-              LINE_LOOK[i === active ? 'active' : i < active ? 'past' : 'future'],
-            )}
-          >
-            {text}
-          </span>
+            text={text}
+            single={single}
+            hidden={single && k !== top}
+            state={i === active ? 'active' : i < active ? 'past' : 'future'}
+          />
         ))}
       </span>
     </span>
   );
 }
+
+const PreviewRow = memo(function PreviewRow({
+  text,
+  single,
+  hidden,
+  state,
+}: {
+  text: string;
+  single: boolean;
+  hidden: boolean;
+  state: LineState;
+}) {
+  return (
+    <span
+      style={hidden ? { opacity: 0 } : undefined}
+      className={cn(
+        'block origin-left line-clamp-2 text-sub motion-reduce:transition-none',
+        LINE_LOOK_TRANSITION,
+        // Under the cover it sits below the title in weight, like a caption.
+        single ? 'font-semibold text-fg/80' : 'font-bold text-fg',
+        LINE_LOOK[state],
+      )}
+    >
+      {text}
+    </span>
+  );
+});
 
 function PlainPreview({ text }: { text: string }) {
   const shown = text

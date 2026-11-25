@@ -327,7 +327,7 @@ function Overlay() {
 }
 
 /** Cover width with the lyric line under it (the line shares it). */
-const ART_W_COMPACT = 'w-[min(100%,calc(100dvh-27rem),26rem)]';
+const ART_W_COMPACT = 'w-[min(100%,calc(100dvh-28rem),26rem)]';
 
 /** The cover and, on mobile for songs with synced lyrics, the line being sung under it. */
 function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduce: boolean; onOpenLyrics: () => void }) {

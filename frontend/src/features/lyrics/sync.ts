@@ -21,6 +21,32 @@ export function currentLyricTime(delay: number): number {
 }
 
 /**
+ * One frame loop for every mounted line hook (caption, preview card, full view). Each hook used to
+ * run its own loop, and React rendered each one's line change as a separate pass in the same
+ * frame; notifying them all from one callback batches those into a single render.
+ */
+const frameListeners = new Set<() => void>();
+let frameRaf = 0;
+
+function frameTick() {
+  // The sheet's drag frames come first; the line catches up when it lets go.
+  if (!isGestureActive()) frameListeners.forEach((fn) => fn());
+  frameRaf = requestAnimationFrame(frameTick);
+}
+
+function subscribeFrames(fn: () => void): () => void {
+  frameListeners.add(fn);
+  if (!frameRaf) frameRaf = requestAnimationFrame(frameTick);
+  return () => {
+    frameListeners.delete(fn);
+    if (frameListeners.size === 0) {
+      cancelAnimationFrame(frameRaf);
+      frameRaf = 0;
+    }
+  };
+}
+
+/**
  * Active line, read from the element on every render and re-checked each frame while playing. The
  * progress store only moves every ~250 ms, so a line keyed off it switched up to a quarter second
  * late. Reading the position at render time (not a copy kept in state) also means a seek while
@@ -35,14 +61,10 @@ export function useActiveLine(lines: LyricLine[], delay: number): number {
     (notify: () => void) => {
       const unsubscribe = subscribeDisplayProgress(notify);
       if (!playing) return unsubscribe;
-      let raf = requestAnimationFrame(function tick() {
-        // The sheet's drag frames come first; the line catches up when it lets go.
-        if (!isGestureActive()) notify();
-        raf = requestAnimationFrame(tick);
-      });
+      const unsubscribeFrames = subscribeFrames(notify);
       return () => {
         unsubscribe();
-        cancelAnimationFrame(raf);
+        unsubscribeFrames();
       };
     },
     [playing, passive],

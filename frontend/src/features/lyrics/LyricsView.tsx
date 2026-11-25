@@ -1,6 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { animate, AnimatePresence, motion } from 'motion/react';
-import type { AnimationPlaybackControls } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import type { LyricLine } from '../../api/types';
 import { useLyrics } from '../../api/queries';
 import { fadeFast, springs, useIsReducedMotion } from '../../design/motion';
@@ -12,6 +11,7 @@ import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
+import { Glide } from './glide';
 import { lyricsParams } from './params';
 import { currentLatency, currentLyricTime, useActiveLine, useLyricsDelay } from './sync';
 import { activeIndex, formatDelay, seekPositionFor, stepDelay } from './timing';
@@ -110,13 +110,19 @@ export type LineState = 'past' | 'active' | 'future';
  * Line looks as plain CSS transitions on opacity and transform. They start from the same style
  * change that flips `aria-current` and the browser can run them off the main thread; the motion
  * version scaled every changed line from JS, one main-thread frame at a time.
- * Reduced motion drops the scale.
+ * Reduced motion drops the scale. Rows fade with LINE_LOOK_TRANSITION, timed to the glide.
  */
 export const LINE_LOOK: Record<LineState, string> = {
   past: 'opacity-28 motion-safe:[transform:scale(0.92)]',
   active: 'opacity-100',
   future: 'opacity-50 motion-safe:[transform:scale(0.92)]',
 };
+
+/**
+ * Line look change: as long as the line-to-line glide (about 450 ms), so a line lights up as it
+ * arrives instead of flashing ahead of the slide. A literal class, so Tailwind sees it.
+ */
+export const LINE_LOOK_TRANSITION = 'transition-[opacity,transform] duration-450 ease-[var(--ease-out)]';
 
 /** Re-renders only when its own state flips, so a line change touches two rows. */
 const LyricLineRow = memo(function LyricLineRow({
@@ -165,7 +171,8 @@ const LyricLineRow = memo(function LyricLineRow({
       >
         <span
           className={cn(
-            'block origin-left text-balance transition-[opacity,transform] duration-150 ease-[var(--ease-out)]',
+            'block origin-left text-balance',
+            LINE_LOOK_TRANSITION,
             LINE_LOOK[state],
           )}
         >
@@ -199,7 +206,8 @@ function SyncedLyrics({
   const active = useActiveLine(lines, delay);
   const scroller = useRef<HTMLDivElement>(null);
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const anim = useRef<AnimationPlaybackControls | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const glideRef = useRef<Glide | null>(null);
   const resumeTimer = useRef<number>(0);
   const followingRef = useRef(true);
   const [following, setFollowingState] = useState(true);
@@ -220,29 +228,47 @@ function SyncedLyrics({
     return () => ro.disconnect();
   }, []);
 
+  const glide = useCallback(() => {
+    if (!glideRef.current && content.current) glideRef.current = new Glide(content.current);
+    return glideRef.current;
+  }, []);
+
+  /**
+   * Follows a line without animating scrollTop from JS (a main-thread write every frame, which iOS
+   * draws late and which fights its own scrolling). The scroller jumps to the target at once and
+   * the list is shifted back by the same distance with a transform, which then glides to zero on
+   * the compositor. Visually the list moves from where it was; a retarget mid-glide keeps its speed.
+   */
   const scrollToActive = useCallback(
     (index: number, instant: boolean) => {
       const el = scroller.current;
       const line = lineRefs.current[Math.max(0, index)];
-      if (!el || !line) return;
+      const g = glide();
+      if (!el || !line || !g) return;
       const target = Math.max(0, line.offsetTop - el.clientHeight / 2 + line.offsetHeight / 2);
-      anim.current?.stop();
-      if (instant || reduce) {
-        el.scrollTop = target;
-        return;
-      }
-      anim.current = animate(el.scrollTop, target, {
-        ...springs.smooth,
-        onUpdate: (v) => {
-          el.scrollTop = v;
-        },
-      });
+      const shown = el.scrollTop - g.sample().y; // where the list appears right now
+      el.scrollTop = target;
+      // Read back: near the ends the scroller clamps the target.
+      if (instant || reduce) g.to(0, { instant: true });
+      else g.to(0, { from: el.scrollTop - shown });
     },
-    [reduce],
+    [reduce, glide],
   );
 
+  /** A finger or wheel takes over: drop the glide and fold what was left of it into scrollTop, so nothing jumps. */
+  const releaseGlide = useCallback(() => {
+    const el = scroller.current;
+    const g = glideRef.current;
+    if (!el || !g) return;
+    const { y } = g.sample();
+    if (y === 0) return;
+    g.to(0, { instant: true });
+    el.scrollTop -= y;
+  }, []);
+
   const prevActive = useRef(active);
-  useEffect(() => {
+  // Layout effect: the glide starts in the same frame as the line look flip, not one paint later.
+  useLayoutEffect(() => {
     // A jump back or past the next line is a seek (scrubber, keys, lock screen): follow the new spot
     // even if the user had scrolled away, instead of waiting out RESUME_MS.
     const jumped = active < prevActive.current || active > prevActive.current + 1;
@@ -254,23 +280,29 @@ function SyncedLyrics({
     if (followingRef.current) scrollToActive(active, false);
   }, [active, scrollToActive, setFollowing]);
 
-  useEffect(() => {
-    scrollToActive(activeIndex(lines, currentLyricTime(delayRef.current)), true);
-    return () => {
+  // Placed without motion on open, and again when the end padding is re-measured (it is a layout
+  // effect too, so its first measure lands after this view's first placement).
+  useLayoutEffect(() => {
+    if (followingRef.current) scrollToActive(activeIndex(lines, currentLyricTime(delayRef.current)), true);
+  }, [lines, pad, scrollToActive]);
+
+  useEffect(
+    () => () => {
       window.clearTimeout(resumeTimer.current);
-      anim.current?.stop();
-    };
-  }, [lines, scrollToActive]);
+      glideRef.current?.stop();
+    },
+    [],
+  );
 
   const onUserScroll = useCallback(() => {
-    anim.current?.stop();
+    releaseGlide();
     setFollowing(false);
     window.clearTimeout(resumeTimer.current);
     resumeTimer.current = window.setTimeout(() => {
       setFollowing(true);
       scrollToActive(activeIndex(lines, currentLyricTime(delayRef.current)), false);
     }, RESUME_MS);
-  }, [lines, scrollToActive, setFollowing]);
+  }, [lines, scrollToActive, setFollowing, releaseGlide]);
 
   const backToCurrent = () => {
     window.clearTimeout(resumeTimer.current);
@@ -307,7 +339,7 @@ function SyncedLyrics({
       <div
         ref={scroller}
         // A finger on the lyrics stops the follow animation, so nothing moves under a tap.
-        onPointerDown={() => anim.current?.stop()}
+        onPointerDown={releaseGlide}
         onWheel={onUserScroll}
         onTouchMove={onUserScroll}
         onKeyDown={(e) => {
@@ -319,6 +351,7 @@ function SyncedLyrics({
         role="list"
         aria-label="Lyrics"
       >
+        <div ref={content} className="relative">
         <div style={{ height: pad }} aria-hidden="true" />
         {lines.map((line, i) => (
           <LyricLineRow
@@ -334,6 +367,7 @@ function SyncedLyrics({
         ))}
         <SourceCredit source={source} synced />
         <div style={{ height: pad }} aria-hidden="true" />
+        </div>
       </div>
       <TimingControl delay={delay} onChange={setDelay} />
       <AnimatePresence>
