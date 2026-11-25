@@ -18,6 +18,7 @@ from .. import custom_albums
 from .. import external_cache
 from .. import overrides as ov
 from .. import lyrics as lyrics_mod
+from .. import lyrics_sync
 from .. import schemas as s
 from .. import soundcloud_service as sc
 from .. import spotify_catalog as spc
@@ -349,7 +350,9 @@ async def artist(browse_id: str, request: Request, prefetch: bool = False) -> s.
 @router.get("/artist/{browse_id}/youtube", response_model=list[s.Track])
 async def artist_youtube(browse_id: str) -> list[s.Track]:
     """The artist page's "From YouTube" shelf, kept out of the page: its search takes ~1 s."""
-    return await ov.apply_overrides(await _youtube_results(browse_id))
+    found = await _youtube_results(browse_id)
+    lyrics_sync.enqueue(found)  # their "Synced" tags fill in over time
+    return await ov.apply_overrides(found)
 
 
 _youtube_jobs: dict[str, asyncio.Task[list[s.Track]]] = {}
@@ -408,7 +411,9 @@ async def _with_custom_albums(page: s.ArtistPage) -> s.ArtistPage:
 
 @router.get("/artist/{browse_id}/unreleased", response_model=s.UnreleasedResults)
 async def artist_unreleased(browse_id: str) -> s.UnreleasedResults:
-    return await _with_linked(browse_id, await _unreleased_results(browse_id))
+    found = await _unreleased_results(browse_id)
+    lyrics_sync.enqueue(found.tracks)  # their "Synced" tags fill in over time
+    return await _with_linked(browse_id, found)
 
 
 async def _unreleased_results(browse_id: str) -> s.UnreleasedResults:
@@ -569,13 +574,23 @@ async def lyrics(
     artist: str | None = None,
     duration: Annotated[float | None, Query(ge=0, le=86400, allow_inf_nan=False)] = None,
 ) -> s.Lyrics:
-    key = f"{videoId}|{title}|{artist}"
+    # The length is in the key: whether synced lines fit (`lyrics.synced_fits`) depends on it.
+    key = f"{videoId}|{title}|{artist}|{round(duration) if duration else ''}"
     cached = lyrics_cache.get(key)
     if cached is None:
-        found, complete = await lyrics_mod.lookup_lyrics(request.app.state.http, videoId, title, artist, duration)
+        found, complete, timing = await lyrics_mod.lookup_lyrics(request.app.state.http, videoId, title, artist, duration)
         cached = found or False
         # Plain text after a provider timed out may have a synced version next time: retry sooner.
         lyrics_cache.set(key, cached, None if found and (found.synced or complete) else LYRICS_MISS_TTL)
+        if videoId and (complete or timing):  # the row's "Synced" tag (`lyrics_sync`)
+            await lyrics_sync.record(videoId, timing)
     if cached is False:
         raise not_found("lyrics")
     return cached  # type: ignore[return-value]
+
+
+@router.post("/lyrics/synced", response_model=s.SyncedLyricsIds)
+async def lyrics_synced(body: s.SyncedLyricsQuery) -> s.SyncedLyricsIds:
+    """Of these tracks, the ones known to have synced lyrics that line up (stored lookups only:
+    never calls a lyrics provider; a track not looked up yet is left out)."""
+    return s.SyncedLyricsIds(ids=await lyrics_sync.synced_ids([(t.video_id, t.duration) for t in body.tracks]))

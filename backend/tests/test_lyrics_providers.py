@@ -49,7 +49,7 @@ def client(handler):
 
 
 def matcher(duration=200.0):
-    return L._matcher("Blinding Lights", "The Weeknd", duration)
+    return L._Matcher("Blinding Lights", "The Weeknd", duration)
 
 
 def lrcmux_handler(body, status=200, seen=None):
@@ -126,7 +126,7 @@ def test_netease_misses():
     assert run(go(netease_handler(search=NETEASE_BLOCKED))) is None
     assert run(go(netease_handler(lyric={"nolyric": True, "code": 200}))) is None
     assert run(go(netease_handler(lyric={"lrc": {"lyric": "[00:00.00]纯音乐，请欣赏"}}))) is None
-    assert run(go(netease_handler(), L._matcher("Blinding Lights", "Other Artist", None))) is None
+    assert run(go(netease_handler(), L._Matcher("Blinding Lights", "Other Artist", None))) is None
 
 
 def test_netease_plain_lyric_without_timestamps():
@@ -137,8 +137,12 @@ def test_netease_plain_lyric_without_timestamps():
 SYNCED = [s.LyricLine(t=1.0, text="a")]
 
 
-def lyr(source, synced=False):
-    return s.Lyrics(synced=SYNCED if synced else None, plain="a", source=source)
+def lyr(source, synced=False, length=200.0):
+    """A provider result; LRCLIB's synced lines are marked as timed to a `length` s record."""
+    found = s.Lyrics(synced=SYNCED if synced else None, plain="a", source=source)
+    if synced and source == "lrclib":
+        found._timing = L.timing(SYNCED, length)
+    return found
 
 
 def patch_sources(monkeypatch, yt_type=None, **behaviours):
@@ -154,6 +158,8 @@ def patch_sources(monkeypatch, yt_type=None, **behaviours):
             await asyncio.sleep(delay)
             if isinstance(result, Exception):
                 raise result
+            if len(args) == 4 and callable(args[3]):  # lrcmux / netease: their track is 200 s long
+                args[3]("Blinding Lights", "The Weeknd", 200.0)
             return result
 
         return fake
@@ -189,9 +195,15 @@ def lookup(video_id=YT_ID):
 
 
 def test_lrclib_synced_short_circuits(monkeypatch):
+    calls = patch_sources(monkeypatch, lrclib_search=(0, lyr("lrclib", synced=True)))
+    assert find().source == "lrclib"
+    assert not {"lrclib", "lrcmux", "netease", "genius"} & set(calls)
+
+
+def test_lrclib_exact_get_only_when_search_finds_nothing(monkeypatch):
     calls = patch_sources(monkeypatch, lrclib=(0, lyr("lrclib", synced=True)))
     assert find().source == "lrclib"
-    assert not {"lrclib_search", "lrcmux", "netease", "genius"} & set(calls)
+    assert calls.index("lrclib_search") < calls.index("lrclib")
 
 
 def test_plain_lrclib_keeps_looking_for_synced(monkeypatch):

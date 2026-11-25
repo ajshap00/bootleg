@@ -14,6 +14,7 @@ import { TrackMenu } from './TrackMenu';
 import { addToQueueWithUndo } from './trackMenuItems';
 import type { TrackMenuOptions } from './trackMenuItems';
 import { LabelChip } from '../../ui/LabelChip';
+import { SyncedLyricsChip } from '../lyrics/SyncedLyricsChip';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { DownloadedMark } from '../downloads/DownloadedMark';
 import { Pressable } from '../../ui/Pressable';
@@ -141,6 +142,7 @@ function TrackRowImpl({
                   {shownLabels.slice(0, 2).map((l) => (
                     <LabelChip key={l} label={l} />
                   ))}
+                  <SyncedLyricsChip track={track} />
                   <DownloadedMark track={track} />
                   <ExplicitBadge explicit={track.explicit} />
                   <span className="truncate text-caption text-fg-2">{track.artist}</span>

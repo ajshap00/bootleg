@@ -9,6 +9,7 @@ import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { Icon } from '../../ui/Icons';
 import { LabelChip } from '../../ui/LabelChip';
+import { SyncedLyricsChip } from '../lyrics/SyncedLyricsChip';
 import { Pressable } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
 import { pageScroller } from '../../layout/pageScroll';
@@ -134,6 +135,7 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
             {labels.slice(0, 2).map((l) => (
               <LabelChip key={l} label={l} />
             ))}
+            <SyncedLyricsChip track={track} />
             <DownloadedMark track={track} />
             <ExplicitBadge explicit={track.explicit} />
             <span className="truncate text-caption text-fg-2">{track.artist}</span>

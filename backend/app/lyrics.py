@@ -6,7 +6,6 @@ import re
 import time
 from typing import Any, NamedTuple
 import unicodedata
-from collections.abc import Callable
 from contextvars import ContextVar
 from html.parser import HTMLParser
 
@@ -23,7 +22,10 @@ LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
 GENIUS_SEARCH_URL = "https://genius.com/api/search/multi"
 AZ_URL = "https://www.azlyrics.com/lyrics/{artist}/{title}.html"
 AZ_BACKOFF_SECONDS = 6 * 3600
-DURATION_TOLERANCE = 3.0
+DURATION_TOLERANCE = 3.0  # a provider's track this close in length is the same song (its words, at least)
+# Timed lines are shown only when the cut they were timed to is this close to what plays. True
+# matches sit within about 1 s; at 3 s a 313 s record against a 316 s upload ran ~1 s off.
+SYNC_TOLERANCE = 2.0
 PROVIDER_TIMEOUT = 6.0  # per extra provider
 SYNCED_BUDGET = 8.0  # total wait for a synced version once LRCLIB has none
 # A synced hit this close to our length is as good as any: taken without waiting for later providers.
@@ -36,6 +38,53 @@ YT_GRACE = 2.0
 _YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YT_ATV = "MUSIC_VIDEO_TYPE_ATV"
 _az_blocked_until = 0.0
+
+
+class Timing(NamedTuple):
+    """What a result's timed lines were timed to: the evidence `synced_fits` judges."""
+
+    exact: bool  # YT Music's lines for this very audio track (ATV)
+    duration: float | None  # length of the cut the lines were timed to, when the source says
+    last: float  # time of the last line
+    trusted: bool = True  # False: LRCLIB files the same timing more often under another length
+
+
+def timing(lines: list[s.LyricLine], duration: float | None, exact: bool = False, trusted: bool = True) -> Timing:
+    return Timing(exact, duration if duration and duration > 0 else None, max((l.t for l in lines), default=0.0), trusted)
+
+
+def synced_fits(found: Timing | None, duration: float | None) -> bool:
+    """Whether timed lines line up with audio `duration` seconds long. The one rule for showing
+    synced lyrics and for the "synced" tag on track rows: many versions of a song exist (other
+    cuts, music videos with intros, sped up, live), and lines timed to another one scroll wrong,
+    which is worse than plain text. So lines are trusted only when timed to this exact audio (YT
+    Music, audio track) or to a cut within SYNC_TOLERANCE of it, never when either length is unknown,
+    and never when the last line falls after the end."""
+    if found is None or (duration and found.last >= duration):
+        return False
+    if found.exact:
+        return True
+    if not (duration and found.duration and found.trusted):
+        return False
+    return abs(found.duration - duration) <= SYNC_TOLERANCE and found.last < found.duration
+
+
+def timing_of(found: s.Lyrics | None) -> Timing | None:
+    return found._timing if found and found.synced else None
+
+
+def _timed(found: s.Lyrics | None, t: Timing | None) -> s.Lyrics | None:
+    if found and found.synced:
+        found._timing = t
+    return found
+
+
+def plain_only(found: s.Lyrics | None) -> s.Lyrics | None:
+    """`found` without its timed lines (their words kept as plain text when it has none)."""
+    if not found or not found.synced:
+        return found
+    plain = found.plain or "\n".join(l.text for l in found.synced)
+    return s.Lyrics(plain=plain, source=found.source) if plain.strip() else None
 
 
 async def from_lrclib(
@@ -57,12 +106,14 @@ async def from_lrclib(
     return _lrclib_result(data)
 
 
-def _lrclib_result(data: dict) -> s.Lyrics | None:
+def _lrclib_result(data: dict, trusted: bool = True) -> s.Lyrics | None:
     synced = parse_lrc(data.get("syncedLyrics") or "") or None
     plain = data.get("plainLyrics") or None
     if not synced and not plain:
         return None
-    return s.Lyrics(synced=synced, plain=plain, source="lrclib")
+    d = data.get("duration")
+    length = float(d) if isinstance(d, (int, float)) else None
+    return _timed(s.Lyrics(synced=synced, plain=plain, source="lrclib"), timing(synced or [], length, trusted=trusted))
 
 
 _FEAT_RE = re.compile(r"[\(\[]\s*(?:feat|ft|featuring|prod|produced)\b[^\)\]]*[\)\]]", re.IGNORECASE)
@@ -164,17 +215,38 @@ def _artist_matches(ours: str, theirs: str) -> bool:
     return any(contains(a, b) or contains(b, a) for a in _artist_names(ours) for b in _artist_names(theirs))
 
 
-def _plain_only(data: dict) -> s.Lyrics | None:
-    """LRCLIB lyrics as plain text: synced lines timed for another cut would scroll wrong."""
-    plain = data.get("plainLyrics") or "\n".join(l.text for l in parse_lrc(data.get("syncedLyrics") or ""))
-    return s.Lyrics(plain=plain, source="lrclib") if plain.strip() else None
+def _trusted_lengths(results: list[dict]) -> list[bool]:
+    """Per LRCLIB record: False when the same timed lines (all their timestamps) are filed more
+    often under another length. Uploaders copy one timing onto records of other cuts (one Monster
+    timing sits under 200, 205, 219, 227 and 231 s; a 169 s Devil In A New Dress record ends at
+    325 s), so a record's length proves nothing on its own. The length most copies agree on (within
+    SYNC_TOLERANCE) must hold a strict majority of the copies; a record shorter than its own last
+    line cannot be the cut the lines were timed to, so it is untrusted and has no vote."""
+    prints = [
+        tuple(round(l.t, 2) for l in parse_lrc(r.get("syncedLyrics") or "")) if isinstance(r, dict) else ()
+        for r in results
+    ]
+    lengths = [r.get("duration") if isinstance(r, dict) and isinstance(r.get("duration"), (int, float)) else None for r in results]
+    by_print: dict[tuple, list[float]] = {}
+    for fp, d in zip(prints, lengths):
+        if fp and d is not None and d > fp[-1]:
+            by_print.setdefault(fp, []).append(d)
+
+    out = []
+    for fp, d in zip(prints, lengths):
+        if not fp or d is None:
+            out.append(True)  # no timing to judge, or no length (`synced_fits` refuses that anyway)
+            continue
+        ds = by_print.get(fp, [])
+        out.append(d > fp[-1] and 2 * sum(abs(d - o) <= SYNC_TOLERANCE for o in ds) > len(ds))
+    return out
 
 
 async def from_lrclib_search(
     client: httpx.AsyncClient, title: str, artist: str, duration: float | None, relaxed: bool = False
 ) -> s.Lyrics | None:
-    """Best LRCLIB search hit for title + artist. A hit whose length is off by more than
-    DURATION_TOLERANCE (another cut, an alt intro) still gives its words, as plain lyrics."""
+    """Best LRCLIB search hit for title + artist. A hit whose timing does not fit our length
+    (`synced_fits`: another cut, an alt intro) still gives its words, as plain lyrics."""
     clean = lyric_title(title)
     params = {"track_name": clean, "artist_name": artist}
     if relaxed:  # LRCLIB finds nothing for "Highs & Lows" but plenty for "Highs and Lows"
@@ -190,21 +262,21 @@ async def from_lrclib_search(
         return None
     want = _norm(clean)
     candidates = []
-    for r in results:
+    for r, trusted in zip(results, _trusted_lengths(results)):
         if not isinstance(r, dict) or not _title_matches(r.get("trackName") or "", want, relaxed):
             continue
         if not _artist_matches(artist, r.get("artistName") or ""):
             continue
-        if not (r.get("syncedLyrics") or r.get("plainLyrics")):
+        found = _lrclib_result(r, trusted)
+        if not found:
             continue
         d = r.get("duration")
         gap = abs(d - duration) if duration and isinstance(d, (int, float)) else 0.0
-        candidates.append((gap > DURATION_TOLERANCE, not r.get("syncedLyrics"), _norm_title(r.get("trackName") or "") != want, gap, r))
-    candidates.sort(key=lambda c: c[:4])
-    for off_length, *_, r in candidates:
-        found = _plain_only(r) if off_length else _lrclib_result(r)
-        if found:
-            return found
+        fits = synced_fits(timing_of(found), duration)
+        candidates.append((not fits, gap > DURATION_TOLERANCE, not found.synced, _norm_title(r.get("trackName") or "") != want, gap, found))
+    candidates.sort(key=lambda c: c[:5])
+    for misfit, *_, found in candidates:
+        return plain_only(found) if misfit else found
     return None
 
 
@@ -411,31 +483,28 @@ async def from_ytmusic(video_id: str) -> tuple[s.Lyrics | None, str | None]:
 
 
 class _YtMusic:
-    """YT Music as a ranked source. Its timed lyrics exist only for audio tracks (ATV), and are timed
-    to that exact audio, so an ATV hit has gap 0: nothing fits what plays better."""
+    """YT Music as a ranked source. Its timed lyrics are timed to the song's audio track (ATV), so
+    they are exact for an ATV id and unproven for anything else (a music video's intro shifts them)."""
 
     def __init__(self, video_id: str) -> None:
         self.video_id = video_id
-        self.gap: float | None = None
 
     async def fetch(self) -> s.Lyrics | None:
         found, video_type = await from_ytmusic(self.video_id)
-        if found and found.synced and video_type == YT_ATV:
-            self.gap = 0.0
-        return found
+        return _timed(found, timing(found.synced, None, exact=video_type == YT_ATV) if found and found.synced else None)
 
 
 class _Matcher:
     """Accept a provider's track only if title, an artist and (when both known) duration agree.
-    Remembers the duration gap of the last track it accepted (None when either length is unknown),
-    so synced results from several providers can be ranked by how well their cut fits ours."""
+    Remembers the length of the last track it accepted (None when unknown), the cut its lines were
+    timed to."""
 
     def __init__(self, title: str, artist: str, duration: float | None, relaxed: bool = False) -> None:
         self.want = _norm_title(title)
         self.artist = artist
         self.duration = duration
         self.relaxed = relaxed
-        self.gap: float | None = None
+        self.their_duration: float | None = None
 
     def __call__(self, their_title: str, their_artist: str, their_duration: float | None) -> bool:
         if not _title_matches(their_title, self.want, self.relaxed) or not _artist_matches(self.artist, their_artist):
@@ -443,18 +512,22 @@ class _Matcher:
         gap = abs(their_duration - self.duration) if self.duration and their_duration else None
         if gap is not None and gap > DURATION_TOLERANCE:
             return False
-        self.gap = gap
+        self.their_duration = their_duration
         return True
 
 
-def _matcher(title: str, artist: str, duration: float | None, relaxed: bool = False) -> _Matcher:
-    return _Matcher(title, artist, duration, relaxed)
+async def _matched(provider: Any, client: httpx.AsyncClient, title: str, artist: str, matches: _Matcher) -> s.Lyrics | None:
+    """`provider.fetch`, its timed lines marked with the length of the track `matches` accepted."""
+    found = await provider.fetch(client, title, artist, matches)
+    return _timed(found, timing(found.synced, matches.their_duration) if found and found.synced else None)
 
 
 class _Run:
-    """Per-lookup flag: some provider timed out or failed, so a miss may not be a real miss."""
+    """Per-lookup flags: some provider timed out or failed, so a miss may not be a real miss; and
+    whether only synced lyrics are wanted (no plain-text-only fallbacks)."""
 
     incomplete = False
+    synced_only = False
 
 
 _run: ContextVar[_Run | None] = ContextVar("lyrics_run", default=None)
@@ -475,38 +548,38 @@ async def _guarded(coro) -> s.Lyrics | None:
 
 
 async def _best_synced(
-    sources: list[tuple[Any, Callable[[], float | None]]], budget: float, ranked: bool = True
+    sources: list[Any], budget: float, duration: float | None
 ) -> tuple[s.Lyrics | None, s.Lyrics | None]:
     """Run providers concurrently; return (best synced, first plain by list order).
 
-    `sources` pairs each provider call (or an already running task) with a getter for the duration gap of the track it matched.
-    Best synced = smallest gap, since a cut closer to ours has timestamps closer to what plays;
-    an unknown gap counts as DURATION_TOLERANCE (the worst any provider accepts). Ties go to list
-    order, not arrival. The first synced hit within EXACT_ENOUGH, in list order, is returned
-    without waiting for the rest; with `ranked` off (our length unknown) that is any first hit.
-    Anything still running when `budget` seconds pass is a miss.
+    `sources` are provider calls (or already running tasks). Only timed lines that fit our length
+    (`synced_fits`) count as synced; the rest give their words, as plain. Best synced = smallest
+    gap between the cut they were timed to and ours (exact: 0), since a closer cut has timestamps
+    closer to what plays. Ties go to list order, not arrival. The first synced hit within
+    EXACT_ENOUGH, in list order, is returned without waiting for the rest. Anything still running
+    when `budget` seconds pass is a miss.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget
-    tasks = [c if isinstance(c, asyncio.Task) else asyncio.create_task(_guarded(c)) for c, _ in sources]
+    tasks = [c if isinstance(c, asyncio.Task) else asyncio.create_task(_guarded(c)) for c in sources]
     plain: s.Lyrics | None = None
     best: tuple[float, s.Lyrics] | None = None
     try:
-        for task, (_, gap_of) in zip(tasks, sources):
+        for task in tasks:
             if not task.done():
                 await asyncio.wait([task], timeout=max(0.0, deadline - loop.time()))
             if not task.done():
                 _mark_incomplete()
             found = task.result() if task.done() else None
-            if found and found.synced:
-                gap = gap_of()
-                gap = (DURATION_TOLERANCE if ranked else 0.0) if gap is None else gap
+            t = timing_of(found)
+            if found and t and synced_fits(t, duration):
+                gap = 0.0 if t.exact or not (duration and t.duration) else abs(t.duration - duration)
                 if best is None or gap < best[0]:
                     best = (gap, found)
                 if best[0] <= EXACT_ENOUGH:
                     break
             elif found and plain is None:
-                plain = found
+                plain = plain_only(found)
         return (best[1] if best else None), plain
     finally:
         for task in tasks:
@@ -518,6 +591,8 @@ class LyricsLookup(NamedTuple):
     # False when a provider timed out or failed: a miss or a plain-only result may only be
     # temporary, so cache it briefly, not for the normal TTL.
     complete: bool
+    # What `lyrics.synced` was timed to (None without synced lines), for `synced_fits` later.
+    timing: Timing | None = None
 
 
 async def lookup_lyrics(
@@ -526,14 +601,23 @@ async def lookup_lyrics(
     title: str | None,
     artist: str | None,
     duration: float | None,
+    synced_only: bool = False,
 ) -> LyricsLookup:
     run = _Run()
+    run.synced_only = synced_only
     token = _run.set(run)
     try:
         found = await find_lyrics(client, video_id, title, artist, duration)
     finally:
         _run.reset(token)
-    return LyricsLookup(found, not run.incomplete)
+    # A mixtape segment's bounds come from chapter marks, a few seconds either way: never synced.
+    if found and found.synced and (_is_segment(video_id) or not synced_fits(timing_of(found), duration)):
+        found = plain_only(found)
+    return LyricsLookup(found, not run.incomplete, timing_of(found))
+
+
+def _is_segment(video_id: str | None) -> bool:
+    return bool(video_id and "@" in video_id)
 
 
 async def find_lyrics(
@@ -551,14 +635,16 @@ async def find_lyrics(
     if _NO_RELAX_RE.search(title):
         return None
     # A title with nothing to strip still gets the relaxed pass: it tolerates "Buildings" vs "Building".
-    base = base_title(title) or lyric_title(title)
+    stripped = base_title(title)
+    base = stripped or lyric_title(title)
     credits = title_credits(title)
     # Relaxed queries use the first-named artist; a second pass leads with the title's credits
     # (an uploader as `artist`, the real artists in "Song (Jay-Z & Kanye West)").
     for artists in [f"{artist}, {credits}", f"{credits}, {artist}"] if credits else [artist]:
         found = await _lookup(client, None, base, artists, duration, relaxed=True)
         if found:
-            return found
+            # The title names another version ("Song (Alt Intro)"): the base song's words fit, its timing may not.
+            return plain_only(found) if stripped else found
     return None
 
 
@@ -570,7 +656,8 @@ async def _exact_yt(yt: _YtMusic | None, task: asyncio.Task | None, started: flo
     if not task.done():
         await asyncio.wait([task], timeout=max(0.0, started + YT_GRACE - loop.time()))
     found = task.result() if task.done() else None
-    return found if found and found.synced and yt.gap == 0.0 else None
+    t = timing_of(found)
+    return found if t and t.exact else None
 
 
 async def _lookup(
@@ -582,33 +669,35 @@ async def _lookup(
     relaxed: bool = False,
 ) -> s.Lyrics | None:
     plain: s.Lyrics | None = None
-    yt = _YtMusic(video_id) if video_id and _YT_ID_RE.match(video_id) else None
+    run = _run.get()
+    # The warm-up (synced_only) spares YouTube: its shelves are fan uploads, whose YT Music timing
+    # is never exact, and an audio track gets its exact timing when it plays.
+    yt = _YtMusic(video_id) if video_id and _YT_ID_RE.match(video_id) and not (run and run.synced_only) else None
     # Started now, alongside LRCLIB, so an exact (ATV) YT Music hit can win without a later round trip.
     yt_task = asyncio.create_task(_guarded(yt.fetch())) if yt else None
     started = asyncio.get_running_loop().time()
     try:
         if title and artist:
-            # LRCLIB's exact get would only repeat the strict pass, so the relaxed pass searches.
-            lookups = [lambda: from_lrclib_search(client, title, artist, duration, relaxed=True)] if relaxed else [
-                lambda: from_lrclib(client, title, artist, duration),
-                lambda: from_lrclib_search(client, title, artist, duration),
-            ]
-            for lookup in lookups:
-                found = await _guarded(lookup())
-                if found and found.synced:
-                    return await _exact_yt(yt, yt_task, started) or found
-                plain = plain or found
+            # Search first: it sees every record of the song, so it can tell a timing copied onto
+            # another cut's record (`_trusted_lengths`). The exact get, which cannot, runs only when
+            # search finds nothing; the relaxed pass never runs it (it would repeat the strict pass).
+            found = await _guarded(from_lrclib_search(client, title, artist, duration, relaxed=relaxed))
+            if not found and not relaxed:
+                found = await _guarded(from_lrclib(client, title, artist, duration))
+            if found and synced_fits(timing_of(found), duration):
+                return await _exact_yt(yt, yt_task, started) or found
+            plain = plain_only(found)
 
-        sources: list[tuple[Any, Callable[[], float | None]]] = []
+        sources: list[Any] = []
         if yt and yt_task:  # first: an exact hit ranks best, and wins ties by list order
-            sources.append((yt_task, lambda: yt.gap))
+            sources.append(yt_task)
         if title and artist:
             clean, primary = lyric_title(title), _primary_artist_raw(artist)
             for provider in (lrcmux, netease):
-                matches = _matcher(title, artist, duration, relaxed)  # one each: it records the gap it accepted
-                sources.append((provider.fetch(client, clean, primary, matches), lambda m=matches: m.gap))
+                matches = _Matcher(title, artist, duration, relaxed)  # one each: it records the length it accepted
+                sources.append(_matched(provider, client, clean, primary, matches))
         if sources:
-            synced, later_plain = await _best_synced(sources, SYNCED_BUDGET, ranked=bool(duration))
+            synced, later_plain = await _best_synced(sources, SYNCED_BUDGET, duration)
             if synced:
                 return synced
             plain = plain or later_plain
@@ -618,7 +707,7 @@ async def _lookup(
     if plain:
         return plain
 
-    if title and artist:
+    if title and artist and not (run and run.synced_only):
         found = await _guarded(from_genius(client, title, artist, relaxed))
         if found:
             return found

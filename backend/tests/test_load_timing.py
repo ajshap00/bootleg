@@ -170,7 +170,7 @@ def test_plain_lyrics_after_a_provider_timeout_are_cached_briefly(login, client,
 
         monkeypatch.setattr(catalog.lyrics_mod, "lookup_lyrics", lookup)
         assert client.get("/api/lyrics", params={"title": "Song", "artist": artist}).status_code == 200
-        exp, _ = catalog.lyrics_cache._items[f"None|Song|{artist}"]
+        exp, _ = catalog.lyrics_cache._items[f"None|Song|{artist}|"]
         assert (exp - time.monotonic() > catalog.LYRICS_MISS_TTL) is full, artist
 
 

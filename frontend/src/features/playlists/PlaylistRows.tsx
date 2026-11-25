@@ -12,6 +12,7 @@ import { DownloadedMark } from '../downloads/DownloadedMark';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { Icon } from '../../ui/Icons';
 import { LabelChip } from '../../ui/LabelChip';
+import { SyncedLyricsChip } from '../lyrics/SyncedLyricsChip';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { VirtualList } from '../../ui/VirtualList';
@@ -34,6 +35,7 @@ function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
         {track.labels.slice(0, 2).map((l) => (
           <LabelChip key={l} label={l} />
         ))}
+        <SyncedLyricsChip track={track} />
         <DownloadedMark track={track} />
         <ExplicitBadge explicit={track.explicit} />
         <span className="truncate text-caption text-fg-2">{track.artist}</span>

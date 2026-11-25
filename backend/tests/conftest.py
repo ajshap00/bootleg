@@ -165,6 +165,11 @@ def _no_background_prewarms(monkeypatch):
     monkeypatch.setattr(catalog, "PREWARM_YOUTUBE", False)
     monkeypatch.setattr(catalog, "PERSIST_ARTIST_PAGES", False)  # tests that store pages turn it on
     monkeypatch.setattr(imports, "PREPARE_ON_RESOLVE", False)
+    from app import lyrics_sync
+
+    monkeypatch.setattr(lyrics_sync, "WARM", False)
+    lyrics_sync._queue.clear()
+    lyrics_sync._queued.clear()
     catalog.track_cache.clear()
     catalog.related_cache.clear()
     unofficial._mb_failed.clear()

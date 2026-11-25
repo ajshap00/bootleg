@@ -23,17 +23,17 @@ const tone: Record<Label, string> = {
   leak: 'bg-amber-400/15 text-amber-300 ring-amber-300/30',
 };
 
+/** Shared chip shape (also the "Synced" lyrics tag). */
+// Inset hairline ring: reads as a glass edge without any blur (chips repeat in lists).
+export const CHIP_CLASS =
+  'inline-flex h-[18px] shrink-0 items-center rounded-xs px-1.5 text-micro font-semibold uppercase ring-1 ring-inset';
+
 export function LabelChip({ label, className }: { label: Label; className?: string }) {
   // Official is the norm; chips exist to call out unofficial material only.
   if (label === 'official') return null;
   return (
     <span
-      className={cn(
-        // Inset hairline ring: reads as a glass edge without any blur (chips repeat in lists).
-        'inline-flex h-[18px] shrink-0 items-center rounded-xs px-1.5 text-micro font-semibold uppercase ring-1 ring-inset',
-        tone[label],
-        className,
-      )}
+      className={cn(CHIP_CLASS, tone[label], className)}
     >
       {text[label]}
     </span>

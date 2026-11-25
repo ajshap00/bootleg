@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import artist_warm, attribution, auth, explicit_backfill, genres, overrides, spotify_enrich, spotify_history, stream, unofficial_warm
+from . import artist_warm, attribution, auth, explicit_backfill, genres, lyrics_sync, overrides, spotify_enrich, spotify_history, stream, unofficial_warm
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
@@ -126,6 +126,8 @@ async def lifespan(app: FastAPI):
     unofficial_warmup = asyncio.create_task(unofficial_warm.run_forever(app.state.http))
     # The stored artist pages of the same artists, so they open at once; daily, paced.
     artist_warmup = asyncio.create_task(artist_warm.run_forever())
+    # Lyrics lookups for the unreleased / From YouTube shelves users open, for their "Synced" tags; paced.
+    lyrics_warmup = asyncio.create_task(lyrics_sync.run_forever(app.state.http))
     try:
         yield
     finally:
@@ -134,6 +136,7 @@ async def lifespan(app: FastAPI):
         reaper.cancel()
         unofficial_warmup.cancel()
         artist_warmup.cancel()
+        lyrics_warmup.cancel()
         spotify_history.cancel_credits()
         spotify_enrich.cancel_enrich()
         genres.cancel()

@@ -1,10 +1,10 @@
 """Wire models. JSON is camelCase and mirrors frontend/src/api/types.ts exactly."""
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_serializer
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, model_serializer
 from pydantic.alias_generators import to_camel
 
 # spotify (imported history or catalog tracks) and itunes (Apple catalog tracks) are not playable:
@@ -184,6 +184,21 @@ class Lyrics(Camel):
     synced: list[LyricLine] | None = None
     plain: str | None = None
     source: Literal["lrclib", "lrcmux", "netease", "ytmusic", "genius", "azlyrics"]
+    # What `synced` was timed to (`lyrics.Timing`), for `lyrics.synced_fits`; never sent.
+    _timing: Any = PrivateAttr(default=None)
+
+
+class SyncedLyricsTrack(Camel):
+    video_id: Id  # the id lyrics are looked up by (a segment's own id)
+    duration: float = Field(ge=0, le=86400)
+
+
+class SyncedLyricsQuery(Camel):
+    tracks: list[SyncedLyricsTrack] = Field(max_length=500)
+
+
+class SyncedLyricsIds(Camel):
+    ids: list[str] = []
 
 
 class Credit(Camel):
