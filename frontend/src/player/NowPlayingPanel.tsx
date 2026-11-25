@@ -65,8 +65,8 @@ function NowPlayingBody({ track }: { track: Track }) {
           <ContextMenuTrigger label={`More options for ${track.title}`} />
         </div>
       </TrackMenu>
-      <NextUpCard />
       <NowPlayingCards track={track} onOpenLyrics={() => useUiStore.getState().openRightPanel('lyrics')} />
+      <NextUpCard />
     </div>
   );
 }

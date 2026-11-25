@@ -16,18 +16,21 @@ import { useModalLayer } from '../ui/useModalLayer';
 import { useSheetSlide, useTouchDismiss } from '../ui/useSheetSlide';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
+import { lyricsParams } from '../features/lyrics/params';
 import { pickerStore } from '../features/playlists/pickerStore';
+import type { Track } from '../api/types';
 import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
 import { NextButton, PlayPauseButton, PlayerToggle, PrevButton, RepeatButton, ShuffleButton } from './Controls';
 import { useNowPlayingUi } from './nowPlayingStore';
-import { NowPlayingCards } from './NowPlayingCards';
+import { CurrentLyricLine, NowPlayingCards, useSyncedLines } from './NowPlayingCards';
+import { useIsDesktop } from '../layout/useMediaQuery';
 import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
 import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
 import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
-import { useDisplayPlaying, useDisplayTrack } from './connect';
+import { useDisplayTrack } from './connect';
 import { useSkipCarousel } from './skipCarousel';
 import { ConnectStatus, DevicesButton } from './ConnectUi';
 
@@ -66,7 +69,6 @@ export function NowPlaying() {
 function Overlay() {
   const setOpen = useNowPlayingUi((s) => s.setOpen);
   const track = useDisplayTrack();
-  const playing = useDisplayPlaying();
   const reduce = useIsReducedMotion();
   const controls = useDragControls();
   // The finger drives this value (drag, art touch); releases, the entrance and the close slide run as
@@ -189,14 +191,14 @@ function Overlay() {
             key="art"
             ref={setArtEl}
             // Full-bleed: the carousel's neighbours enter at the screen edge.
-            className="-mx-6 flex min-h-0 flex-1 items-center justify-center py-4"
+            className="-mx-6 flex min-h-0 flex-1 flex-col items-center justify-center gap-3 py-4"
             data-np-drag=""
             onPointerDown={startMouseDrag}
             initial={{ opacity: 0, scale: reduce ? 1 : 0.94 }}
             animate={{ opacity: 1, scale: 1, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ opacity: 0, scale: reduce ? 1 : 0.96, transition: fadeFast }}
           >
-            <ArtCarousel playing={playing} reduce={reduce} />
+            <ArtWithLyricLine track={track} reduce={reduce} onOpenLyrics={openLyrics} />
           </motion.div>
         ) : (
           <motion.div
@@ -324,7 +326,19 @@ function Overlay() {
   );
 }
 
-const PAUSE_SCALE = 'scale(0.86)';
+/** The cover and, on mobile for songs with synced lyrics, the line being sung under it. */
+function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduce: boolean; onOpenLyrics: () => void }) {
+  const desktop = useIsDesktop();
+  const synced = useSyncedLines(track);
+  const videoId = lyricsParams(track)?.videoId;
+  const lines = !desktop && videoId ? synced : null;
+  return (
+    <>
+      <ArtCarousel reduce={reduce} compact={!!lines} />
+      {lines && videoId && <CurrentLyricLine key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
+    </>
+  );
+}
 
 /**
  * The artwork between its neighbours (skip carousel): a natively scrolling, snapping strip, so the
@@ -334,7 +348,7 @@ const PAUSE_SCALE = 'scale(0.86)';
  * eagerly, so the next and previous covers are ready before a swipe shows them. The strip reaches
  * past the art so the drop shadow is not clipped.
  */
-function ArtCarousel({ playing, reduce }: { playing: boolean; reduce: boolean }) {
+function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean }) {
   const { slots, scroller } = useSkipCarousel(reduce);
   return (
     <div
@@ -348,15 +362,15 @@ function ArtCarousel({ playing, reduce }: { playing: boolean; reduce: boolean })
             aria-hidden={s.pos !== 0 || undefined}
             className="flex w-full shrink-0 snap-start snap-always justify-center px-6"
           >
-            <div className="aspect-square w-[min(100%,calc(100dvh-24rem),26rem)] lg:w-[min(100%,calc(100dvh-22rem),34rem)]">
-              <div
-                className="size-full rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)] transition-transform"
-                style={{
-                  transform: playing ? 'none' : PAUSE_SCALE,
-                  transitionDuration: `${(reduce ? durations.fast : 0.42) * 1000}ms`,
-                  transitionTimingFunction: ENTER_EASE,
-                }}
-              >
+            <div
+              className={cn(
+                'aspect-square transition-[width] duration-300 ease-[var(--ease-out)]',
+                // Room for the lyric line under the cover when the song has synced lyrics.
+                compact ? 'w-[min(100%,calc(100dvh-27.5rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
+                'lg:w-[min(100%,calc(100dvh-22rem),34rem)]',
+              )}
+            >
+              <div className="size-full rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)]">
                 <Artwork src={s.track.artworkUrl} shape="lg" className="size-full" priority />
               </div>
             </div>

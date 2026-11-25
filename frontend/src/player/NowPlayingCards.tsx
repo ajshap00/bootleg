@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
@@ -66,6 +67,50 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
       {children}
       {footer}
     </section>
+  );
+}
+
+// ---- current line under the cover (mobile) ----
+
+/** The song's time-synced lines once loaded for this track (never the previous song's placeholder), else null. */
+export function useSyncedLines(track: Track): LyricLine[] | null {
+  const params = lyricsParams(track);
+  const q = useLyrics(params);
+  if (!params || !q.data || q.isPlaceholderData) return null;
+  const { synced } = q.data;
+  return synced && synced.some((l) => /[\p{L}\p{N}]/u.test(l.text)) ? synced : null;
+}
+
+/**
+ * The line being sung, one at a time, in a fixed two-line box (nothing reflows). Each new line
+ * rises in as the old one rises out; instrumental gaps show nothing.
+ */
+export function CurrentLyricLine({ trackKey, lines, onOpen }: { trackKey: string; lines: LyricLine[]; onOpen: () => void }) {
+  const [delay] = useLyricsDelay(trackKey);
+  const active = useActiveLine(lines, delay);
+  const line = (lines[active]?.text ?? '').trim();
+  const text = /[\p{L}\p{N}]/u.test(line) ? line : '';
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Show lyrics"
+      className="relative block h-11 w-full overflow-hidden px-8 text-center"
+    >
+      <AnimatePresence initial={false}>
+        {text && (
+          <motion.span
+            key={active}
+            className="absolute inset-x-8 top-0 line-clamp-2 text-sub font-bold text-fg"
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0, transition: { duration: 0.38, ease: [0.16, 1, 0.3, 1] } }}
+            exit={{ opacity: 0, y: -14, transition: { duration: 0.24, ease: [0.4, 0, 1, 1] } }}
+          >
+            {text}
+          </motion.span>
+        )}
+      </AnimatePresence>
+    </button>
   );
 }
 
