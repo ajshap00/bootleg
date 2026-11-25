@@ -508,9 +508,15 @@ function remoteCommand(action: ConnectRemoteAction, position?: number): void {
 
 /** Player controls: drive the remote device while passive, else the local player. */
 export const transport = {
+  /**
+   * Pause still drives the device that plays. Play while another device holds a paused session
+   * moves playback here (the device you pressed Play on), not back to the last device.
+   */
   toggle(): void {
-    if (isPassive()) remoteCommand(useConnect.getState().remote?.playing ? 'pause' : 'play');
-    else usePlayerStore.getState().toggle();
+    if (!isPassive()) usePlayerStore.getState().toggle();
+    else if (useConnect.getState().remote?.playing) remoteCommand('pause');
+    else if (isOffline()) remoteCommand('play');
+    else listenHere();
   },
   next(): void {
     if (isPassive()) remoteCommand('next');
