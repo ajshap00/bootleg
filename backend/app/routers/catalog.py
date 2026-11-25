@@ -108,7 +108,10 @@ async def search(q: str = Query("")) -> s.SearchResults:
         cached, degraded = await _search_spotify_first(q)
         search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
     _check_artists(cached.artists)
-    return await ov.apply_overrides(_without_empty_artists(cached))
+    out = await ov.apply_overrides(_without_empty_artists(cached))
+    top = [out.top.track] if out.top is not None and out.top.track is not None else []
+    lyrics_sync.enqueue([*top, *out.songs, *out.youtube], first=True)  # their "Synced" tags fill in soon
+    return out
 
 
 def _without_empty_artists(results: s.SearchResults) -> s.SearchResults:
@@ -198,7 +201,9 @@ async def search_youtube(q: str = Query("")) -> list[s.Track]:
     if cached is None:
         cached, degraded = await yt.search_youtube_only(q)
         youtube_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return await ov.apply_overrides(cached)
+    out = await ov.apply_overrides(cached)
+    lyrics_sync.enqueue(out, first=True)  # their "Synced" tags fill in soon
+    return out
 
 
 @router.get("/search/soundcloud", response_model=s.SoundCloudResults)
@@ -211,7 +216,9 @@ async def search_soundcloud(q: str = Query("")) -> s.SoundCloudResults:
         tracks, sets, degraded = await sc.search(q)
         cached = s.SoundCloudResults(tracks=tracks, sets=sets)
         soundcloud_search_cache.set(q.lower(), cached, DEGRADED_TTL if degraded else None)
-    return await ov.apply_overrides(cached)
+    out = await ov.apply_overrides(cached)
+    lyrics_sync.enqueue(out.tracks, first=True)  # their "Synced" tags fill in soon
+    return out
 
 
 @router.get("/search/suggest", response_model=list[str])
@@ -652,5 +659,5 @@ async def lyrics_synced(body: s.SyncedLyricsQuery) -> s.SyncedLyricsIds:
         lyrics_sync.Job(t.video_id, t.title, t.artist, t.duration)
         for t in body.tracks
         if t.title and t.artist and t.video_id not in ids
-    ])
+    ], first=True)
     return s.SyncedLyricsIds(ids=ids)

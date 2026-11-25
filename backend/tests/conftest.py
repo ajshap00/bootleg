@@ -176,8 +176,10 @@ def _no_background_prewarms(monkeypatch):
     from app import lyrics_sync
 
     monkeypatch.setattr(lyrics_sync, "WARM", False)
+    monkeypatch.setattr(lyrics_sync, "BACKFILL", False)
     lyrics_sync._queue.clear()
     lyrics_sync._queued.clear()
+    lyrics_sync._reset_scan()
     catalog.track_cache.clear()
     catalog.related_cache.clear()
     unofficial._mb_failed.clear()

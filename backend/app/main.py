@@ -126,7 +126,7 @@ async def lifespan(app: FastAPI):
     unofficial_warmup = asyncio.create_task(unofficial_warm.run_forever(app.state.http))
     # The stored artist pages of the same artists, so they open at once; daily, paced.
     artist_warmup = asyncio.create_task(artist_warm.run_forever())
-    # Lyrics lookups for the unreleased / From YouTube shelves users open, for their "Synced" tags; paced.
+    # Lyrics lookups for "Synced" tags: searched / shown rows first, then every song users know; paced.
     lyrics_warmup = asyncio.create_task(lyrics_sync.run_forever(app.state.http))
     try:
         yield

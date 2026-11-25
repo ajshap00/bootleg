@@ -5,11 +5,23 @@ found none that fit) per played id, in ExternalCache under STORE_KEY. Tags only 
 never a provider, and judge them with the same rule as the lyrics response (`lyrics.synced_fits`)
 against the row's length, so a tag and the lyrics view never disagree. No row = no tag.
 
-Rows fill in as tracks play, and from a background warm-up: an artist's unreleased and From
-YouTube shelves are queued when served, and any row asking for its tag that has no stored lookup
-yet is queued too (when the client sends its title and artist). `enqueue` queues tracks, and
-`run_forever` looks them up one at a time, PAUSE apart, at most MAX_PER_DAY a day, skipping Genius
-and AZLyrics (plain text only, no use for a tag).
+Rows fill in as tracks play, and from a paced background warm-up with two sources:
+
+- The front queue: what users are looking at. Search results (`/api/search`, `/search/youtube`,
+  `/search/soundcloud`) and rows asking for their tag with no stored lookup yet (when the client
+  sends title and artist) jump to its head (`enqueue(..., first=True)`); an artist's unreleased and
+  From YouTube shelves join its tail when served. At most MAX_QUEUE jobs, deduped by id (`_queued`).
+- The backfill, read only while the front queue is empty: every song any user knows. Each scan
+  (again after RESCAN) lists the distinct track ids of history (most played, then most recent,
+  first), then playlist entries and likes, and walks them PAGE at a time. Stored tracks give their
+  own lyrics id; an unresolved `spotify:` / `itunes:` placeholder is mapped to the YouTube track
+  its resolve would play, from stored data only (the catalog metadata caches, the import matcher's
+  cached answer and `imports.pick_match`); one never resolved is skipped (no Spotify or Apple
+  calls). Ids with a fresh stored row (`_fresh`) are skipped.
+
+`run_forever` looks jobs up one at a time, PAUSE apart (after a failure too), skipping Genius and
+AZLyrics (plain text only, no use for a tag). At most MAX_PER_DAY provider calls a day; the
+backfill stops FRONT_RESERVE short of that, so searches still get their tags the same day.
 """
 from __future__ import annotations
 
@@ -35,12 +47,22 @@ log = logging.getLogger("bootleg.lyrics_sync")
 STORE_KEY = "lyrics-timing:v1:"
 REFRESH = timedelta(days=30)  # a stored "none fit" is looked up again after this
 WARM = True  # tests turn the background lookups off
+BACKFILL = True  # tests turn the known-songs scan off
 MAX_QUEUE = 500
-MAX_PER_DAY = 300
-PAUSE = 8.0
+MAX_PER_DAY = 2000  # provider calls (a stored, fresh id costs none)
+FRONT_RESERVE = 500  # calls a day the backfill leaves to the front queue
+PAUSE = 4.0
+RESCAN = timedelta(days=1)  # the known-songs list is read again after this (new songs)
+IDLE = 3600.0  # nothing to do: look again (day rollover, rescan) after this long at most
+PAGE = 200  # known ids turned into jobs at a time
 _CHUNK = 500
 # Ids the lyrics route never looks up by: unresolved catalog placeholders (the client waits for the match).
 _RESOLVE_PREFIXES = ("spotify:", "itunes:")
+
+
+def _fresh(hit: tuple[lyrics.Timing | None, float] | None) -> bool:
+    """A stored row that needs no new lookup: a timing is permanent, "none fit" lasts REFRESH."""
+    return hit is not None and (hit[0] is not None or hit[1] < REFRESH.total_seconds())
 
 
 def lyrics_id(track: s.Track) -> str | None:
@@ -104,26 +126,156 @@ _queued: set[str] = set()
 _wake = asyncio.Event()
 
 
-def enqueue(tracks: list[s.Track]) -> None:
+def enqueue(tracks: list[s.Track], *, first: bool = False) -> None:
     """Queue tracks for a lyrics lookup (those already stored are skipped when their turn comes)."""
-    enqueue_jobs([Job(vid, t.title, t.artist, t.duration) for t in tracks if (vid := lyrics_id(t))])
+    enqueue_jobs([Job(vid, t.title, t.artist, t.duration) for t in tracks if (vid := lyrics_id(t))], first=first)
 
 
-def enqueue_jobs(jobs: list[Job]) -> None:
+def enqueue_jobs(jobs: list[Job], *, first: bool = False) -> None:
+    """Add to the front queue: its tail, or with `first` its head (in order; the tail makes room)."""
     if not WARM:
         return
-    for j in jobs:
-        if j.vid and j.vid not in _queued and len(_queue) < MAX_QUEUE and j.duration > 0 and j.title and j.artist:
+    fresh = [j for j in dict((j.vid, j) for j in jobs if j.vid and j.duration > 0 and j.title and j.artist).values()
+             if j.vid not in _queued]
+    if first:
+        fresh = fresh[:MAX_QUEUE]
+        while _queue and len(_queue) + len(fresh) > MAX_QUEUE:
+            _queued.discard(_queue.pop().vid)
+        _queue.extendleft(reversed(fresh))
+        _queued.update(j.vid for j in fresh)
+    else:
+        for j in fresh[: max(0, MAX_QUEUE - len(_queue))]:
             _queued.add(j.vid)
             _queue.append(j)
     if _queue:
         _wake.set()
 
 
+# --- backfill: every song a user knows ---
+
+def _known_ids() -> list[str]:
+    """Distinct track ids users know: history (most played, then most recent, first), then
+    playlist entries and likes."""
+    with Session(get_engine()) as session:
+        conn = session.connection()
+        rows = conn.exec_driver_sql(
+            "SELECT track_id FROM history GROUP BY track_id ORDER BY COUNT(*) DESC, MAX(played_at) DESC"
+        ).fetchall()
+        rows += conn.exec_driver_sql("SELECT track_id FROM playlist_entries ORDER BY added_at DESC").fetchall()
+        rows += conn.exec_driver_sql("SELECT track_id FROM likes ORDER BY created_at DESC").fetchall()
+    return list(dict.fromkeys(r[0] for r in rows))
+
+
+def _resolved(track_id: str, stored: s.Track | None) -> s.Track | None:
+    """The YouTube track a `spotify:` / `itunes:` id resolves to, from stored data only (the rows
+    `imports.resolve_source` would search by, and the import matcher's cached answer); None when
+    it was never resolved."""
+    from . import itunes
+    from . import spotify_catalog as spc
+    from . import spotify_match as sm
+    from .routers import imports
+
+    rows: list[sm.CsvRow] = []
+    metas: list[str] = []
+    if (apple_id := itunes.parse_id(track_id)) is not None:
+        metas.append(f"itunes:track:{apple_id}")
+    elif (sp_id := spc.parse_id(track_id)) is not None:
+        metas += [f"spcat:track-full:{sp_id}", f"spcat:track:{sp_id}"]
+    for key in metas:
+        hit = external_cache.read_with_age(key)
+        meta = hit[0].get("v") if hit and isinstance(hit[0], dict) else None
+        if meta:
+            rows.append(imports._row_from_catalog(meta))
+    if stored is not None and stored.source == "spotify":
+        rows.append(sm.CsvRow(stored.title, stored.artist, stored.album, None))
+    for row in rows:
+        hit = external_cache.read_with_age(sm.cache_key(row, "full"))
+        cached = hit[0] if hit and isinstance(hit[0], dict) else None
+        if not cached or not cached.get("match"):
+            continue
+        try:
+            result = imports.MatchResult(
+                s.Track.model_validate(cached["match"]),
+                cached.get("confidence") or 0.0,
+                [s.Track.model_validate(t) for t in cached.get("alternatives") or []],
+            )
+        except ValueError:
+            continue
+        if (best := imports.pick_match(row, result)) is not None:
+            return best
+    return None
+
+
+def _backfill_jobs(ids: list[str]) -> list[Job]:
+    """Jobs for these known ids, in order: placeholders mapped (`_resolved`), unresolved ones and
+    ids with a fresh stored row left out."""
+    from .tracks_repo import load_tracks
+
+    with Session(get_engine()) as session:
+        tracks = load_tracks(session, ids)
+    jobs: list[Job] = []
+    for tid in ids:
+        t = tracks.get(tid)
+        if t is None and not tid.startswith(_RESOLVE_PREFIXES):
+            continue
+        if t is None or lyrics_id(t) is None:
+            try:
+                t = _resolved(tid, t)
+            except Exception as exc:  # noqa: BLE001 - one odd cache row must not drop the page
+                log.warning("lyrics backfill could not map %r: %s", tid, exc)
+                continue
+        if t is not None and (vid := lyrics_id(t)) and t.duration > 0 and t.title and t.artist:
+            jobs.append(Job(vid, t.title, t.artist, t.duration))
+    stored = _read(list(dict.fromkeys(j.vid for j in jobs)))
+    return [j for j in jobs if not _fresh(stored.get(j.vid))]
+
+
+class _Scan:
+    """One pass over the known songs: its id list, how far it got, the page's jobs."""
+
+    ids: list[str] = []
+    pos = 0
+    at = float("-inf")  # monotonic time of the last scan
+    jobs: deque[Job] = deque()
+    seen: set[str] = set()  # lyrics ids handed out this pass
+
+
+def _reset_scan() -> None:
+    _Scan.ids, _Scan.pos, _Scan.at = [], 0, float("-inf")
+    _Scan.jobs.clear()
+    _Scan.seen.clear()
+
+
+async def _next_backfill() -> Job | None:
+    """The next known song to look up, or None until the next scan is due."""
+    while True:
+        while _Scan.jobs:
+            j = _Scan.jobs.popleft()
+            if j.vid not in _queued and j.vid not in _Scan.seen:
+                _Scan.seen.add(j.vid)
+                return j
+        if _Scan.pos >= len(_Scan.ids):
+            if time.monotonic() - _Scan.at < RESCAN.total_seconds():
+                return None
+            _Scan.ids, _Scan.pos, _Scan.at = await run_db(_known_ids), 0, time.monotonic()
+            _Scan.seen.clear()
+            if not _Scan.ids:
+                return None
+        page = _Scan.ids[_Scan.pos : _Scan.pos + PAGE]
+        _Scan.pos += len(page)
+        _Scan.jobs.extend(await run_db(_backfill_jobs, page))
+
+
+async def _next_job(*, backfill: bool = True) -> Job | None:
+    """The front queue's head, else (when `backfill`) the next known song."""
+    if _queue:
+        return _queue.popleft()
+    return await _next_backfill() if backfill and BACKFILL else None
+
+
 async def warm_one(client: httpx.AsyncClient, job: Job) -> bool:
     """Look `job` up unless it has a fresh row; True when it called the providers."""
-    hit = (await run_db(_read, [job.vid])).get(job.vid)
-    if hit is not None and (hit[0] is not None or hit[1] < REFRESH.total_seconds()):
+    if _fresh((await run_db(_read, [job.vid])).get(job.vid)):
         return False
     found = await lyrics.lookup_lyrics(client, job.vid, job.title, job.artist, round(job.duration), synced_only=True)
     if found.complete or found.timing:
@@ -132,24 +284,34 @@ async def warm_one(client: httpx.AsyncClient, job: Job) -> bool:
 
 
 async def run_forever(client: httpx.AsyncClient) -> None:
+    if not WARM:
+        return
     day, done = 0, 0
     while True:
-        await _wake.wait()
-        while _queue:
-            if int(time.time() // 86400) != day:
-                day, done = int(time.time() // 86400), 0
-            if done >= MAX_PER_DAY:
-                break
-            job = _queue.popleft()
-            try:
-                if await warm_one(client, job):
-                    done += 1
-                    await asyncio.sleep(PAUSE)
-            except Exception as exc:  # noqa: BLE001 - best effort, never kill the loop
-                log.warning("lyrics warm-up for %r failed: %s", job.vid, exc)
-            finally:
-                _queued.discard(job.vid)
-        if done >= MAX_PER_DAY:
-            await asyncio.sleep(3600)
-            continue
+        if int(time.time() // 86400) != day:
+            day, done = int(time.time() // 86400), 0
         _wake.clear()
+        try:
+            job = await _next_job(backfill=done < MAX_PER_DAY - FRONT_RESERVE) if done < MAX_PER_DAY else None
+        except Exception as exc:  # noqa: BLE001 - a failed scan (locked DB) must not end the warm-up
+            log.warning("lyrics backfill scan failed: %s", exc)
+            await asyncio.sleep(PAUSE)
+            continue
+        if job is None:
+            if done >= MAX_PER_DAY:
+                await asyncio.sleep(3600)
+                continue
+            try:
+                await asyncio.wait_for(_wake.wait(), IDLE)
+            except TimeoutError:
+                pass
+            continue
+        try:
+            if await warm_one(client, job):
+                done += 1
+                await asyncio.sleep(PAUSE)
+        except Exception as exc:  # noqa: BLE001 - best effort, never kill the loop
+            log.warning("lyrics warm-up for %r failed: %s", job.vid, exc)
+            await asyncio.sleep(PAUSE)  # pace failures too: a failing provider must not be hammered
+        finally:
+            _queued.discard(job.vid)
