@@ -1,10 +1,11 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { ComponentType } from 'react';
 import { LayoutGroup, MotionConfig } from 'motion/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
 import { setUnauthorizedHandler } from './api/client';
 import { queryClient } from './api/queryClient';
+import { prefetchTaste } from './api/queries';
 import { setImportNavigator } from './features/imports/jobs';
 import { useConnectivity } from './api/connectivity';
 import { resetUserState } from './features/auth/resetUserState';
@@ -84,6 +85,8 @@ function lazyRoute(Page: ComponentType) {
 
 /** AppShell with the desktop sidebar playlists (it owns its create button) and the add-to-playlist picker host. */
 function ShellWithPlaylists() {
+  // Signed in from here on: load the taste profile now, so the first search ranks with it.
+  useEffect(() => prefetchTaste(queryClient), []);
   return (
     <>
       <AppShell sidebarPlaylists={<SidebarPlaylists />} />

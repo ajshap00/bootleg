@@ -6,7 +6,18 @@
  * Ported in spirit from backend/app/spotify_match.py and titles.py. Regexes avoid lookbehind
  * (older iOS Safari throws on it at module load) and run on `normalize`d text, where `\b` is safe.
  */
-import type { AlbumSummary, ArtistSummary, SearchResults, SoundCloudResults, TopResult, Track, YtPlaylistSummary } from '../../api/types';
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  PersonalHit,
+  PersonalSearchResults,
+  SearchResults,
+  SoundCloudResults,
+  TasteProfile,
+  TopResult,
+  Track,
+  YtPlaylistSummary,
+} from '../../api/types';
 
 /** Which list a track came from (not `track.source`: YT Music videos and yt-dlp results share it). */
 export type Origin = 'ytm-song' | 'ytm-video' | 'soundcloud' | 'youtube';
@@ -262,7 +273,7 @@ export function scoreTrack(query: string, track: Track, origin: Origin): number 
  * Catalog-credited artists whose whole name is in the query, with words left over for a title
  * ("radiohead creep" names Radiohead; "creep" names no one even if an uploader is called "creep").
  */
-function namedArtists(q: readonly string[], items: readonly { track: Track; origin: Origin }[]): string[][] {
+export function namedArtists(q: readonly string[], items: readonly { track: Track; origin: Origin }[]): string[][] {
   const named = new Map<string, string[]>();
   for (const i of items) {
     if (i.origin !== 'ytm-song') continue;
@@ -389,15 +400,17 @@ export const PROTECTED_ROWS = 10;
 /**
  * The single re-rank when the late sources arrive: the top `PROTECTED_ROWS` of the YT-Music-only
  * view (`early`, already on screen) keep their places and copies; everything else from `all` is
- * ranked in below them.
+ * ranked in below them. `earlyBonus` is the bonus the early view was ranked with when it differs
+ * from `bonus` (personal rows or plays that arrived after it painted), so `shown` matches the screen.
  */
 export function mergeBelowShown(
   query: string,
   early: readonly { track: Track; origin: Origin }[],
   all: readonly { track: Track; origin: Origin }[],
   bonus?: ReadonlyMap<string, number>,
+  earlyBonus: ReadonlyMap<string, number> | undefined = bonus,
 ): Hit[] {
-  const shown = rankSongs(query, early, undefined, bonus).slice(0, PROTECTED_ROWS).map((h) => h.key);
+  const shown = rankSongs(query, early, undefined, earlyBonus).slice(0, PROTECTED_ROWS).map((h) => h.key);
   return applyFrozen(shown, rankSongs(query, all, new Set(shown), bonus), shown.length);
 }
 
@@ -636,13 +649,32 @@ function strongCollection(q: readonly string[], title: string, owner: string): n
 /** Bonus a strong collection gets over a song with the same text match (the song's source prior). */
 const COLLECTION_EDGE = 6;
 
+/** What `pickTop` knows of the user's taste: an artist's affinity and the taste part of each song's bonus. */
+export interface TopTaste {
+  affinity: (artist: ArtistSummary) => number;
+  /** `tasteBonus` alone (no upstream bonus), per track id. */
+  bonus: ReadonlyMap<string, number>;
+}
+
+/** Taste bonus the best song needs to take the card from an artist the user never plays. */
+const TOP_CARD_TASTE = 10;
+
 export function pickTop(
   query: string,
   data: SearchResults,
   songs: readonly Hit[],
   sets: readonly YtPlaylistSummary[] = [],
+  taste?: TopTaste,
 ): TopPick | null {
-  if (data.top?.type === 'artist') return { kind: 'result', top: data.top };
+  if (data.top?.type === 'artist') {
+    // An artist the user never plays, not what they typed, under a song of theirs that matches: the song is the answer.
+    const best = songs[0];
+    const takeover = !!taste && !!best
+      && taste.affinity(data.top.artist) === 0
+      && normalize(query) !== normalize(data.top.artist.name)
+      && (taste.bonus.get(best.key) ?? 0) >= TOP_CARD_TASTE;
+    return takeover && best ? { kind: 'song', hit: best } : { kind: 'result', top: data.top };
+  }
   const q = tokens(query);
   let best: { top: TopResult; score: number } | null = null;
   const consider = (top: TopResult, title: string, owner: string) => {
@@ -661,4 +693,226 @@ export function pickTop(
   if (found && (!song || found.score > song.score || titleTrack)) return { kind: 'result', top: found.top };
   if (song) return { kind: 'song', hit: song };
   return data.top ? { kind: 'result', top: data.top } : null;
+}
+
+// ------------------------------------------------------------------ taste (personal ranking)
+
+// Every constant below is tuned against scripts/taste.test.ts; the total stays well under
+// JUNK_PENALTY so a slowed / karaoke / junk copy by a top artist still sinks.
+
+/** Bonus for the user's top artist (weight 1); scales linearly with the artist's weight. */
+const ARTIST_MAX = 20;
+/** Bonus for a song whose artists' genres fully match the user's genres (summed weights, capped at 1). */
+const GENRE_MAX = 7;
+/** Genres count only for artists the user barely plays: a known artist's own weight already says it. */
+const GENRE_GATE = 0.2;
+/** Plays bonus: PLAYS_SCALE * log2(1 + plays), at most PLAYS_MAX (about 11 plays reach it). */
+const PLAYS_SCALE = 4;
+const PLAYS_MAX = 14;
+/** A liked song. */
+const LIKED_BONUS = 4;
+/** An unreleased row only arrives because a top artist recorded it and its title matched. */
+const UNRELEASED_BONUS = 8;
+/** The query names an artist: songs by anyone else keep this share of their taste bonus. */
+const NAMED_DAMPEN = 0.3;
+/** Most taste bonus one track gets. */
+const TASTE_CAP = 30;
+/** Albums and artists at or above this affinity move ahead of the rest of their section. */
+export const SHELF_AFFINITY = 0.15;
+
+/** One name key, the same on both sides of every taste lookup ("A$AP Rocky" -> "asap rocky"). */
+export function nameKey(name: string): string {
+  return tokens(name).join(' ');
+}
+
+const CREDIT_SEP = /(\s*(?:,|;|&|\/|\+|\bx\b|\band\b|\bwith\b|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*)/i;
+const CHANNEL_SUFFIX = /\s+-\s+topic$/i;
+/** Credited names joined across separators: "Tyler, The Creator" and "Earth, Wind & Fire" stay whole. */
+const MAX_SPAN = 4;
+
+/**
+ * Name keys a credit string may stand for: the whole credit, each credited name, and runs of
+ * neighbouring names ("Tyler, The Creator & Kali Uchis" -> "tyler the creator", "kali uchis", ...).
+ */
+export function creditKeys(credit: string): string[] {
+  const parts = credit.replace(CHANNEL_SUFFIX, '').split(CREDIT_SEP);
+  const keys = new Set<string>();
+  // `parts` alternates name, separator, name...: a run from name i to name j keeps its separators.
+  for (let i = 0; i < parts.length; i += 2) {
+    let raw = '';
+    for (let j = i; j < parts.length && j <= i + 2 * (MAX_SPAN - 1); j += 2) {
+      raw += (j > i ? (parts[j - 1] as string) : '') + (parts[j] as string);
+      const k = nameKey(raw);
+      if (k) keys.add(k);
+    }
+  }
+  const whole = nameKey(credit.replace(CHANNEL_SUFFIX, ''));
+  if (whole) keys.add(whole);
+  return [...keys];
+}
+
+interface TasteIndex {
+  byName: Map<string, number>;
+  byId: Map<string, number>;
+  genres: Map<string, number>;
+}
+
+const clamp01 = (w: number) => (Number.isFinite(w) ? Math.min(1, Math.max(0, w)) : 0);
+const tasteIndexes = new WeakMap<TasteProfile, TasteIndex>();
+
+function tasteIndex(taste: TasteProfile): TasteIndex {
+  let ix = tasteIndexes.get(taste);
+  if (ix) return ix;
+  const put = (m: Map<string, number>, k: string, w: number) => {
+    if (k) m.set(k, Math.max(m.get(k) ?? 0, clamp01(w)));
+  };
+  ix = { byName: new Map(), byId: new Map(), genres: new Map() };
+  for (const a of taste.artists ?? []) {
+    put(ix.byName, nameKey(a.name), a.weight);
+    if (a.artistId) put(ix.byId, a.artistId, a.weight);
+  }
+  for (const g of taste.genres ?? []) put(ix.genres, nameKey(g.name), g.weight);
+  tasteIndexes.set(taste, ix);
+  return ix;
+}
+
+/** True when the profile has anything to rank with. */
+export function hasTaste(taste: TasteProfile | null | undefined): taste is TasteProfile {
+  return !!taste && ((taste.artists?.length ?? 0) > 0 || (taste.genres?.length ?? 0) > 0);
+}
+
+/** 0..1: the heaviest taste weight among the credited artists (whole-name match, or the same artist id). */
+export function artistAffinity(taste: TasteProfile | null | undefined, credit: string, artistId?: string | null): number {
+  if (!hasTaste(taste)) return 0;
+  const ix = tasteIndex(taste);
+  let best = artistId ? (ix.byId.get(artistId) ?? 0) : 0;
+  for (const k of creditKeys(credit)) best = Math.max(best, ix.byName.get(k) ?? 0);
+  return best;
+}
+
+const genreIndexes = new WeakMap<Record<string, string[]>, Map<string, string[]>>();
+
+function genreIndex(artistGenres: Record<string, string[]>): Map<string, string[]> {
+  let ix = genreIndexes.get(artistGenres);
+  if (ix) return ix;
+  ix = new Map();
+  for (const [name, genres] of Object.entries(artistGenres)) {
+    const k = nameKey(name);
+    if (k && Array.isArray(genres)) ix.set(k, [...new Set(genres.map(nameKey).filter(Boolean))]);
+  }
+  genreIndexes.set(artistGenres, ix);
+  return ix;
+}
+
+/** 0..1: for the best-matching credited artist, the user's summed weights of that artist's genres. */
+export function genreAffinity(taste: TasteProfile | null | undefined, credit: string, artistGenres?: Record<string, string[]>): number {
+  if (!hasTaste(taste) || !artistGenres) return 0;
+  const tix = tasteIndex(taste);
+  const gix = genreIndex(artistGenres);
+  let best = 0;
+  for (const k of creditKeys(credit)) {
+    const genres = gix.get(k);
+    if (!genres) continue;
+    best = Math.max(best, Math.min(1, genres.reduce((s, g) => s + (tix.genres.get(g) ?? 0), 0)));
+  }
+  return best;
+}
+
+const playBonus = (h: PersonalHit) =>
+  Math.min(PLAYS_MAX, PLAYS_SCALE * Math.log2(1 + Math.max(0, h.plays || 0))) + (h.liked ? LIKED_BONUS : 0);
+
+export interface TasteInput {
+  taste?: TasteProfile | null;
+  /** The user's own matches (`/api/search/personal`) and unreleased matches (`/api/search/unreleased`). */
+  hits?: readonly PersonalHit[];
+  /** `SearchResults.artistGenres`. */
+  artistGenres?: Record<string, string[]>;
+}
+
+/**
+ * Score added per track id for what the user listens to: their artists, their genres (for artists
+ * they barely play), their plays and likes of this song, and unreleased songs by their top artists.
+ * Summed with `upstreamBonus` into `rankSongs`' `bonus`. Empty without a profile or hits.
+ */
+export function tasteBonus(query: string, items: readonly { track: Track; origin: Origin }[], input: TasteInput): Map<string, number> {
+  const out = new Map<string, number>();
+  const taste = hasTaste(input.taste) ? input.taste : null;
+  const hits = input.hits ?? [];
+  if (!taste && hits.length === 0) return out;
+  const named = namedArtists(tokens(query), items);
+  const unreleased = new Set(hits.filter((h) => h.origin === 'unreleased').map((h) => h.track.id));
+  for (const { track } of items) {
+    if (out.has(track.id)) continue;
+    let b = 0;
+    const aff = artistAffinity(taste, track.artist, track.artistId);
+    b += ARTIST_MAX * aff;
+    if (aff < GENRE_GATE) b += GENRE_MAX * genreAffinity(taste, track.artist, input.artistGenres);
+    let played = 0;
+    for (const h of hits) if (h.track.id === track.id || sameSong(h.track, track)) played = Math.max(played, playBonus(h));
+    b += played;
+    if (unreleased.has(track.id)) b += UNRELEASED_BONUS;
+    b = Math.min(TASTE_CAP, b);
+    if (named.length > 0) {
+      const credited = artistTokenSets(track.artist).map((a) => a.join(' '));
+      if (!named.some((n) => credited.includes(n.join(' ')))) b *= NAMED_DAMPEN;
+    }
+    if (b > 0) out.set(track.id, b);
+  }
+  return out;
+}
+
+/** `upstream` plus `taste`; `upstream` itself when there is no taste bonus, so nothing changes without a profile. */
+export function combineBonus(upstream: Map<string, number> | undefined, taste: ReadonlyMap<string, number>): Map<string, number> | undefined {
+  if (taste.size === 0) return upstream;
+  const out = new Map(upstream);
+  for (const [k, v] of taste) out.set(k, (out.get(k) ?? 0) + v);
+  return out;
+}
+
+/** The list a personal track ranks as: catalog sources as YT Music songs, SoundCloud as SoundCloud, the rest as YouTube. */
+export function personalOrigin(track: Track): Origin {
+  switch (track.source) {
+    case 'ytmusic':
+    case 'spotify':
+    case 'itunes':
+      return 'ytm-song';
+    case 'soundcloud':
+      return 'soundcloud';
+    default:
+      return 'youtube';
+  }
+}
+
+/** Hits whose track shares a meaningful word with the query (same cutoff as every other row). */
+export function relevantHits(query: string, res: PersonalSearchResults | undefined): PersonalHit[] {
+  return (res?.tracks ?? []).filter((h) => !!h?.track && trackRelevant(query, h.track));
+}
+
+/** `items` plus the hits' tracks (ids already present are left to the catalog copy). */
+export function withPersonal(
+  items: readonly { track: Track; origin: Origin }[],
+  hits: readonly PersonalHit[],
+): { track: Track; origin: Origin }[] {
+  if (hits.length === 0) return items.slice();
+  const ids = new Set(items.map((i) => i.track.id));
+  const out = items.slice();
+  for (const h of hits) {
+    if (ids.has(h.track.id)) continue;
+    ids.add(h.track.id);
+    out.push({ track: h.track, origin: personalOrigin(h.track) });
+  }
+  return out;
+}
+
+/**
+ * Stable re-sort of an album or artist section: entries by an artist the user plays (affinity
+ * at least `SHELF_AFFINITY`) move ahead, relevance order kept otherwise. The same array when
+ * nothing moves.
+ */
+export function byAffinity<T>(list: T[], affinity: (x: T) => number): T[] {
+  const liked = list.map((x) => affinity(x) >= SHELF_AFFINITY);
+  if (!liked.some(Boolean) || liked.every(Boolean)) return list;
+  const firstOther = liked.indexOf(false);
+  if (liked.lastIndexOf(true) < firstOther) return list;
+  return [...list.filter((_, i) => liked[i]), ...list.filter((_, i) => !liked[i])];
 }

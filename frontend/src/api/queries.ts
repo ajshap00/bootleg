@@ -12,11 +12,13 @@ import type {
   HistoryEntry,
   Lyrics,
   Playlist,
+  PersonalSearchResults,
   PlaylistSummary,
   SearchResults,
   Share,
   SongCredits,
   SoundCloudResults,
+  TasteProfile,
   Track,
   UnofficialShelf,
   UnofficialTape,
@@ -38,6 +40,10 @@ export const qk = {
   search: (q: string) => ['search', q] as const,
   searchYoutube: (q: string) => ['search-youtube', q] as const,
   searchSoundcloud: (q: string) => ['search-soundcloud', q] as const,
+  searchPersonal: (q: string) => ['search-personal', q] as const,
+  searchUnreleased: (q: string) => ['search-unreleased', q] as const,
+  /** Under the persisted 'me' root: restored on a cold start, cleared on sign-out. */
+  taste: ['me', 'taste'] as const,
   suggest: (q: string) => ['suggest', q] as const,
   artist: (id: string) => ['artist', id] as const,
   album: (id: string) => ['album', id] as const,
@@ -70,6 +76,11 @@ const fetchers = {
   searchSoundcloud: (q: string, signal?: AbortSignal) =>
     api.get<SoundCloudResults>('/api/search/soundcloud', { query: { q }, signal }),
   suggest: (q: string, signal?: AbortSignal) => api.get<string[]>('/api/search/suggest', { query: { q }, signal }),
+  searchPersonal: (q: string, signal?: AbortSignal) =>
+    api.get<PersonalSearchResults>('/api/search/personal', { query: { q }, signal }),
+  searchUnreleased: (q: string, signal?: AbortSignal) =>
+    api.get<PersonalSearchResults>('/api/search/unreleased', { query: { q }, signal }),
+  taste: (signal?: AbortSignal) => api.get<TasteProfile>('/api/me/taste', { signal }),
   artist: (id: string) => api.get<ArtistPage>(`/api/artist/${enc(id)}`),
   album: (id: string) => api.get<AlbumPage>(`/api/album/${enc(id)}`),
   artistUnofficial: (id: string) => api.get<UnofficialShelf>(`/api/artist/${enc(id)}/unofficial`),
@@ -136,6 +147,55 @@ export function useSearchSoundcloud(q: string) {
     queryFn: ({ signal }) => fetchers.searchSoundcloud(term, signal),
     enabled: term.length > 0,
     staleTime: (query) => (query.state.data?.tracks.length ? TEN_MIN : 30_000),
+  });
+}
+
+/**
+ * The user's own tracks matching `q` (library plays and likes). Fired with the main search, on the
+ * typed query. No retry and no placeholder: a failure or a missing endpoint just means no personal rows.
+ */
+export function useSearchPersonal(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: qk.searchPersonal(term),
+    queryFn: ({ signal }) => fetchers.searchPersonal(term, signal),
+    enabled: term.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  });
+}
+
+/** Unreleased songs by the user's top artists matching `q`; slow (time-boxed server-side), merged in late. */
+export function useSearchUnreleased(q: string) {
+  const term = q.trim();
+  return useQuery({
+    queryKey: qk.searchUnreleased(term),
+    queryFn: ({ signal }) => fetchers.searchUnreleased(term, signal),
+    enabled: term.length > 0,
+    retry: false,
+    staleTime: TEN_MIN,
+  });
+}
+
+const TASTE_STALE = 15 * 60_000;
+
+/** The user's listening profile for personal ranking. A failure leaves it undefined: ranking as without one. */
+export function useTaste() {
+  return useQuery({
+    queryKey: qk.taste,
+    queryFn: ({ signal }) => fetchers.taste(signal),
+    retry: false,
+    staleTime: TASTE_STALE,
+  });
+}
+
+/** Load the taste profile ahead of the first search (app start, signed in). */
+export function prefetchTaste(client: QueryClient): void {
+  void client.prefetchQuery({
+    queryKey: qk.taste,
+    queryFn: ({ signal }) => fetchers.taste(signal),
+    retry: false,
+    staleTime: TASTE_STALE,
   });
 }
 

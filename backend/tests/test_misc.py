@@ -112,7 +112,7 @@ def test_wire_shape_matches_types_ts(login, client, monkeypatch):
     login()
     t = client.post("/api/playlists", json={"name": "P", "tracks": [track("a1111111111")]}).json()["entries"][0]["track"]
     assert set(t) >= {"id", "videoId", "source", "title", "originalTitle", "artist", "duration", "artworkUrl", "labels"}
-    assert set(s.SearchResults(query="q").model_dump(by_alias=True)) == {"query", "top", "songs", "albums", "artists", "playlists", "youtube", "degraded", "spotify"}
+    assert set(s.SearchResults(query="q").model_dump(by_alias=True)) == {"query", "top", "songs", "albums", "artists", "playlists", "youtube", "degraded", "spotify", "artistGenres"}
     top = s.TopResult(type="track", track=mk("a", "b", 1)).model_dump(by_alias=True)
     assert set(top) == {"type", "track"}
     pl = client.get("/api/playlists").json()[0]

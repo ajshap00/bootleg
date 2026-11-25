@@ -130,6 +130,42 @@ class SearchResults(Camel):
     degraded: bool = False
     # True when Spotify picked the official songs/albums/artists and their order (see API.md).
     spotify: bool = False
+    # Cached genres of the artists credited in the results, keyed by the exact `artist` / `name`
+    # string shown; artists without cached genres are absent. Added per request, never cached.
+    artist_genres: dict[str, list[str]] = {}
+
+
+class TasteArtist(Camel):
+    name: str
+    artist_id: str | None = None
+    weight: float  # 0..1, the top artist is 1
+
+
+class TasteGenre(Camel):
+    name: str
+    weight: float  # 0..1, the top genre is 1
+
+
+class TasteProfile(Camel):
+    """`GET /api/me/taste`: what this user listens to most (see API.md "Personalized search")."""
+
+    artists: list[TasteArtist] = []
+    genres: list[TasteGenre] = []
+    updated_at: str
+
+
+class PersonalHit(Camel):
+    track: Track
+    plays: int = 0  # this user's streams
+    liked: bool = False
+    origin: Literal["library", "unreleased"]
+
+
+class PersonalResults(Camel):
+    """`GET /api/search/personal` and `/api/search/unreleased`."""
+
+    query: str
+    tracks: list[PersonalHit] = []
 
 
 class SoundCloudResults(Camel):

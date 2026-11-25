@@ -85,6 +85,31 @@ export interface SearchResults {
   degraded?: boolean;
   /** Spotify picked the official songs, albums and artists and their order (`songs` is in Spotify's order) */
   spotify?: boolean;
+  /** artist display name -> genres, for the artists in these results (missing: unknown) */
+  artistGenres?: Record<string, string[]>;
+}
+
+/** `/api/me/taste`: the user's listening profile, query-independent. */
+export interface TasteProfile {
+  /** top 300 artists, weight 0..1, heaviest first */
+  artists: { name: string; artistId: string | null; weight: number }[];
+  /** top 30 genres, weight 0..1 */
+  genres: { name: string; weight: number }[];
+  updatedAt: string;
+}
+
+/** One of the user's own tracks matching a search: from their library, or a top artist's unreleased song. */
+export interface PersonalHit {
+  track: Track;
+  plays: number;
+  liked: boolean;
+  origin: 'library' | 'unreleased';
+}
+
+/** `/api/search/personal` and `/api/search/unreleased`. */
+export interface PersonalSearchResults {
+  query: string;
+  tracks: PersonalHit[];
 }
 
 /** `/api/search/soundcloud`: playable uploads and sets (a set opens at `/ytplaylist/sc:<id>`). */

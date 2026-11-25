@@ -15,6 +15,7 @@ from sqlmodel import Session
 from .. import catalog_merge as cm
 from .. import custom_albums
 from .. import external_cache
+from .. import genres
 from .. import overrides as ov
 from .. import lyrics as lyrics_mod
 from .. import lyrics_sync
@@ -28,7 +29,9 @@ from ..auth import current_user
 from ..cache import BoundedDict, TTLCache
 from ..db import get_engine, run_db
 from ..errors import ApiError, not_found
+from ..titles import primary_artist
 from ..tracks_repo import load_tracks
+from ..unofficial_match import norm
 
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 log = logging.getLogger("bootleg.catalog")
@@ -111,7 +114,52 @@ async def search(q: str = Query("")) -> s.SearchResults:
     out = await ov.apply_overrides(_without_empty_artists(cached))
     top = [out.top.track] if out.top is not None and out.top.track is not None else []
     lyrics_sync.enqueue([*top, *out.songs, *out.youtube], first=True)  # their "Synced" tags fill in soon
-    return out
+    return await _with_artist_genres(out)
+
+
+ARTIST_GENRE_SCHEDULE = 10  # genre lookups one search may queue (they share the per-process cap)
+
+
+def _credited_names(results: s.SearchResults) -> list[str]:
+    """Every artist string the results show, in order, once each."""
+    names: list[str] = []
+    top = results.top
+    if top is not None:
+        names += [top.track.artist] if top.track is not None else []
+        names += [top.artist.name] if top.artist is not None else []
+        names += [top.album.artist] if top.album is not None else []
+    names += [t.artist for t in results.songs] + [a.artist for a in results.albums]
+    names += [a.name for a in results.artists] + [t.artist for t in results.youtube]
+    return [n for n in dict.fromkeys(names) if n and n.strip()]
+
+
+def _artist_genres(names: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Cached genres per shown artist string and per its primary artist (both keys: clients split
+    credits like "A & B" into names), and the primary names not cached yet."""
+    primary = {n: primary_artist(n) for n in names}
+    hit = genres.cached(list(primary.values()))
+    out: dict[str, list[str]] = {}
+    missing: dict[str, str] = {}
+    for shown, name in primary.items():
+        key = norm(name)
+        g = hit.get(key)
+        if g:
+            out[shown] = g
+            out.setdefault(name, g)
+        elif g is None and key:
+            missing.setdefault(key, name)
+    return out, list(missing.values())
+
+
+async def _with_artist_genres(out: s.SearchResults) -> s.SearchResults:
+    """`artistGenres` added to a copy (never to the shared cached results); misses are queued."""
+    names = _credited_names(out)
+    if not names:
+        return out
+    found, missing = await run_db(_artist_genres, names)
+    if missing:
+        genres.schedule(missing[:ARTIST_GENRE_SCHEDULE])
+    return out.model_copy(update={"artist_genres": found})
 
 
 def _without_empty_artists(results: s.SearchResults) -> s.SearchResults:

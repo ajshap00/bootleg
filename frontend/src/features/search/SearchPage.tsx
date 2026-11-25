@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useIsOffline } from '../../api/connectivity';
-import { useSearch, useSearchSoundcloud, useSearchYoutube } from '../../api/queries';
+import { useSearch, useSearchPersonal, useSearchSoundcloud, useSearchUnreleased, useSearchYoutube, useTaste } from '../../api/queries';
 import { EmptyState } from '../../ui/EmptyState';
 import { ErrorState } from '../../ui/ErrorState';
 import { Icon } from '../../ui/Icons';
@@ -57,10 +57,20 @@ export function SearchPage() {
   // Plain-YouTube results load after the main results, for the query those results answer.
   const youtube = useSearchYoutube(search.data?.query ?? '');
   const soundcloud = useSearchSoundcloud(search.data?.query ?? '');
+  // Personal ranking: the taste profile (preloaded at app start) and the user's own and unreleased
+  // matches, fired with the main search on the typed query. Any failure ranks as without them.
+  const taste = useTaste();
+  const personal = useSearchPersonal(q);
+  const unreleased = useSearchUnreleased(q);
   const results = useUnifiedResults(
     search.data,
     { data: soundcloud.data, pending: soundcloud.isPending },
     { data: youtube.data, pending: youtube.isPending },
+    {
+      taste: taste.data ?? null,
+      library: { data: personal.data, pending: personal.isPending },
+      unreleased: { data: unreleased.data, pending: unreleased.isPending },
+    },
   );
   const [chipPick, setChip] = useSearchChip(q);
   const chip = results && (chipPick === 'all' || results.counts[chipPick] > 0) ? chipPick : 'all';

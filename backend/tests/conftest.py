@@ -82,6 +82,18 @@ def _no_catalogs(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_taste(monkeypatch):
+    """Taste profiles are cached per user id, and ids restart in every test database; the
+    background Unreleased warm-up never reaches YouTube unless a test turns it on."""
+    from app import taste
+    from app.routers import catalog
+
+    monkeypatch.setattr(taste, "WARM_UNRELEASED", False)
+    taste.clear()
+    catalog.unreleased_cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_genre_lookups(monkeypatch):
     """MusicBrainz genre lookups never run in tests; tests of the worker call it directly."""
     from app import genres

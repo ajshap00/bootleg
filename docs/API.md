@@ -73,7 +73,10 @@ First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]
 ### Catalog
 | Method | Path | Response |
 |---|---|---|
-| GET | /api/search?q= | `SearchResults` |
+| GET | /api/search?q= | `SearchResults` (plus `artistGenres`, see "Personalized search") |
+| GET | /api/search/personal?q= | `PersonalResults`: the user's own songs matching the query (see "Personalized search") |
+| GET | /api/search/unreleased?q= | `PersonalResults`: the user's top artists' unreleased songs matching the query (2.5 s box) |
+| GET | /api/me/taste | `TasteProfile` (see "Personalized search") |
 | GET | /api/search/youtube?q= | `Track[]` (plain-YouTube yt-dlp results; `[]` when that search fails) |
 | GET | /api/search/soundcloud?q= | `SoundCloudResults` `{tracks: Track[], sets: YtPlaylistSummary[]}` (see "SoundCloud"; empty lists when SoundCloud fails) |
 | GET | /api/search/suggest?q= | `string[]` |
@@ -674,6 +677,48 @@ drill-down lists are complete (genre tracks: top 100).
   covering index `ix_history_stats (user_id, played_at, track_id, seconds)`; track JSON is parsed
   in Python once per distinct track. 100k plays answer in about 0.5 s. Stats never trigger
   matching or network lookups on the request path.
+
+### Personalized search (`backend/app/taste.py`, `backend/app/routers/taste.py`, 2026-11-25)
+Per user, never part of the shared `/api/search` cache. All three endpoints require a session.
+
+- `GET /api/me/taste` -> `TasteProfile` `{artists: [{name, artistId, weight}], genres: [{name, weight}], updatedAt}`.
+  - Streams use the Stats rule and identity (`listens.stream_cond`, `routers/stats._per_track`,
+    `stats_agg.build_identity`): an artist is the primary credited artist, merged by artistId or
+    normalized name as Stats merges it ("J. Cole" / "J.Cole" are one artist).
+  - Artist score = all-time streams + streams in the last 365 days (recent streams count double)
+    + 3 per liked track + 1 per track in any of the user's playlists. `weight` = sqrt(score / top
+    score), top 300, best first. `artistId` is the artist's YT id (`UC...`, the one most streams
+    carry), else null.
+  - Genres: cached genres (`genres.cached`, cache-only) of the top 100 artists, each genre scoring
+    the sum of its artists' weights, normalized so the top genre is 1; top 30. Missing artists are
+    queued (`genres.schedule`) once per build.
+  - Built off the event loop (about 1 s for ~300k plays) and cached in memory 15 minutes per user
+    (single flight). Each build also warms the Unreleased shelf (`GET /api/artist/{id}/unreleased`
+    cache) of the top 5 artists with a YT id in the background, two at a time.
+- `GET /api/search/personal?q=` -> `PersonalResults` `{query, tracks: [{track, plays, liked, origin: "library"}]}`.
+  - The user's songs: a stream, a like or a playlist entry. A song is Stats' song key (a Spotify
+    import and the YT Music copy are one song; `plays` sums its streams; the playable copy is the
+    `track`). `liked`: any copy is liked.
+  - Match: the title (with track overrides) holds every query word as a whole word, words
+    normalized like `spotify_match.normalize` (lowercase, accents and punctuation removed, "&" =
+    "and"). Stopwords (the, a, an, of, and, to, in, on, for, with, by, at, feat, ft, featuring) are
+    dropped unless the query is only stopwords. The last typed word matches as a prefix once it has 3+
+    characters. A query under 2 characters answers `[]`.
+  - At most 15, most plays first, then liked. Answers from the in-memory index built with the taste
+    profile (one small read loads the 15 tracks); never calls the network. Track overrides applied.
+- `GET /api/search/unreleased?q=` -> `PersonalResults` with `origin: "unreleased"`.
+  - The Unreleased shelves of the user's top 5 taste artists with a YT id (shelf cache first, else
+    the shelf lookup), titles matched by the rule above, at most 10, ordered by artist weight then
+    the shelf's order. `plays` = the user's streams of that track id, `liked` likewise.
+  - The whole request takes at most 2.5 s (a cold profile build included): shelves not ready by then
+    are left out and keep running in the background (the next keystroke finds them cached). Never
+    errors on a timeout or a failed shelf.
+- `GET /api/search?q=` also returns `artistGenres: {artist: string[]}`: for every artist string
+  the results show (top, songs, albums, artists, youtube), the cached genres of its primary artist,
+  keyed by that exact string and also by the primary artist's name ("Kanye West feat. Jay-Z" and
+  "Kanye West"). Artists without cached genres (or with none found) are absent.
+  Added per request on a copy, never stored in the shared search cache; up to 10 missing artists
+  per search are queued for the genre worker (which skips names already queued).
 
 ### Home (`backend/app/routers/home.py`)
 | Method | Path | Response |
