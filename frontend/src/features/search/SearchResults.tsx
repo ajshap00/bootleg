@@ -9,7 +9,7 @@ import type { PlaybackContext } from '../../player/store';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton, SkeletonTrackRow } from '../../ui/Skeleton';
-import { originSource } from './rank';
+import { originSource, sameSong } from './rank';
 import type { Hit } from './rank';
 import { SourceIcon } from './SourceIcon';
 import { TopResultCard, TopResultSkeleton } from './TopResultCard';
@@ -191,9 +191,11 @@ export function SearchResultsView({
     case 'all': {
       // The top card already plays its song; the short list starts after it.
       const topKey = r.top?.kind === 'song' ? r.top.hit.key : null;
-      const first = r.songs.filter((h) => h.key !== topKey).slice(0, COLLAPSED);
       // The top card already shows its item; keep it out of the shelves.
       const t = r.top?.kind === 'result' ? r.top.top : null;
+      // A catalog top song also drops its other copies (a Spotify card and an itunes: library row are one song).
+      const topSong = t?.type === 'track' ? t.track : null;
+      const first = r.songs.filter((h) => h.key !== topKey && !(topSong && sameSong(h.track, topSong))).slice(0, COLLAPSED);
       const artists = r.artists.filter((a) => !(t?.type === 'artist' && t.artist.browseId === a.browseId));
       const albums = r.albums.filter((a) => !(t?.type === 'album' && t.album.browseId === a.browseId));
       const sets = r.sets.filter((x) =>
