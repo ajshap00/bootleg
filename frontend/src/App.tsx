@@ -14,7 +14,7 @@ import { LoginPage, RequireAuth } from './features/auth';
 import { SearchPage } from './features/search';
 import { ArtistPage } from './features/artist';
 import { AlbumPage, YtPlaylistPage } from './features/album';
-import { HomePage } from './features/home';
+import { HomePage, MixPage } from './features/home';
 import { LibraryPage } from './features/library';
 import { PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
 import { EditDetailsHost } from './features/tracks/EditDetailsSheet';
@@ -115,6 +115,7 @@ const router = createBrowserRouter([
       { path: '/ytplaylist/:id', element: <YtPlaylistPage /> },
       { path: '/playlist/:id', element: lazyRoute(PlaylistPage) },
       { path: '/mixtape/:videoId', element: lazyRoute(MixtapePage) },
+      { path: '/mix/:id', element: <MixPage /> },
       { path: '/unofficial/:id', element: lazyRoute(UnofficialPage) },
       { path: '/library', element: <LibraryPage /> },
       { path: '/library/liked', element: lazyRoute(LikedSongsPage) },

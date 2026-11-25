@@ -675,8 +675,25 @@ class ForYouArtist(Camel):
     because: str | None = None  # the user's artist whose songs led here
 
 
-class HomeForYou(Camel):
+class ForYouMix(Camel):
+    id: str  # "for-you" (the main mix) or "genre:<slug>"
+    genre: str | None = None  # the genre name as cached (lowercase), None for the main mix
     tracks: list[Track]
+
+
+class ForYouAlbum(Camel):
+    album_id: str
+    title: str
+    artist: str
+    artist_id: str | None = None
+    artwork_url: str | None = None
+    because: str | None = None  # the user's artist whose seed song led here
+
+
+class HomeForYou(Camel):
+    tracks: list[Track]  # = mixes[0].tracks (older clients)
+    mixes: list[ForYouMix] = []
+    albums: list[ForYouAlbum] = []
     artists: list[ForYouArtist]
     pending: bool
     updated_at: str | None = None

@@ -7,14 +7,15 @@ import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { Pressable, PressableLink } from '../../ui/Pressable';
 import type { Track } from '../../api/types';
-import { transport, useDisplayTrack } from '../../player/connect';
+import { transport } from '../../player/connect';
 import { playOrToggle, useIsPlayingFrom, useIsPlayingNow } from '../../player/playSource';
-import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { cn } from '../../ui/cn';
 import { PlaylistArt } from '../library';
 import { Mosaic } from '../playlists';
+import type { ForYouMix } from './api';
 import { entityRoute } from './entity';
+import { mixContext, mixRoute, mixTitle } from './mixes';
 import type { HomeItem } from './feed';
 import { playCollection } from './playCollection';
 
@@ -189,77 +190,80 @@ const DISC =
   'fill-accent flex size-11 items-center justify-center rounded-full shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100';
 
 /**
- * A card that plays songs rather than opening a page: the whole card is the play button, and the
- * accent disc over the art only shows what a tap does.
+ * A For you mix cover: the photo of an artist on the mix filling the square, a dark fade at the
+ * bottom and the mix name over it, so the mixes read as a set. No photo (loading, or none found):
+ * the mosaic of the mix's covers.
  */
-function PlayCard({
-  art,
+export function MixCover({
   title,
-  meta,
-  label,
-  playing,
-  onPlay,
+  tracks,
+  photo,
+  priority,
+  shape = 'md',
+  className = 'w-full',
 }: {
-  art: ReactNode;
   title: string;
-  meta: string;
-  label: string;
-  playing: boolean;
-  onPlay: () => void;
+  tracks: readonly Track[];
+  photo?: string | null;
+  priority?: boolean;
+  shape?: 'md' | 'lg';
+  /** Width (and any shadow); defaults to filling the parent. */
+  className?: string;
 }) {
+  if (!photo) {
+    const urls = tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u);
+    return <Mosaic urls={urls} shape={shape} className={className} />;
+  }
   return (
-    <Pressable aria-label={label} onClick={onPlay} className="group/card relative flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
-      <div className={cn('relative w-full rounded-md', LIFT)}>
-        {art}
-        <span aria-hidden="true" className={cn('absolute right-2.5 bottom-2.5', DISC)} data-playing={playing}>
+    <div
+      className={cn(
+        '@container/cover relative aspect-square shrink-0 overflow-hidden bg-surface-high',
+        shape === 'lg' ? 'rounded-lg' : 'rounded-md',
+        className,
+      )}
+    >
+      <Artwork src={photo} alt="" shape="none" priority={priority} className="absolute inset-0 size-full object-cover" style={{ aspectRatio: 'auto' }} />
+      <div aria-hidden="true" className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.25) 38%, transparent 62%)' }} />
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-0 line-clamp-2 p-[7cqw] text-[clamp(15px,12cqw,30px)] leading-[1.05] font-extrabold tracking-[-0.03em] break-words text-white [text-shadow:0_2px_12px_rgb(0_0_0/0.45)]"
+      >
+        {title}
+      </span>
+    </div>
+  );
+}
+
+/** A For you mix: the card opens the mix page; the disc over the art plays the mix without opening it. */
+export function MixCard({ mix, photo }: { mix: ForYouMix; photo?: string | null }) {
+  const title = mixTitle(mix);
+  const context = mixContext(mix);
+  const playing = useIsPlayingNow(context);
+  const n = mix.tracks.length;
+  const songs = `${n} ${n === 1 ? 'song' : 'songs'}`;
+  return (
+    <div className="group/card relative w-full min-w-0">
+      <PressableLink to={mixRoute(mix.id)} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+        <div className={cn('relative w-full rounded-md', LIFT)}>
+          <MixCover title={title} tracks={mix.tracks} photo={photo} />
+        </div>
+        <div className="flex w-full min-w-0 flex-col gap-0.5">
+          <span title={title} className="truncate text-body font-semibold text-fg">{title}</span>
+          <span className="truncate text-caption text-fg-2">{mix.genre ? `For You · ${songs}` : `${songs} for you`}</span>
+        </div>
+      </PressableLink>
+      <div className={cn('pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5', RISE)}>
+        <Pressable
+          aria-label={playing ? `Pause ${title}` : `Play ${title}`}
+          data-playing={playing}
+          pressScale={0.88}
+          onClick={() => playOrToggle(mix.tracks.slice(), 0, context)}
+          className={cn('pointer-events-auto', DISC)}
+        >
           <Icon name={playing ? 'pause' : 'play'} size={20} className={playing ? '' : 'translate-x-px'} />
-        </span>
+        </Pressable>
       </div>
-      <div className="flex w-full min-w-0 flex-col gap-0.5">
-        <span title={title} className="truncate text-body font-semibold text-fg">{title}</span>
-        <span className="truncate text-caption text-fg-2">{meta}</span>
-      </div>
-    </Pressable>
-  );
-}
-
-const MIX_TITLE = 'Your For You mix';
-const MIX_CONTEXT: PlaybackContext = { kind: 'other', label: MIX_TITLE };
-
-/** First card of the For you shelf: a collage of the first covers; plays every song in order. */
-export function MixCard({ tracks }: { tracks: Track[] }) {
-  const playing = useIsPlayingNow(MIX_CONTEXT);
-  const urls = tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u);
-  return (
-    <PlayCard
-      art={<Mosaic urls={urls} className="w-full" />}
-      title={MIX_TITLE}
-      meta={`${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'} you haven't heard`}
-      label={playing ? `Pause ${MIX_TITLE}` : `Play ${MIX_TITLE}`}
-      playing={playing}
-      onPlay={() => playOrToggle(tracks.slice(), 0, MIX_CONTEXT)}
-    />
-  );
-}
-
-/** A song of the mix: plays the whole mix from this song. */
-export function MixTrackCard({ tracks, index }: { tracks: Track[]; index: number }) {
-  const track = tracks[index]!;
-  const from = useIsPlayingNow(MIX_CONTEXT);
-  const current = useDisplayTrack()?.id === track.id;
-  const playing = from && current;
-  return (
-    <PlayCard
-      art={<Artwork src={track.artworkUrl} alt="" className="w-full" fallback={<ArtInitials name={track.title} className="text-heading" />} />}
-      title={track.title}
-      meta={track.artist}
-      label={playing ? `Pause ${track.title}` : `Play ${track.title}`}
-      playing={playing}
-      onPlay={() => {
-        if (playing) transport.toggle();
-        else usePlayerStore.getState().play(tracks.slice(), index, MIX_CONTEXT);
-      }}
-    />
+    </div>
   );
 }
 

@@ -55,9 +55,29 @@ export interface ForYouArtist {
   because: string | null;
 }
 
-export interface HomeForYou {
-  /** Songs the user hasn't played, in mix order. */
+export interface ForYouMix {
+  /** `for-you` (the main mix) or `genre:<slug>`. */
+  id: string;
+  genre: string | null;
   tracks: Track[];
+}
+
+export interface ForYouAlbum {
+  albumId: string;
+  title: string;
+  artist: string;
+  artistId: string | null;
+  artworkUrl: string | null;
+  /** A top artist of the user's this one was found through. */
+  because: string | null;
+}
+
+export interface HomeForYou {
+  /** Songs the user hasn't played, in mix order (the main mix's tracks). */
+  tracks: Track[];
+  /** Absent in caches persisted before mixes existed: fall back to one mix from `tracks`. */
+  mixes?: ForYouMix[];
+  albums?: ForYouAlbum[];
   artists: ForYouArtist[];
   /** A background refresh is running on the server: ask again shortly. */
   pending: boolean;

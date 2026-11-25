@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, col, select
 
-from .. import catalog_merge, external_cache
+from .. import catalog_merge, external_cache, genres
 from .. import schemas as s
 from .. import spotify_catalog as spc
 from .. import spotify_match as sm
@@ -208,6 +208,14 @@ FY_TRACKS = 30  # returned per request
 FY_PER_ARTIST = 2
 FY_ARTISTS = 12
 FY_ARTIST_POOL = 40
+FY_GENRES = 5  # genre mixes, the user's top genres first
+FY_GENRE_SEEDS = 4  # seed songs per genre mix, one per artist
+FY_GENRE_MIN_SEEDS = 2  # a genre with fewer usable seeds gets no mix
+FY_GENRE_POOL = 60  # candidates cached per genre mix
+FY_MIX_MIN = 10  # a genre mix with fewer tracks after read-time filtering is left out
+FY_ALBUMS = 8
+FY_ALBUM_POOL = 24  # albums cached
+FY_ALBUM_FILL = 6  # 1-song albums only fill the list up to this many
 FY_FRESH = timedelta(hours=12)
 FY_FRESH_PARTIAL = timedelta(minutes=30)  # some seeds failed
 FY_FRESH_EMPTY = timedelta(hours=1)  # no usable seed yet: new plays may give one soon
@@ -245,6 +253,14 @@ class _Mine:
     artists: set[str]
     names: set[str]
     by_name: dict[str, str]  # normalized primary artist name -> artist key
+    played_songs: set[str]  # song keys with at least one stream
+    played_albums: set[str]  # album keys / album ids and "<album name key>|<artist key>" of streamed tracks
+
+    def album_played(self, album: str | None, album_id: str | None, artist: str, artist_id: str | None) -> bool:
+        if album_id and album_id in self.played_albums:
+            return True
+        name = sa.key_of(sa.strip_edition(album or ""))
+        return bool(name) and f"{name}|{self.artist_key(artist, artist_id)}" in self.played_albums
 
     def artist_key(self, artist: str, artist_id: str | None) -> str:
         """The Stats artist key a track outside the user's library would get."""
@@ -271,6 +287,8 @@ def _mine(session: Session, user_id: int) -> _Mine:
     artists: set[str] = set()
     names: set[str] = set()
     by_name: dict[str, str] = {}
+    played_songs: set[str] = set()
+    played_albums: set[str] = set()
     for tid, m in metas.items():
         if tid not in ident.artist_of:
             continue
@@ -278,7 +296,15 @@ def _mine(session: Session, user_id: int) -> _Mine:
         artists.add(ident.artist_of[tid])
         by_name.setdefault(_name_key(m.artist), ident.artist_of[tid])
         names.update(sa.key_of(primary_artist(a)) for a in [m.artist, *sm.split_artists(m.artist)] if a)
-    return _Mine(ident, metas, likes, songs, artists, names, by_name)
+        if tid in all_time and all_time[tid].streams:
+            played_songs.add(ident.song_of[tid])
+            if tid in ident.album_of:
+                played_albums.add(ident.album_of[tid])
+            if m.album_id:
+                played_albums.add(m.album_id)
+            if name := sa.key_of(sa.strip_edition(m.album or "")):
+                played_albums.add(f"{name}|{ident.artist_of[tid]}")
+    return _Mine(ident, metas, likes, songs, artists, names, by_name, played_songs, played_albums)
 
 
 def _yt_video(track: s.Track | None) -> str | None:
@@ -314,9 +340,17 @@ def _cached_import_video(track_id: str, track: s.Track | None) -> str | None:
     return _yt_video(imports.pick_match(row, result))
 
 
-def _seeds(user_id: int) -> tuple[list[tuple[str, str]], _Mine]:
-    """([(YouTube video id, artist name)], what the user knows): the most streamed songs of the last RECENT_DAYS and the
-    newest liked songs, alternating, at most one per artist. Ids come from the DB and cache only."""
+def _slug(genre: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", genre.lower()).strip("-")
+
+
+def _seeds(user_id: int, genre_names: list[str] | None = None
+           ) -> tuple[list[tuple[str, str]], list[tuple[str, list[tuple[str, str]]]], _Mine]:
+    """([(YouTube video id, artist name)], [(genre, its seeds)], what the user knows): the most streamed
+    songs of the last RECENT_DAYS and the newest liked songs, alternating, at most one per artist.
+    Genre seeds are the first FY_GENRE_SEEDS of those (one per artist) whose artist's cached genres
+    include the genre, for up to FY_GENRES of `genre_names` (best first) with at least
+    FY_GENRE_MIN_SEEDS seeds. Ids and genres come from the DB and cache only."""
     with Session(get_engine()) as session:
         mine = _mine(session, user_id)
         recent = _per_track(session, user_id, period(days=RECENT_DAYS, from_=None, to=None, tz=0))
@@ -336,25 +370,53 @@ def _seeds(user_id: int) -> tuple[list[tuple[str, str]], _Mine]:
         for k in (top[i] if i < len(top) else None, liked[i] if i < len(liked) else None):
             if k and k not in order:
                 order.append(k)
+    scan = order[:FY_SEED_SCAN]
+
+    def video_of(song: str) -> str | None:
+        rep = ident.song_track[song]
+        for tid in [rep] + [t for t in tracks_of[song] if t != rep]:
+            track = parse_track(mine.metas[tid].data)
+            if video := _yt_video(track) or _cached_import_video(tid, track):
+                return video
+        return None
+
     out: list[tuple[str, str]] = []
     used: set[str] = set()
-    for song in order[:FY_SEED_SCAN]:
+    for song in scan:
         artist = ident.artist_of[tracks_of[song][0]]
         if artist in used:
             continue
-        rep = ident.song_track[song]
-        video = None
-        for tid in [rep] + [t for t in tracks_of[song] if t != rep]:
-            track = parse_track(mine.metas[tid].data)
-            video = _yt_video(track) or _cached_import_video(tid, track)
-            if video:
-                break
-        if video:
+        if video := video_of(song):
             used.add(artist)
             out.append((video, ident.artists[artist].name))
             if len(out) >= FY_SEEDS:
                 break
-    return out, mine
+
+    wanted: list[str] = []  # top genres, one per slug
+    for g in genre_names or []:
+        if _slug(g) and all(_slug(g) != _slug(w) for w in wanted):
+            wanted.append(g)
+    per_genre: dict[str, list[tuple[str, str]]] = {g: [] for g in wanted}
+    if wanted:
+        names = list(dict.fromkeys(ident.artists[ident.artist_of[tracks_of[k][0]]].name for k in scan))
+        hit = genres.cached(names)
+        done: set[str] = set()  # artists already looked at (their first song with a video)
+        for song in scan:
+            artist = ident.artist_of[tracks_of[song][0]]
+            if artist in done:
+                continue
+            name = ident.artists[artist].name
+            need = [g for g in hit.get(sa.norm(name)) or [] if g in per_genre and len(per_genre[g]) < FY_GENRE_SEEDS]
+            if not need:
+                continue
+            video = video_of(song)
+            if not video:
+                continue
+            done.add(artist)
+            for g in need:
+                per_genre[g].append((video, name))
+    genre_seeds = [(g, per_genre[g]) for g in wanted if len(per_genre[g]) >= FY_GENRE_MIN_SEEDS][:FY_GENRES]
+    return out, genre_seeds, mine
 
 
 def _is_song(t: s.Track) -> bool:
@@ -372,58 +434,126 @@ async def _related(video_id: str) -> list[s.Track] | None:
         return None
 
 
-async def refresh_for_you(user_id: int) -> None:
-    """Read the radio of the user's seed songs and cache the ranked candidates and artists."""
-    seeds, mine = await run_db(_seeds, user_id)
-    slots = asyncio.Semaphore(FY_CONCURRENCY)
+def _song_id(t: s.Track) -> str:
+    """One song across ids, for candidates outside the library: artist name + song title."""
+    return f"{_name_key(t.artist)}|{sa.song_title(t.title)}"
 
-    async def one(video_id: str) -> list[s.Track] | None:
-        async with slots:
-            return await _related(video_id)
 
-    results = await asyncio.gather(*(one(v) for v, _a in seeds))
-    ok = sum(r is not None for r in results)
-    if seeds and ok == 0:
-        _fy_failed_at[user_id] = time.monotonic()  # the old cache stays; polls stop until the cooldown ends
-        return
-    _fy_failed_at.pop(user_id, None)
-    seed_ids = {v for v, _a in seeds}
+def _ranked(seeds: list[tuple[str, str]], results: dict[str, list[s.Track] | None], seed_ids: set[str],
+            mine: _Mine) -> list[dict[str, Any]]:
+    """Candidates from these seeds' radios: songs, not a seed, not played or liked; ranked by how many
+    seeds returned them, then best position."""
     # One song can come back under several ids: merge by artist name + song title.
     pool: dict[str, dict[str, Any]] = {}
-    for (_vid, because), found in zip(seeds, results):
+    for vid, because in seeds:
         hits: set[str] = set()
-        for pos, t in enumerate(found or []):
+        for pos, t in enumerate(results.get(vid) or []):
             if t.video_id in seed_ids or not _is_song(t) or mine.song_key(t) in mine.songs:
                 continue
-            key = f"{_name_key(t.artist)}|{sa.song_title(t.title)}"
+            key = _song_id(t)
             if key in hits:
                 continue
             hits.add(key)
             c = pool.setdefault(key, {"track": t, "seeds": 0, "pos": pos, "because": because})
             c["seeds"] += 1
             c["pos"] = min(c["pos"], pos)
-    ranked = sorted(pool.values(), key=lambda c: (-c["seeds"], c["pos"], c["track"].title.lower()))
+    return sorted(pool.values(), key=lambda c: (-c["seeds"], c["pos"], c["track"].title.lower()))
 
+
+def _capped(ranked: list[dict[str, Any]], size: int) -> list[dict[str, Any]]:
+    """The cached pool of a mix: at most FY_POOL_PER_ARTIST per artist, `size` in all."""
     per_artist: Counter[str] = Counter()
-    tracks: list[dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
+    for c in ranked:
+        t: s.Track = c["track"]
+        name = _name_key(t.artist)
+        if per_artist[name] >= FY_POOL_PER_ARTIST:
+            continue
+        per_artist[name] += 1
+        out.append({"track": t.model_dump(mode="json", by_alias=True), "because": c["because"]})
+        if len(out) >= size:
+            break
+    return out
+
+
+def _albums(seeds: list[tuple[str, str]], results: dict[str, list[s.Track] | None], seed_ids: set[str],
+            mine: _Mine) -> list[dict[str, Any]]:
+    """Albums of the radio songs the user has not streamed from, most distinct songs first, then
+    most seeds; albums with 2+ songs first. Singles (the only song is the title track) are left out."""
+    albums: dict[str, dict[str, Any]] = {}
+    for vid, because in seeds:
+        for pos, t in enumerate(results.get(vid) or []):
+            if t.video_id in seed_ids or not _is_song(t) or not t.album_id or not t.album:
+                continue
+            a = albums.setdefault(t.album_id, {"track": t, "because": because, "songs": set(), "seeds": set(),
+                                               "pos": pos, "played": False})
+            a["played"] = a["played"] or mine.song_key(t) in mine.played_songs
+            a["songs"].add(sa.song_title(t.title))
+            a["seeds"].add(vid)
+            if pos < a["pos"]:
+                a.update(track=t, because=because, pos=pos)
+    kept = []
+    for aid, a in albums.items():
+        t: s.Track = a["track"]
+        if a["played"] or mine.album_played(t.album, aid, t.artist, t.artist_id):
+            continue
+        if a["songs"] == {sa.song_title(t.album or "")}:
+            continue
+        kept.append((aid, a))
+    kept.sort(key=lambda kv: (len(kv[1]["songs"]) < 2, -len(kv[1]["songs"]), -len(kv[1]["seeds"]), kv[1]["pos"]))
+    return [{
+        "album": s.ForYouAlbum(album_id=aid, title=a["track"].album, artist=primary_artist(a["track"].artist),
+                               artist_id=a["track"].artist_id, artwork_url=a["track"].artwork_url,
+                               because=a["because"]).model_dump(by_alias=True),
+        "songs": len(a["songs"]),
+    } for aid, a in kept[:FY_ALBUM_POOL]]
+
+
+async def refresh_for_you(user_id: int) -> None:
+    """Read the radio of the user's seed songs and cache the ranked candidates, genre mixes, albums
+    and artists. A seed shared by the main mix and genre mixes is read once."""
+    from .. import taste  # late: taste reads Stats helpers from the routers
+
+    profile = await run_db(taste.build, user_id)  # DB + genre cache only (no lookups scheduled)
+    seeds, genre_seeds, mine = await run_db(_seeds, user_id, [g.name for g in profile.profile.genres])
+    every = list(dict.fromkeys([*seeds, *(x for _g, gs in genre_seeds for x in gs)]))
+    videos = list(dict.fromkeys(v for v, _a in every))
+    slots = asyncio.Semaphore(FY_CONCURRENCY)
+
+    async def one(video_id: str) -> list[s.Track] | None:
+        async with slots:
+            return await _related(video_id)
+
+    results = dict(zip(videos, await asyncio.gather(*(one(v) for v in videos))))
+    ok = sum(r is not None for r in results.values())
+    if videos and ok == 0:
+        _fy_failed_at[user_id] = time.monotonic()  # the old cache stays; polls stop until the cooldown ends
+        return
+    _fy_failed_at.pop(user_id, None)
+    seed_ids = set(videos)
+    ranked = _ranked(seeds, results, seed_ids, mine)
+
     artists: dict[str, dict[str, Any]] = {}  # artist id -> name, because, songs, first rank
     for i, c in enumerate(ranked):
         t: s.Track = c["track"]
         if t.artist_id and not mine.knows_artist(t.artist, t.artist_id):
             a = artists.setdefault(t.artist_id, {"name": primary_artist(t.artist), "because": c["because"], "n": 0, "first": i})
             a["n"] += 1
-        name = _name_key(t.artist)
-        if per_artist[name] >= FY_POOL_PER_ARTIST or len(tracks) >= FY_POOL:
-            continue
-        per_artist[name] += 1
-        tracks.append({"track": t.model_dump(mode="json", by_alias=True), "because": c["because"]})
     top_artists = sorted(artists.items(), key=lambda kv: (-kv[1]["n"], kv[1]["first"]))[:FY_ARTIST_POOL]
+    by_video: dict[str, str] = {}
+    for v, a in every:
+        by_video.setdefault(v, a)  # first seed artist named for a shared video
     value = {
-        "tracks": tracks,
+        "tracks": _capped(ranked, FY_POOL),
+        "mixes": [
+            {"id": f"genre:{_slug(g)}", "genre": g, "tracks": _capped(_ranked(gs, results, seed_ids, mine), FY_GENRE_POOL)}
+            for g, gs in genre_seeds
+        ],
+        "albums": _albums(list(by_video.items()), results, seed_ids, mine),
         "artists": [s.ForYouArtist(name=a["name"], artist_id=aid, because=a["because"]).model_dump(by_alias=True)
                     for aid, a in top_artists],
-        "complete": ok == len(seeds),
-        "seeds": len(seeds),
+        "complete": ok == len(videos),
+        "seeds": len(videos),
     }
     await run_db(external_cache.write_cache, _fy_key(user_id), value)
 
@@ -446,7 +576,7 @@ def _start_for_you(user_id: int) -> None:
 
 def _for_you_view(user_id: int) -> tuple[bool, s.HomeForYou, dict | None, datetime | None]:
     """(has history, the cached pool filtered against what the user knows now, raw cache, fetched at)."""
-    empty = s.HomeForYou(tracks=[], artists=[], pending=False, updated_at=None)
+    empty = s.HomeForYou(tracks=[], mixes=[], albums=[], artists=[], pending=False, updated_at=None)
     hit = _read_key(_fy_key(user_id))
     with Session(get_engine()) as session:
         mine = _mine(session, user_id)
@@ -455,22 +585,42 @@ def _for_you_view(user_id: int) -> tuple[bool, s.HomeForYou, dict | None, dateti
     if hit is None:
         return True, empty, None, None
     data, fetched = hit
-    tracks: list[s.Track] = []
-    per_artist: Counter[str] = Counter()
-    for c in data.get("tracks") or []:
-        t = s.Track.model_validate(c["track"])
-        key = mine.artist_key(t.artist, t.artist_id)
-        if mine.song_key(t) in mine.songs or per_artist[key] >= FY_PER_ARTIST:
-            continue
-        per_artist[key] += 1
-        tracks.append(t)
-        if len(tracks) >= FY_TRACKS:
-            break
+    shown: set[str] = set()  # songs in an earlier mix: each song is in one mix only
+
+    def pick(pool: list[dict[str, Any]]) -> list[s.Track]:
+        tracks: list[s.Track] = []
+        per_artist: Counter[str] = Counter()
+        for c in pool:
+            t = s.Track.model_validate(c["track"])
+            key = mine.artist_key(t.artist, t.artist_id)
+            if mine.song_key(t) in mine.songs or _song_id(t) in shown or per_artist[key] >= FY_PER_ARTIST:
+                continue
+            per_artist[key] += 1
+            tracks.append(t)
+            if len(tracks) >= FY_TRACKS:
+                break
+        shown.update(_song_id(t) for t in tracks)
+        return tracks
+
+    main = pick(data.get("tracks") or [])
+    mixes = [s.ForYouMix(id="for-you", genre=None, tracks=main)]
+    for m in data.get("mixes") or []:
+        tracks = pick(m.get("tracks") or [])
+        if len(tracks) >= FY_MIX_MIN:
+            mixes.append(s.ForYouMix(id=m["id"], genre=m.get("genre"), tracks=tracks))
+        else:
+            shown.difference_update(_song_id(t) for t in tracks)  # a left-out mix frees its songs
+    fresh = [(s.ForYouAlbum.model_validate(a["album"]), a.get("songs") or 0) for a in data.get("albums") or []]
+    fresh = [(a, n) for a, n in fresh if not mine.album_played(a.title, a.album_id, a.artist, a.artist_id)]
+    albums = [a for a, n in fresh if n >= 2][:FY_ALBUMS]
+    if len(albums) < FY_ALBUM_FILL:
+        albums += [a for a, n in fresh if n < 2][:FY_ALBUM_FILL - len(albums)]
     artists = [
         a for a in (s.ForYouArtist.model_validate(x) for x in data.get("artists") or [])
         if not mine.knows_artist(a.name, a.artist_id)
     ][:FY_ARTISTS]
-    return True, s.HomeForYou(tracks=tracks, artists=artists, pending=False, updated_at=iso(fetched)), data, fetched
+    view = s.HomeForYou(tracks=main, mixes=mixes, albums=albums, artists=artists, pending=False, updated_at=iso(fetched))
+    return True, view, data, fetched
 
 
 @router.get("/for-you", response_model=s.HomeForYou)
@@ -478,7 +628,7 @@ async def for_you(user: CurrentUser) -> s.HomeForYou:
     history, view, data, fetched = await run_db(_for_you_view, user.id)
     if not history:  # nothing played or liked yet: nothing to seed from, nothing to wait for
         return view
-    if data is not None and fetched is not None:
+    if data is not None and fetched is not None and "mixes" in data:  # an older cache shape is stale
         ttl = FY_FRESH_EMPTY if not data.get("seeds") else FY_FRESH if data.get("complete") else FY_FRESH_PARTIAL
         if datetime.now(timezone.utc) - fetched <= ttl:
             return view
