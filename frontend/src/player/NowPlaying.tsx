@@ -278,12 +278,6 @@ function Overlay() {
             </motion.div>
           )}
           </AnimatePresence>
-          {/* In the art view it floats in the space above the title rather than taking a row, so
-              the cover does not move when another device takes over or hands back. A phone on its
-              side has no space there (the controls sit beside the cover, which a row cannot move). */}
-          <ConnectStatus
-            className={view === 'art' ? 'absolute bottom-full left-0 -mb-1 max-w-full phone-land:static phone-land:mb-1' : 'mb-1'}
-          />
           <Scrubber showTimes />
           <div className="mt-1 flex items-center justify-between">
             <ShuffleButton />
@@ -297,7 +291,12 @@ function Overlay() {
               <PlayerToggle icon="lyrics" label="Lyrics" active={view === 'lyrics'} onClick={() => toggleView('lyrics')} />
               <DevicesButton />
             </div>
-            <SleepIndicator />
+            {/* The bottom row has a fixed height, so the device line never moves the cover or
+                overlaps the title or lyrics when another device takes over or hands back. */}
+            <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-1">
+              <ConnectStatus className="min-w-0" />
+              <SleepIndicator />
+            </div>
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
               <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
