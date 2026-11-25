@@ -14,6 +14,7 @@ import { toast } from '../../ui/toast';
 import { PlaylistArt } from '../library/PlaylistArt';
 import { useAcceptShare, useMarkSeen } from './api';
 import { relativeTime } from '../library/format';
+import { plural } from '../album/format';
 
 function ShareRow({ share, fresh }: { share: Share; fresh: boolean }) {
   const navigate = useNavigate();
@@ -51,7 +52,7 @@ function ShareRow({ share, fresh }: { share: Share; fresh: boolean }) {
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="truncate text-body font-semibold text-fg">{track?.title ?? playlist?.name ?? 'Unavailable'}</p>
         <p className="truncate text-caption text-fg-2">
-          {track ? `${track.artist} · ` : playlist ? `${playlist.trackCount} songs · ` : ''}
+          {track ? `${track.artist} · ` : playlist ? `${plural(playlist.trackCount, 'song')} · ` : ''}
           from {share.from.username} · {relativeTime(share.createdAt)}
         </p>
         {share.message && (

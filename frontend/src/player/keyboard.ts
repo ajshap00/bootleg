@@ -11,9 +11,10 @@ export function usePlayerKeyboard(): void {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest(TEXT_INPUT)) return;
+      // Arrows belong to menus, dialogs, listboxes and sliders; Space keeps its own list below.
+      const owned = !!target?.closest('[role=menu], [role=dialog][aria-modal=true]:not([aria-label="Now Playing"]), [role=alertdialog], [role=listbox], [role=slider]');
       const s = usePlayerStore.getState();
       if (!s.current && !isPassive()) return;
-      const onSlider = !!target?.closest('[role=slider]');
       switch (e.key) {
         case ' ':
           // Space is always play/pause, even with a track row or button focused (a focused row would
@@ -25,7 +26,7 @@ export function usePlayerKeyboard(): void {
           return;
         case 'ArrowLeft':
         case 'ArrowRight': {
-          if (onSlider) return;
+          if (owned) return;
           e.preventDefault();
           if (e.shiftKey) {
             if (e.key === 'ArrowLeft') transport.prev();
@@ -38,9 +39,9 @@ export function usePlayerKeyboard(): void {
         }
         case 'ArrowUp':
         case 'ArrowDown': {
-          if (!window.matchMedia('(min-width: 1024px)').matches || onSlider) return;
+          if (!window.matchMedia('(min-width: 1024px)').matches || owned) return;
           e.preventDefault();
-          s.setVolume(s.volume + (e.key === 'ArrowUp' ? 0.05 : -0.05));
+          s.setVolume(Math.round((s.volume + (e.key === 'ArrowUp' ? 0.05 : -0.05)) * 100) / 100);
           return;
         }
       }

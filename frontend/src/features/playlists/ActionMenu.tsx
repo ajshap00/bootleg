@@ -8,6 +8,7 @@ import type { IconName } from '../../ui/Icons';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { Sheet } from '../../ui/Sheet';
+import { menuKeyDown } from '../../ui/menuKeys';
 import { cn } from '../../ui/cn';
 import { useModalLayer } from '../../ui/useModalLayer';
 
@@ -60,7 +61,7 @@ export function ActionMenu({ items, title }: { items: ActionItem[]; title: strin
   };
 
   const list = (compact: boolean) => (
-    <div className={cn('flex flex-col', compact ? '' : 'px-2 pb-2')} role="menu">
+    <div className={cn('flex flex-col', compact ? '' : 'px-2 pb-2')} role="menu" onKeyDown={menuKeyDown}>
       {items.map((item) =>
         item.disabled ? (
           <div key={item.label} role="menuitem" aria-disabled="true" className="flex min-h-11 w-full items-center gap-3 px-3 text-body text-fg-2">

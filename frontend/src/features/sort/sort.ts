@@ -72,7 +72,7 @@ export function sortItems<T>(
     return v.trim() === '' ? null : v;
   };
   const num = (item: T): number | null => {
-    if (sort.key === 'duration') return track(item).duration;
+    if (sort.key === 'duration') return track(item).duration || null;
     const n = Date.parse(addedAt?.(item) ?? '');
     return Number.isNaN(n) ? null : n;
   };

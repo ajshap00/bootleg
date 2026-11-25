@@ -7,6 +7,10 @@ export function formatTotalDuration(seconds: number): string {
   return m ? `${h} hr ${m} min` : `${h} hr`;
 }
 
+export function plural(n: number, noun: string): string {
+  return `${n} ${n === 1 ? noun : `${noun}s`}`;
+}
+
 export function pluralSongs(n: number): string {
-  return `${n} ${n === 1 ? 'song' : 'songs'}`;
+  return plural(n, 'song');
 }

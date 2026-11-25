@@ -23,6 +23,7 @@ import { CollectionDownloadedMark } from '../downloads/DownloadedMark';
 import { ActionMenu } from '../playlists/ActionMenu';
 import { useResetTracklist, useSaveTracklist, wholeTrack } from './api';
 import { TracklistEditor } from './TracklistEditor';
+import { plural } from '../album/format';
 
 const SOURCE_BADGE: Record<Mixtape['source'], string> = {
   chapters: 'Chapters',
@@ -74,7 +75,7 @@ export function MixtapeView({ mixtape, route }: MixtapeViewProps) {
   const columns = useTrackColumns(tracks.some((t) => !!t.album));
   const context: PlaybackContext = { kind: 'mixtape', label: mixtape.title, route };
   const subtitle = [
-    none ? 'Mixtape' : `Mixtape · ${tracks.length} tracks`,
+    none ? 'Mixtape' : `Mixtape · ${plural(tracks.length, 'track')}`,
     mixtape.duration > 0 ? formatTotalDuration(mixtape.duration) : null,
   ]
     .filter(Boolean)

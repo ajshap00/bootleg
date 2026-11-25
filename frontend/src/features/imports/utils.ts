@@ -1,4 +1,5 @@
 import type { YoutubeImportReport } from '../../api/types';
+import { plural } from '../album/format';
 
 const YT_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com']);
 
@@ -23,7 +24,7 @@ export function confidenceLabel(c: number): string {
 
 /** "Imported Rock (120 songs) · 14 upgraded to official songs · 3 replaced · 2 not found". */
 export function youtubeImportSummary(name: string, trackCount: number, r: YoutubeImportReport): string {
-  const parts = [`Imported ${name} (${trackCount} songs)`];
+  const parts = [`Imported ${name} (${plural(trackCount, 'song')})`];
   if (r.upgraded) parts.push(`${r.upgraded} upgraded to official songs`);
   if (r.replaced) parts.push(`${r.replaced} replaced`);
   if (r.missing) parts.push(`${r.missing} not found`);

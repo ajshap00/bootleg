@@ -4,6 +4,7 @@ import { qk } from '../../api/queries';
 import type { Playlist, Track } from '../../api/types';
 import { announce } from './jobs';
 import { useImportStore } from './importStore';
+import { plural } from '../album/format';
 
 export function useCommitSpotify() {
   const qc = useQueryClient();
@@ -13,7 +14,7 @@ export function useCommitSpotify() {
     onSuccess: (p) => {
       void qc.invalidateQueries({ queryKey: qk.playlists });
       useImportStore.getState().clear();
-      announce(`Created ${p.name} with ${p.trackCount} songs`, `/playlist/${p.id}`, 'Open');
+      announce(`Created ${p.name} with ${plural(p.trackCount, 'song')}`, `/playlist/${p.id}`, 'Open');
     },
   });
 }

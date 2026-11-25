@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { StatPoint, StatTimeline } from './api';
 import { Segmented } from './controls';
-import { formatTick, minutes } from './format';
+import { formatAmount, formatTick, minutes } from './format';
 
 type Metric = 'streams' | 'minutes';
 
@@ -76,14 +76,14 @@ export function TimelineChart({ timeline, title = 'Listening over time' }: { tim
   const barW = Math.max(1, Math.min(BAR_MAX, slot - GAP));
   const y = (v: number) => PAD_TOP + plotH - (v / top) * plotH;
 
-  const unit = metric === 'streams' ? 'streams' : 'minutes';
+  const unit = metric === 'streams' ? 'stream' : 'minute';
   const per = bucket === 'day' ? 'day' : bucket;
   const peak = points[values.indexOf(max)];
   const total = values.reduce((a, b) => a + b, 0);
   const summary =
     max > 0 && peak
-      ? `Peak ${max.toLocaleString()} ${unit} ${bucket === 'day' ? 'on' : bucket === 'week' ? 'in the' : 'in'} ${bucketLabel(peak.start, bucket, true).replace(/^Week of/, 'week of')}. Average ${Math.round(total / points.length).toLocaleString()} ${unit} per ${per}.`
-      : `No ${unit} in this range.`;
+      ? `Peak ${formatAmount(max, unit)} ${bucket === 'day' ? 'on' : bucket === 'week' ? 'in the' : 'in'} ${bucketLabel(peak.start, bucket, true).replace(/^Week of/, 'week of')}. Average ${formatAmount(total / points.length, unit)} per ${per}.`
+      : `No ${unit}s in this range.`;
 
   const labelIdx = points.length <= 1 ? [0] : [0, Math.floor((points.length - 1) / 2), points.length - 1];
 
@@ -123,7 +123,7 @@ export function TimelineChart({ timeline, title = 'Listening over time' }: { tim
         <div className="max-h-72 overflow-auto rounded-md">
           <table className="w-full text-left text-caption">
             <caption className="sr-only">
-              {title}, {unit} per {per}
+              {title}, {unit}s per {per}
             </caption>
             <thead className="sticky top-0 bg-surface-high text-fg-2">
               <tr>
@@ -217,7 +217,7 @@ export function TimelineChart({ timeline, title = 'Listening over time' }: { tim
               }}
             >
               <div className="tabular text-body font-bold text-fg">
-                {value(tip, metric).toLocaleString()} {unit}
+                {formatAmount(value(tip, metric), unit)}
               </div>
               <div className="text-micro text-fg-2">{bucketLabel(tip.start, bucket, true)}</div>
             </div>

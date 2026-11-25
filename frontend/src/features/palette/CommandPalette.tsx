@@ -12,6 +12,7 @@ import { useDebounced } from '../search/useDebounced';
 import { useRecentSearches } from '../search/recentStore';
 import { Dialog } from './Dialog';
 import { fuzzyScore } from './fuzzy';
+import { plural } from '../album/format';
 
 interface Item {
   id: string;
@@ -82,7 +83,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         id: `pl:${p.id}`,
         group: 'Playlists',
         title: p.name,
-        subtitle: `${p.trackCount} songs`,
+        subtitle: plural(p.trackCount, 'song'),
         art: p.coverUrl ?? p.mosaic[0],
         icon: 'library',
         run: go(`/playlist/${p.id}`),

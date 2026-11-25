@@ -1,3 +1,4 @@
+import { menuKeyDown } from '../../ui/menuKeys';
 import { useNavigate } from 'react-router';
 import type { AlbumPage } from '../../api/types';
 import { queueActions } from '../../player/connect';
@@ -48,7 +49,7 @@ export function MoreSheet({ page, open, onClose, extra = [] }: { page: AlbumPage
   for (const e of extra) items.push({ label: e.label, icon: e.icon, danger: e.danger, disabled: e.disabled, run: e.onSelect });
   return (
     <Sheet open={open} onClose={onClose} title={page.title}>
-      <ul role="menu" className="px-2 pb-4">
+      <ul role="menu" onKeyDown={menuKeyDown} className="px-2 pb-4">
         {items.map((it) => (
           <li key={it.label} role="none">
             {it.disabled ? (

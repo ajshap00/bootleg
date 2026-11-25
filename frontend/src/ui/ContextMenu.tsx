@@ -1,3 +1,4 @@
+import { menuKeyDown } from './menuKeys';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -168,6 +169,7 @@ export function ContextMenu({ items, children, className, disabled, header, onHo
               <motion.div
                 ref={menu}
                 role="menu"
+                onKeyDown={menuKeyDown}
                 className="glass-float fixed z-menu origin-top-left rounded-md border p-1.5"
                 style={{ left: pos.left, top: pos.top, width: MENU_W }}
                 initial={{ opacity: 0, scale: 0.94 }}

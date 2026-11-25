@@ -8,6 +8,7 @@ import { IconButton } from '../../ui/IconButton';
 import { toast } from '../../ui/toast';
 import { Modal } from '../playlists/Modal';
 import { normalizeTime, parseDescription, parseTime } from './time';
+import { plural } from '../album/format';
 
 interface Row {
   key: number;
@@ -109,7 +110,7 @@ function EditorBody({ mixtape, onClose, onSave: save, onReset: reset, saving, re
     const before = rows;
     setRows(entries.map(makeRow));
     setPaste('');
-    toast(`Found ${entries.length} tracks`, { action: { label: 'Undo', onClick: () => setRows(before) } });
+    toast(`Found ${plural(entries.length, 'track')}`, { action: { label: 'Undo', onClick: () => setRows(before) } });
   };
 
   const onSave = async () => {

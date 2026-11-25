@@ -14,7 +14,7 @@ from .. import youtube_service as yt
 from ..auth import CurrentUser, current_user
 from ..cache import TTLCache
 from ..db import get_engine, run_db
-from ..errors import ApiError
+from ..errors import ApiError, not_found
 from ..models import MixtapeOverride, utcnow
 from ..titles import clean_title
 
@@ -30,7 +30,12 @@ class EntriesBody(s.Camel):
 async def _info(video_id: str) -> s.VideoInfo:
     if video_id.startswith("sc:"):  # a long SoundCloud upload: timestamps come from its description
         return await info_cache.get_or_set(video_id, lambda: sc.video_info(video_id))
-    return await info_cache.get_or_set(video_id, lambda: yt.video_info(video_id))
+    try:
+        return await info_cache.get_or_set(video_id, lambda: yt.video_info(video_id))
+    except yt.ExtractionError as exc:
+        if yt.is_not_found(exc):
+            raise not_found("video") from exc
+        raise
 
 
 def _override(video_id: str) -> list[s.MixtapeEntry] | None:

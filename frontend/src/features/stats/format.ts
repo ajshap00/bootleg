@@ -21,6 +21,12 @@ export function formatStreams(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? 'stream' : 'streams'}`;
 }
 
+/** "3 streams", "1 stream", "0.2 streams" (one decimal for small non-whole averages); unit is singular or plural. */
+export function formatAmount(n: number, unit: string): string {
+  const v = n < 10 && !Number.isInteger(n) ? Math.round(n * 10) / 10 : Math.round(n);
+  return `${v.toLocaleString()} ${v === 1 ? unit : `${unit}s`}`;
+}
+
 /** Axis ticks: in full under 10,000, compact above (12K, 1.2M). */
 export function formatTick(n: number, max: number): string {
   if (max < 10_000) return Math.round(n).toLocaleString();

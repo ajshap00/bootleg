@@ -2,6 +2,7 @@ import type { Track } from '../../api/types';
 import { toast } from '../../ui/toast';
 import { collectionKey, isDownloaded, useDownloads } from './store';
 import type { CollectionKind, DownloadedCollection, TrackDownload } from './store';
+import { plural } from '../album/format';
 
 // Cache names shared with the service worker (frontend/sw/sw.js).
 const AUDIO = 'bootleg-audio-v1';
@@ -53,7 +54,7 @@ function settleCollections(): void {
     next[c.key] = failed ? { ...c, status: 'error', error: `${failed} ${failed === 1 ? 'song' : 'songs'} failed` } : { ...c, status: 'done', error: undefined };
     changed = true;
     const quiet = quietKeys.delete(c.key);
-    if (failed || !quiet) toast(failed ? `Couldn't download ${failed} of ${c.videoIds.length} songs in ${c.title}` : `Downloaded ${c.title}`);
+    if (failed || !quiet) toast(failed ? `Couldn't download ${failed} of ${plural(c.videoIds.length, 'song')} in ${c.title}` : `Downloaded ${c.title}`);
   }
   if (changed) useDownloads.setState({ collections: next });
 }

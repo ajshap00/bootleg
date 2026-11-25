@@ -3,7 +3,7 @@ const full = new Intl.NumberFormat('en-US');
 
 /** "1.2B plays" (K/M/B, at most one decimal); null when the count is unknown. */
 export function compactPlays(n: number | null | undefined): string | null {
-  return n && n > 0 ? `${compact.format(n)} plays` : null;
+  return n && n > 0 ? `${compact.format(n)} ${n === 1 ? 'play' : 'plays'}` : null;
 }
 
 /**

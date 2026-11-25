@@ -5,6 +5,7 @@ import { FailedSheet } from './FailedDownloads';
 import { downloadCollection, downloadsSupported, removeCollection, retryCollection } from './manager';
 import type { CollectionInput } from './manager';
 import { collectionKey, useCollectionState, useDownloads, useFailedCount } from './store';
+import { plural } from '../album/format';
 
 /**
  * Download controls for a collection page's "More" menu, plus the failed-songs sheet the page must mount.
@@ -35,7 +36,7 @@ export function useCollectionDownload(collection: () => CollectionInput, { disab
       if (!disabled) items.push({ label: 'Download', icon: 'download', onSelect: () => void downloadCollection(collection()) });
     } else {
       if (status === 'downloading') {
-        items.push({ label: `Downloading ${done} of ${total} songs`, icon: 'download', disabled: true, onSelect: () => undefined });
+        items.push({ label: `Downloading ${done} of ${plural(total, 'song')}`, icon: 'download', disabled: true, onSelect: () => undefined });
       }
       if (failed > 0) {
         items.push({ label: `View ${failed} failed ${failed === 1 ? 'song' : 'songs'}`, icon: 'alert', danger: true, onSelect: () => setFailedOpen(true) });

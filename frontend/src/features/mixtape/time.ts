@@ -1,13 +1,13 @@
 import type { MixtapeEntry } from '../../api/types';
 
 const TIME = String.raw`\d{1,3}:\d{2}(?::\d{2})?`;
-const LEAD = new RegExp(String.raw`^[\[(]?(${TIME})[\])]?\s*[-–—:|.]?\s*(.+)$`);
+const LEAD = new RegExp(String.raw`^[\[(]?(${TIME})[\])]?(?:\s*[-–—]\s*${TIME}(?!\d))?\s*[-–—:|.]?\s*(.+)$`);
 const TRAIL = new RegExp(String.raw`^(.+?)\s*[-–—:|]?\s*[\[(](${TIME})[\])]\s*$|^(.+?)\s+[-–—]?\s*(${TIME})\s*$`);
 const NUMBERING = /^\s*\d{1,3}[.)]\s+/;
 
 /** "m:ss" or "h:mm:ss" to seconds; null when malformed. */
 export function parseTime(text: string): number | null {
-  const m = /^\s*(\d{1,3}):([0-5]?\d)(?::([0-5]?\d))?\s*$/.exec(text);
+  const m = /^\s*(\d{1,3}):([0-5]\d)(?::([0-5]\d))?\s*$/.exec(text);
   if (!m) return null;
   const a = Number(m[1]);
   const b = Number(m[2]);

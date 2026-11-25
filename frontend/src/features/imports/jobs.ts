@@ -10,6 +10,7 @@ import type { JobAction, JobKind, JobResults, Jobs } from './jobState';
 import { useImportStore } from './importStore';
 import { uploadHistory } from './upload';
 import { youtubeImportSummary } from './utils';
+import { plural } from '../album/format';
 
 interface JobsState {
   jobs: Jobs;
@@ -118,7 +119,7 @@ export function runSpotifyImport(file: File): void {
       useImportStore.getState().setPreview(preview);
       finish('spotify', null);
       dismissJob('spotify'); // the preview in importStore is the result now
-      if (!onImportPage()) toast(`Matched ${preview.matches.length} songs. Ready to review`, { duration: 8000, action: { label: 'Review', onClick: () => navigator?.('/import') } });
+      if (!onImportPage()) toast(`Matched ${plural(preview.matches.length, 'song')}. Ready to review`, { duration: 8000, action: { label: 'Review', onClick: () => navigator?.('/import') } });
     })
     .catch((e: unknown) => {
       fail('spotify', e);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
+import { releaseStamp } from './releaseStamp';
 import { useArtistImages, useHistory, useLikeIds, useLikes, usePlaylists, useShares } from '../../api/queries';
 import type { PlaylistSummary, Share } from '../../api/types';
 import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
@@ -129,16 +130,6 @@ function LikedCard({ count }: { count: number }) {
 }
 
 const RELEASE_KIND = { album: 'Album', single: 'Single', ep: 'EP' } as const;
-const DAY = 24 * 3600 * 1000;
-
-function releaseStamp(date: string, now = Date.now()): string {
-  const t = new Date(`${date}T12:00:00`).getTime();
-  const days = Math.floor((now - t) / DAY);
-  if (days <= 0) return 'Today';
-  if (days < 7) return days === 1 ? 'Yesterday' : `${days} days ago`;
-  return new Date(t).toLocaleDateString('en', { month: 'short', day: 'numeric' });
-}
-
 function releaseItem(r: NewRelease): HomeItem {
   return asItem({ kind: 'album', id: r.browseId, title: r.title, subtitle: r.artist, artworkUrl: r.artworkUrl });
 }

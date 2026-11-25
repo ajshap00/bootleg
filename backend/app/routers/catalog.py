@@ -11,7 +11,6 @@ from typing import Annotated, TypeVar
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import ValidationError
 from sqlmodel import Session
-from ytmusicapi.exceptions import YTMusicUserError
 
 from .. import catalog_merge as cm
 from .. import custom_albums
@@ -344,7 +343,13 @@ async def artist(browse_id: str, request: Request, prefetch: bool = False) -> s.
         _prewarm_unreleased(browse_id)
         _prewarm_unofficial(browse_id, request)
         _prewarm_youtube(browse_id)
-    return await _with_custom_albums(await ov.apply_overrides(await artist_page(browse_id, refresh=not prefetch)))
+    try:
+        page = await artist_page(browse_id, refresh=not prefetch)
+    except yt.ExtractionError as exc:
+        if yt.is_not_found(exc):
+            raise not_found("artist") from exc
+        raise
+    return await _with_custom_albums(await ov.apply_overrides(page))
 
 
 @router.get("/artist/{browse_id}/youtube", response_model=list[s.Track])
@@ -505,11 +510,7 @@ def _no_such_album(exc: yt.ExtractionError) -> bool:
     """YT Music has no album with that id (not a failed call): ytmusicapi rejects the id itself
     (YTMusicUserError), or the browse answer has no `contents` at all and its parser fails on that
     first key. A layout change fails deeper in the path and stays an upstream error (502)."""
-    cause = exc.__cause__
-    if isinstance(cause, YTMusicUserError):
-        return True
-    detail = str(cause.args[0]) if isinstance(cause, KeyError) and cause.args else ""
-    return detail.startswith("Unable to find 'contents' using path ['contents',")
+    return yt.is_not_found(exc)
 
 
 async def _album_with_catalog(browse_id: str) -> tuple[s.AlbumPage, bool]:
@@ -546,7 +547,13 @@ async def ytplaylist(playlist_id: str) -> s.AlbumPage:
     if playlist_id.startswith("sc:"):  # a SoundCloud set (search "SoundCloud" shelf)
         sc.sc_id(playlist_id)
         return await ov.apply_overrides(await playlist_cache.get_or_set(playlist_id, lambda: sc.set_page(playlist_id)))
-    return await ov.apply_overrides(await playlist_cache.get_or_set(playlist_id, lambda: yt.playlist(playlist_id)))
+    try:
+        page = await playlist_cache.get_or_set(playlist_id, lambda: yt.playlist(playlist_id))
+    except yt.ExtractionError as exc:
+        if yt.is_not_found(exc):
+            raise not_found("playlist") from exc
+        raise
+    return await ov.apply_overrides(page)
 
 
 @router.get("/track/{video_id}", response_model=s.Track)

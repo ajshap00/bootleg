@@ -25,6 +25,7 @@ import anyio.to_thread
 import httpx
 from anyio import CapacityLimiter
 from starlette.concurrency import run_in_threadpool
+from ytmusicapi.exceptions import YTMusicServerError, YTMusicUserError
 
 from . import attribution
 from . import schemas as s
@@ -72,6 +73,24 @@ class ExtractionError(Exception):
         detail = f"{what}: {str(cause).strip().splitlines()[-1][:200]}" if cause else what
         self.message = f"{detail} ... {EXTRACTION_HINT}"
         super().__init__(self.message)
+
+
+def is_not_found(exc: BaseException) -> bool:
+    """The id names nothing on YouTube (not a failed call): ytmusicapi rejects it (user error, HTTP 400),
+    the browse answer has no `contents` at all, or yt-dlp reports the video unavailable / the id truncated.
+    A layout change fails deeper in the path and stays an upstream error (502)."""
+    while exc is not None:
+        if isinstance(exc, YTMusicUserError):
+            return True
+        text = str(exc.args[0]) if exc.args else ""
+        if isinstance(exc, YTMusicServerError) and "HTTP 400" in text:
+            return True
+        if isinstance(exc, KeyError) and text.startswith("Unable to find 'contents' using path ['contents',"):
+            return True
+        if type(exc).__name__ == "DownloadError" and ("This video is unavailable" in text or "Incomplete YouTube ID" in text):
+            return True
+        exc = exc.__cause__
+    return False
 
 
 class AgeRestrictedError(ExtractionError):
