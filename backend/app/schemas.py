@@ -666,3 +666,41 @@ class RediscoverArtist(Camel):
 class HomeRediscover(Camel):
     albums: list[RediscoverAlbum]
     artists: list[RediscoverArtist]
+
+
+class ForYouArtist(Camel):
+    name: str
+    artist_id: str
+    artwork_url: str | None = None
+    because: str | None = None  # the user's artist whose songs led here
+
+
+class HomeForYou(Camel):
+    tracks: list[Track]
+    artists: list[ForYouArtist]
+    pending: bool
+    updated_at: str | None = None
+
+
+class DiveInAlbum(Camel):
+    key: str
+    title: str
+    artist: str
+    album_id: str
+    artwork_url: str | None = None
+    played_tracks: int
+    track_count: int | None = None
+
+
+class DiveInArtist(Camel):
+    key: str
+    name: str
+    artist_id: str
+    artwork_url: str | None = None
+    played_tracks: int
+    streams: int
+
+
+class HomeDiveIn(Camel):
+    albums: list[DiveInAlbum]
+    artists: list[DiveInArtist]

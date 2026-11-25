@@ -6,11 +6,14 @@ import { prefetchAlbum, prefetchArtist, prefetchOnView, prefetchYtPlaylist, useP
 import { Artwork } from '../../ui/Artwork';
 import { Icon } from '../../ui/Icons';
 import { Pressable, PressableLink } from '../../ui/Pressable';
-import { transport } from '../../player/connect';
-import { useIsPlayingFrom, useIsPlayingNow } from '../../player/playSource';
+import type { Track } from '../../api/types';
+import { transport, useDisplayTrack } from '../../player/connect';
+import { playOrToggle, useIsPlayingFrom, useIsPlayingNow } from '../../player/playSource';
+import { usePlayerStore } from '../../player/store';
 import type { PlaybackContext } from '../../player/store';
 import { cn } from '../../ui/cn';
 import { PlaylistArt } from '../library';
+import { Mosaic } from '../playlists';
 import { entityRoute } from './entity';
 import type { HomeItem } from './feed';
 import { playCollection } from './playCollection';
@@ -179,6 +182,84 @@ export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: s
         />
       </div>
     </div>
+  );
+}
+
+const DISC =
+  'fill-accent flex size-11 items-center justify-center rounded-full shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100';
+
+/**
+ * A card that plays songs rather than opening a page: the whole card is the play button, and the
+ * accent disc over the art only shows what a tap does.
+ */
+function PlayCard({
+  art,
+  title,
+  meta,
+  label,
+  playing,
+  onPlay,
+}: {
+  art: ReactNode;
+  title: string;
+  meta: string;
+  label: string;
+  playing: boolean;
+  onPlay: () => void;
+}) {
+  return (
+    <Pressable aria-label={label} onClick={onPlay} className="group/card relative flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
+      <div className={cn('relative w-full rounded-md', LIFT)}>
+        {art}
+        <span aria-hidden="true" className={cn('absolute right-2.5 bottom-2.5', DISC)} data-playing={playing}>
+          <Icon name={playing ? 'pause' : 'play'} size={20} className={playing ? '' : 'translate-x-px'} />
+        </span>
+      </div>
+      <div className="flex w-full min-w-0 flex-col gap-0.5">
+        <span title={title} className="truncate text-body font-semibold text-fg">{title}</span>
+        <span className="truncate text-caption text-fg-2">{meta}</span>
+      </div>
+    </Pressable>
+  );
+}
+
+const MIX_TITLE = 'Your For You mix';
+const MIX_CONTEXT: PlaybackContext = { kind: 'other', label: MIX_TITLE };
+
+/** First card of the For you shelf: a collage of the first covers; plays every song in order. */
+export function MixCard({ tracks }: { tracks: Track[] }) {
+  const playing = useIsPlayingNow(MIX_CONTEXT);
+  const urls = tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u);
+  return (
+    <PlayCard
+      art={<Mosaic urls={urls} className="w-full" />}
+      title={MIX_TITLE}
+      meta={`${tracks.length} ${tracks.length === 1 ? 'song' : 'songs'} you haven't heard`}
+      label={playing ? `Pause ${MIX_TITLE}` : `Play ${MIX_TITLE}`}
+      playing={playing}
+      onPlay={() => playOrToggle(tracks.slice(), 0, MIX_CONTEXT)}
+    />
+  );
+}
+
+/** A song of the mix: plays the whole mix from this song. */
+export function MixTrackCard({ tracks, index }: { tracks: Track[]; index: number }) {
+  const track = tracks[index]!;
+  const from = useIsPlayingNow(MIX_CONTEXT);
+  const current = useDisplayTrack()?.id === track.id;
+  const playing = from && current;
+  return (
+    <PlayCard
+      art={<Artwork src={track.artworkUrl} alt="" className="w-full" fallback={<ArtInitials name={track.title} className="text-heading" />} />}
+      title={track.title}
+      meta={track.artist}
+      label={playing ? `Pause ${track.title}` : `Play ${track.title}`}
+      playing={playing}
+      onPlay={() => {
+        if (playing) transport.toggle();
+        else usePlayerStore.getState().play(tracks.slice(), index, MIX_CONTEXT);
+      }}
+    />
   );
 }
 

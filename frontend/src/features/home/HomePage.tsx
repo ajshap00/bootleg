@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,12 +19,12 @@ import { LikedArt, PlaylistArt } from '../library';
 import { useRecentSearches } from '../search/recentStore';
 import { useIsOffline } from '../../api/connectivity';
 import { OfflineDownloads } from '../downloads';
-import { useNewReleases, useRediscover } from './api';
+import { useDiveIn, useForYou, useNewReleases, useRediscover } from './api';
 import type { NewRelease } from './api';
 import { asItem, pickHero, preferUnseen, playedEntities, quickMix, recentCollections, scoreItems, searchEntities, topArtists } from './feed';
 import type { HomeItem } from './feed';
 import { entityRoute } from './entity';
-import { CollectionCard, QuickTile } from './HomeCards';
+import { CollectionCard, MixCard, MixTrackCard, QuickTile } from './HomeCards';
 import { HomeHero, LikedHero, WelcomeHero } from './HomeHero';
 import { readVisits } from './visits';
 import { useDocumentTitle } from '../../ui/useDocumentTitle';
@@ -34,6 +34,8 @@ const SHARED_RECENT_MS = 7 * 24 * 3600 * 1000;
 const QUICK_COUNT = 8;
 const QUICK_PHONE = 6;
 const SHELF_COUNT = 14;
+/** Song cards after the mix card; the mix itself plays every track. */
+const MIX_SHOWN = 12;
 const GUTTER = 'px-4 lg:px-8';
 const BIG_CARD = 'w-40 sm:w-44 lg:w-52';
 /**
@@ -199,6 +201,9 @@ export function HomePage() {
   const likeIds = useLikeIds();
   const rediscover = useRediscover();
   const releases = useNewReleases().data?.items ?? [];
+  const forYou = useForYou();
+  const diveIn = useDiveIn();
+  const mix = forYou.data?.tracks ?? [];
   const shares = useShares().data;
   const shared = (shares ?? []).filter((s) => s.playlist && (!s.seen || isRecentShare(s)));
   const terms = useRecentSearches((s) => s.items);
@@ -233,19 +238,57 @@ export function HomePage() {
     return { hero, quick, recent, artists, fromSearch, seen };
   }, [history.data, qc, visits, terms, mine]);
 
+  const suggested = useMemo(
+    () =>
+      (forYou.data?.artists ?? []).map((a) => ({
+        item: asItem({ kind: 'artist', id: a.artistId, title: a.name, artworkUrl: a.artworkUrl }),
+        label: a.because ? `Because you like ${a.because}` : 'Artist',
+      })),
+    [forYou.data],
+  );
+
+  const dive = useMemo(() => {
+    const d = diveIn.data;
+    if (!d) return [];
+    const all = [
+      ...d.albums.map((a) => ({
+        item: asItem({ kind: 'album', id: a.albumId, title: a.title, subtitle: a.artist, artworkUrl: a.artworkUrl }),
+        label:
+          a.trackCount != null
+            ? `You've played ${a.playedTracks} of ${a.trackCount}`
+            : `You've played ${a.playedTracks} ${a.playedTracks === 1 ? 'song' : 'songs'}`,
+      })),
+      ...d.artists.map((a) => ({
+        item: asItem({ kind: 'artist', id: a.artistId, title: a.name, artworkUrl: a.artworkUrl }),
+        label: `${a.playedTracks} ${a.playedTracks === 1 ? 'song' : 'songs'} played`,
+      })),
+    ];
+    return all.filter((x) => !feed.seen.has(x.item.key)).slice(0, SHELF_COUNT);
+  }, [diveIn.data, feed.seen]);
+
   // Artist pictures in one batched request, most prominent first; initials show while loading or when there is none.
   const artistIds = useMemo(
     () =>
-      [...(feed.hero ? [feed.hero] : []), ...feed.quick, ...feed.recent, ...feed.artists, ...feed.fromSearch]
+      [
+        ...(feed.hero ? [feed.hero] : []),
+        ...feed.quick,
+        ...feed.recent,
+        ...feed.artists,
+        ...feed.fromSearch,
+        ...suggested.map((x) => x.item),
+        ...dive.map((x) => x.item),
+      ]
         .filter((i) => i.kind === 'artist' && !i.artworkUrl)
         .map((i) => i.id),
-    [feed],
+    [feed, suggested, dive],
   );
   const images = useArtistImages(artistIds).data;
+  const pic = useCallback(
+    (i: HomeItem): HomeItem => (images && i.kind === 'artist' && !i.artworkUrl && images[i.id] ? { ...i, artworkUrl: images[i.id] } : i),
+    [images],
+  );
   const withArt = useMemo(() => {
     if (!images) return feed;
-    const pic = (i: HomeItem): HomeItem =>
-      i.kind === 'artist' && !i.artworkUrl && images[i.id] ? { ...i, artworkUrl: images[i.id] } : i;
     return {
       ...feed,
       hero: feed.hero && pic(feed.hero),
@@ -254,7 +297,7 @@ export function HomePage() {
       artists: feed.artists.map(pic),
       fromSearch: feed.fromSearch.map(pic),
     };
-  }, [feed, images]);
+  }, [feed, images, pic]);
 
   const back = useMemo(() => {
     const d = rediscover.data;
@@ -325,6 +368,23 @@ export function HomePage() {
           )}
           {withArt.recent.length > 0 && section(<ItemShelf title="Recently played" items={withArt.recent} seeAll={<SeeAll to="/library/history" />} />)}
           {releases.length > 0 && section(<NewReleases items={releases} />)}
+          {mix.length > 0 &&
+            section(
+              <Shelf title="For you" gutter={GUTTER}>
+                {[
+                  <MixCard key="mix" tracks={mix} />,
+                  ...mix.slice(0, MIX_SHOWN).map((t, i) => <MixTrackCard key={`${i}:${t.id}`}tracks={mix} index={i} />),
+                ]}
+              </Shelf>,
+            )}
+          {suggested.length > 0 &&
+            section(
+              <Shelf title="Artists you might like" gutter={GUTTER}>
+                {suggested.map(({ item, label }) => (
+                  <CollectionCard key={item.key} item={pic(item)} meta={label} />
+                ))}
+              </Shelf>,
+            )}
           {withArt.artists.length > 0 && section(<ItemShelf title="Your top artists" items={withArt.artists} seeAll={<SeeAll to="/stats" />} />)}
           {(likeCount > 0 || mine.length > 0) &&
             section(
@@ -340,6 +400,14 @@ export function HomePage() {
               <Shelf title="Rediscover" gutter={GUTTER}>
                 {back.map(({ item, label }) => (
                   <CollectionCard key={item.key} item={item} meta={label} />
+                ))}
+              </Shelf>,
+            )}
+          {dive.length > 0 &&
+            section(
+              <Shelf title="Dive in" gutter={GUTTER}>
+                {dive.map(({ item, label }) => (
+                  <CollectionCard key={item.key} item={pic(item)} meta={label} />
                 ))}
               </Shelf>,
             )}

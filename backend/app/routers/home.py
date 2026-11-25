@@ -1,30 +1,39 @@
-"""Home page data: new releases from your top artists (Spotify, background refresh) and
-albums / artists you have not played for a while (DB only).
+"""Home page data: new releases from your top artists (Spotify, background refresh), songs and
+artists picked for you (YouTube Music radio, background refresh), albums / artists you have not
+played for a while and albums / artists to dive into (DB only).
 
-`/new-releases` never waits on Spotify: a stale or missing per-user result starts one background
-refresh (`refresh_new_releases`) and the request returns what it has with `pending: true`. The
-result lives in `ExternalCache` (`home:new-releases:<user id>`).
+`/new-releases` and `/for-you` never wait on the network: a stale or missing per-user result
+starts one background refresh (`refresh_new_releases`, `refresh_for_you`) and the request returns
+what it has with `pending: true`. Results live in `ExternalCache` (`home:new-releases:<user id>`,
+`home:for-you:<user id>`).
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import re
 import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from .. import catalog_merge, external_cache
 from .. import schemas as s
 from .. import spotify_catalog as spc
+from .. import spotify_match as sm
 from .. import stats_agg as sa
+from .. import youtube_service as yt
 from ..auth import CurrentUser, current_user
 from ..db import get_engine, run_db
-from ..models import ExternalCache
-from ..tracks_repo import iso
-from .stats import _context, period
+from ..models import ExternalCache, Like
+from ..titles import primary_artist
+from ..tracks_repo import RESOLVE_PREFIXES, iso, parse_track
+from .stats import _context, _metas, _per_track, period
 
 log = logging.getLogger("bootleg.home")
 
@@ -185,3 +194,362 @@ def _rediscover(user_id: int) -> s.HomeRediscover:
 @router.get("/rediscover", response_model=s.HomeRediscover)
 async def rediscover(user: CurrentUser) -> s.HomeRediscover:
     return await run_db(_rediscover, user.id)
+
+
+# ---------------------------------------------------------------- for you
+
+FY_SEEDS = 8  # songs whose YouTube Music radio is read, at most one per artist
+FY_SEED_SCAN = 80  # songs looked at to find FY_SEEDS with a playable YouTube id
+FY_RELATED = 25  # radio tracks per seed
+FY_CONCURRENCY = 3
+FY_POOL = 100  # candidates cached
+FY_POOL_PER_ARTIST = 3
+FY_TRACKS = 30  # returned per request
+FY_PER_ARTIST = 2
+FY_ARTISTS = 12
+FY_ARTIST_POOL = 40
+FY_FRESH = timedelta(hours=12)
+FY_FRESH_PARTIAL = timedelta(minutes=30)  # some seeds failed
+FY_FRESH_EMPTY = timedelta(hours=1)  # no usable seed yet: new plays may give one soon
+# Radio tracks that are another take of a song, not a song to recommend.
+FY_JUNK_LABELS = {"live", "remix", "sped_up", "slowed", "fan_made", "leak", "mixtape"}
+FY_FILLER = re.compile(r"\b(interlude|skit|intro|outro|bonus)\b", re.I)  # album filler, not a pick
+
+_fy_tasks: dict[int, asyncio.Task[None]] = {}
+_fy_failed_at: dict[int, float] = {}  # user id -> monotonic time of the last refresh where every seed failed
+
+
+def _fy_key(user_id: int) -> str:
+    return f"home:for-you:{user_id}"
+
+
+def _read_key(key: str) -> tuple[dict, datetime] | None:
+    with Session(get_engine()) as session:
+        row = session.get(ExternalCache, key)
+        return (json.loads(row.value_json), _utc(row.fetched_at)) if row else None
+
+
+def _name_key(name: str | None) -> str:
+    return sa.key_of(primary_artist(name or ""))
+
+
+@dataclass
+class _Mine:
+    """What the user already knows, keyed like Stats: song keys and artist keys of every played or
+    liked track, plus the normalized name of every credited artist on them."""
+
+    ident: sa.Identity
+    metas: dict[str, sa.Meta]
+    likes: list[str]  # liked track ids, newest first
+    songs: set[str]
+    artists: set[str]
+    names: set[str]
+    by_name: dict[str, str]  # normalized primary artist name -> artist key
+
+    def artist_key(self, artist: str, artist_id: str | None) -> str:
+        """The Stats artist key a track outside the user's library would get."""
+        if artist_id and artist_id in self.ident.artists:
+            return artist_id
+        name = _name_key(artist)
+        return self.by_name.get(name) or artist_id or f"name:{sa.norm(primary_artist(artist)) or name}"
+
+    def song_key(self, t: s.Track) -> str:
+        return f"{self.artist_key(t.artist, t.artist_id)}|{sa.song_title(t.title)}"
+
+    def knows_artist(self, name: str, artist_id: str | None) -> bool:
+        return self.artist_key(name, artist_id) in self.artists or _name_key(name) in self.names
+
+
+def _mine(session: Session, user_id: int) -> _Mine:
+    all_time = _per_track(session, user_id, period(days=0, from_=None, to=None, tz=0))
+    likes = list(session.exec(
+        select(Like.track_id).where(Like.user_id == user_id).order_by(col(Like.created_at).desc())).all())
+    metas = _metas(session, list(set(all_time) | set(likes)))
+    # Liked-only tracks weigh 0, so they never pick an artist's name or id (as in taste.build).
+    ident = sa.build_identity(metas.values(), {tid: all_time[tid].streams if tid in all_time else 0 for tid in metas})
+    songs: set[str] = set()
+    artists: set[str] = set()
+    names: set[str] = set()
+    by_name: dict[str, str] = {}
+    for tid, m in metas.items():
+        if tid not in ident.artist_of:
+            continue
+        songs.add(ident.song_of[tid])
+        artists.add(ident.artist_of[tid])
+        by_name.setdefault(_name_key(m.artist), ident.artist_of[tid])
+        names.update(sa.key_of(primary_artist(a)) for a in [m.artist, *sm.split_artists(m.artist)] if a)
+    return _Mine(ident, metas, likes, songs, artists, names, by_name)
+
+
+def _yt_video(track: s.Track | None) -> str | None:
+    if track is None or track.source not in ("ytmusic", "youtube"):
+        return None
+    vid = track.video_id
+    return vid if vid and not vid.startswith(RESOLVE_PREFIXES) and len(vid) == 11 else None
+
+
+def _cached_import_video(track_id: str, track: s.Track | None) -> str | None:
+    """The YouTube id a `spotify:` track resolves to, from the cached resolve answer only (the row
+    is built as `spotify_enrich._yt_row` builds it). None when nothing is cached."""
+    from . import imports  # late: that router imports most of the app
+
+    if not track_id.startswith("spotify:"):
+        return None
+    row = None
+    if (sp_id := spc.parse_id(track_id)) and (hit := external_cache.read_cache(f"spcat:track:{sp_id}", spc.TRACK_TTL)):
+        row = imports._row_from_catalog(hit["v"]) if hit.get("v") else None
+    if row is None and track is not None and track.source == "spotify":
+        row = sm.CsvRow(track.title, track.artist, track.album, None)
+    if row is None:
+        return None
+    cached = external_cache.read_cache(sm.cache_key(row, "full"), imports.CACHE_TTL)
+    if not cached or not cached.get("match"):
+        return None
+    try:
+        result = imports.MatchResult(
+            s.Track.model_validate(cached["match"]), cached["confidence"],
+            [s.Track.model_validate(t) for t in cached.get("alternatives") or []])
+    except Exception:  # noqa: BLE001 - an unreadable cache row is a miss
+        return None
+    return _yt_video(imports.pick_match(row, result))
+
+
+def _seeds(user_id: int) -> tuple[list[tuple[str, str]], _Mine]:
+    """([(YouTube video id, artist name)], what the user knows): the most streamed songs of the last RECENT_DAYS and the
+    newest liked songs, alternating, at most one per artist. Ids come from the DB and cache only."""
+    with Session(get_engine()) as session:
+        mine = _mine(session, user_id)
+        recent = _per_track(session, user_id, period(days=RECENT_DAYS, from_=None, to=None, tz=0))
+    ident = mine.ident
+    tracks_of: defaultdict[str, list[str]] = defaultdict(list)
+    for tid in mine.metas:
+        if tid in ident.song_of:
+            tracks_of[ident.song_of[tid]].append(tid)
+    played: Counter[str] = Counter()
+    for tid, agg in recent.items():
+        if agg.streams and tid in ident.song_of:
+            played[ident.song_of[tid]] += agg.streams
+    top = [k for k, _n in sorted(played.items(), key=lambda kv: (-kv[1], kv[0]))]
+    liked = list(dict.fromkeys(ident.song_of[t] for t in mine.likes if t in ident.song_of))
+    order: list[str] = []
+    for i in range(max(len(top), len(liked))):
+        for k in (top[i] if i < len(top) else None, liked[i] if i < len(liked) else None):
+            if k and k not in order:
+                order.append(k)
+    out: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for song in order[:FY_SEED_SCAN]:
+        artist = ident.artist_of[tracks_of[song][0]]
+        if artist in used:
+            continue
+        rep = ident.song_track[song]
+        video = None
+        for tid in [rep] + [t for t in tracks_of[song] if t != rep]:
+            track = parse_track(mine.metas[tid].data)
+            video = _yt_video(track) or _cached_import_video(tid, track)
+            if video:
+                break
+        if video:
+            used.add(artist)
+            out.append((video, ident.artists[artist].name))
+            if len(out) >= FY_SEEDS:
+                break
+    return out, mine
+
+
+def _is_song(t: s.Track) -> bool:
+    """A YouTube Music song (not a video or an upload) in its studio version."""
+    if t.source != "ytmusic" or not (t.album_id or t.album):
+        return False
+    return not (set(t.labels) & FY_JUNK_LABELS) and not sm.has_own_version(t.title) and not FY_FILLER.search(t.title)
+
+
+async def _related(video_id: str) -> list[s.Track] | None:
+    try:
+        return await yt.related(video_id, FY_RELATED)
+    except Exception as exc:  # noqa: BLE001 - one seed failing must not stop the others
+        log.info("for you: radio of %s failed: %s", video_id, exc)
+        return None
+
+
+async def refresh_for_you(user_id: int) -> None:
+    """Read the radio of the user's seed songs and cache the ranked candidates and artists."""
+    seeds, mine = await run_db(_seeds, user_id)
+    slots = asyncio.Semaphore(FY_CONCURRENCY)
+
+    async def one(video_id: str) -> list[s.Track] | None:
+        async with slots:
+            return await _related(video_id)
+
+    results = await asyncio.gather(*(one(v) for v, _a in seeds))
+    ok = sum(r is not None for r in results)
+    if seeds and ok == 0:
+        _fy_failed_at[user_id] = time.monotonic()  # the old cache stays; polls stop until the cooldown ends
+        return
+    _fy_failed_at.pop(user_id, None)
+    seed_ids = {v for v, _a in seeds}
+    # One song can come back under several ids: merge by artist name + song title.
+    pool: dict[str, dict[str, Any]] = {}
+    for (_vid, because), found in zip(seeds, results):
+        hits: set[str] = set()
+        for pos, t in enumerate(found or []):
+            if t.video_id in seed_ids or not _is_song(t) or mine.song_key(t) in mine.songs:
+                continue
+            key = f"{_name_key(t.artist)}|{sa.song_title(t.title)}"
+            if key in hits:
+                continue
+            hits.add(key)
+            c = pool.setdefault(key, {"track": t, "seeds": 0, "pos": pos, "because": because})
+            c["seeds"] += 1
+            c["pos"] = min(c["pos"], pos)
+    ranked = sorted(pool.values(), key=lambda c: (-c["seeds"], c["pos"], c["track"].title.lower()))
+
+    per_artist: Counter[str] = Counter()
+    tracks: list[dict[str, Any]] = []
+    artists: dict[str, dict[str, Any]] = {}  # artist id -> name, because, songs, first rank
+    for i, c in enumerate(ranked):
+        t: s.Track = c["track"]
+        if t.artist_id and not mine.knows_artist(t.artist, t.artist_id):
+            a = artists.setdefault(t.artist_id, {"name": primary_artist(t.artist), "because": c["because"], "n": 0, "first": i})
+            a["n"] += 1
+        name = _name_key(t.artist)
+        if per_artist[name] >= FY_POOL_PER_ARTIST or len(tracks) >= FY_POOL:
+            continue
+        per_artist[name] += 1
+        tracks.append({"track": t.model_dump(mode="json", by_alias=True), "because": c["because"]})
+    top_artists = sorted(artists.items(), key=lambda kv: (-kv[1]["n"], kv[1]["first"]))[:FY_ARTIST_POOL]
+    value = {
+        "tracks": tracks,
+        "artists": [s.ForYouArtist(name=a["name"], artist_id=aid, because=a["because"]).model_dump(by_alias=True)
+                    for aid, a in top_artists],
+        "complete": ok == len(seeds),
+        "seeds": len(seeds),
+    }
+    await run_db(external_cache.write_cache, _fy_key(user_id), value)
+
+
+def _start_for_you(user_id: int) -> None:
+    task = _fy_tasks.get(user_id)
+    if task is not None and not task.done():
+        return
+
+    async def job() -> None:
+        try:
+            await refresh_for_you(user_id)
+        except Exception:  # noqa: BLE001 - a background job must not die loudly
+            log.exception("for you refresh failed")
+        finally:
+            _fy_tasks.pop(user_id, None)
+
+    _fy_tasks[user_id] = asyncio.create_task(job())
+
+
+def _for_you_view(user_id: int) -> tuple[bool, s.HomeForYou, dict | None, datetime | None]:
+    """(has history, the cached pool filtered against what the user knows now, raw cache, fetched at)."""
+    empty = s.HomeForYou(tracks=[], artists=[], pending=False, updated_at=None)
+    hit = _read_key(_fy_key(user_id))
+    with Session(get_engine()) as session:
+        mine = _mine(session, user_id)
+    if not mine.metas:
+        return False, empty, None, None
+    if hit is None:
+        return True, empty, None, None
+    data, fetched = hit
+    tracks: list[s.Track] = []
+    per_artist: Counter[str] = Counter()
+    for c in data.get("tracks") or []:
+        t = s.Track.model_validate(c["track"])
+        key = mine.artist_key(t.artist, t.artist_id)
+        if mine.song_key(t) in mine.songs or per_artist[key] >= FY_PER_ARTIST:
+            continue
+        per_artist[key] += 1
+        tracks.append(t)
+        if len(tracks) >= FY_TRACKS:
+            break
+    artists = [
+        a for a in (s.ForYouArtist.model_validate(x) for x in data.get("artists") or [])
+        if not mine.knows_artist(a.name, a.artist_id)
+    ][:FY_ARTISTS]
+    return True, s.HomeForYou(tracks=tracks, artists=artists, pending=False, updated_at=iso(fetched)), data, fetched
+
+
+@router.get("/for-you", response_model=s.HomeForYou)
+async def for_you(user: CurrentUser) -> s.HomeForYou:
+    history, view, data, fetched = await run_db(_for_you_view, user.id)
+    if not history:  # nothing played or liked yet: nothing to seed from, nothing to wait for
+        return view
+    if data is not None and fetched is not None:
+        ttl = FY_FRESH_EMPTY if not data.get("seeds") else FY_FRESH if data.get("complete") else FY_FRESH_PARTIAL
+        if datetime.now(timezone.utc) - fetched <= ttl:
+            return view
+    failed = _fy_failed_at.get(user.id)
+    if failed is not None and time.monotonic() - failed < FAIL_COOLDOWN:
+        return view
+    _start_for_you(user.id)
+    return view.model_copy(update={"pending": True})
+
+
+# ---------------------------------------------------------------- dive in
+
+DIVE_LIMIT = 12
+DIVE_MAX_ALBUM_SONGS = 2  # albums with at most this many distinct songs streamed
+DIVE_UNHEARD = 3  # ... and at least this many songs left, when the track count is known
+DIVE_MIN_ARTIST_STREAMS = 3
+DIVE_MAX_ARTIST_SONGS = 3
+DIVE_SKIP_TOP_ARTISTS = 10  # the top artists shelf already shows these
+
+
+def _album_track_count(album_id: str) -> int | None:
+    """Tracks on an album, when a cached catalog listing knows (Spotify catalog albums only)."""
+    sp_id = spc.parse_id(album_id)
+    if not sp_id:
+        return None
+    hit = external_cache.read_cache(f"spcat:album:{sp_id}", spc.ALBUM_TTL)
+    v = hit.get("v") if hit else None
+    return len(v["tracks"]) if v and v.get("tracks") else None
+
+
+def _dive_in(user_id: int) -> s.HomeDiveIn:
+    with Session(get_engine()) as session:
+        ctx = _context(session, user_id, period(days=0, from_=None, to=None, tz=0))
+    album_songs: defaultdict[str, set[str]] = defaultdict(set)
+    for tid, agg in ctx.all_time.items():
+        if agg.streams and tid in ctx.ident.album_of:
+            album_songs[ctx.ident.album_of[tid]].add(ctx.ident.song_of[tid])
+    albums: list[s.DiveInAlbum] = []
+    for k, _acc in sa.ranked(ctx.roll.albums, "streams", lambda k: ctx.ident.albums[k].title.lower()):
+        a = ctx.ident.albums[k]
+        n = len(album_songs.get(k, ()))
+        if not a.album_id or not 1 <= n <= DIVE_MAX_ALBUM_SONGS:
+            continue
+        count = _album_track_count(a.album_id)
+        if count is not None and count < n + DIVE_UNHEARD:
+            continue
+        # Track count unknown (YouTube albums): skip singles, i.e. "X - Single" or a release named after
+        # the songs heard ("A / B" double singles included).
+        if count is None:
+            heard = [song.split("|", 1)[-1] for song in album_songs[k]]
+            name = sa.song_title(a.title)
+            if "- single" in a.title.lower() or any(h in name or name in h for h in heard):
+                continue
+        albums.append(s.DiveInAlbum(
+            key=k, title=a.title, artist=ctx.ident.artists[a.artist_key].name, album_id=a.album_id,
+            artwork_url=a.artwork_url, played_tracks=n, track_count=count))
+        if len(albums) >= DIVE_LIMIT:
+            break
+    by_streams = sa.ranked(ctx.roll.artists, "streams", lambda k: ctx.ident.artists[k].name.lower())
+    top = {k for k, _acc in by_streams[:DIVE_SKIP_TOP_ARTISTS]}
+    artists = [
+        s.DiveInArtist(key=k, name=a.name, artist_id=a.artist_id, artwork_url=a.artwork_url,
+                       played_tracks=len(songs), streams=acc.streams)
+        for k, acc in by_streams
+        if k not in top and acc.streams >= DIVE_MIN_ARTIST_STREAMS
+        and 1 <= len(songs := ctx.roll.artist_songs.get(k, set())) <= DIVE_MAX_ARTIST_SONGS
+        and (a := ctx.ident.artists[k]).artist_id
+    ][:DIVE_LIMIT]
+    return s.HomeDiveIn(albums=albums, artists=artists)
+
+
+@router.get("/dive-in", response_model=s.HomeDiveIn)
+async def dive_in(user: CurrentUser) -> s.HomeDiveIn:
+    return await run_db(_dive_in, user.id)
