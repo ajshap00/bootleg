@@ -81,12 +81,12 @@ export function useSyncedLines(track: Track): LyricLine[] | null {
 }
 
 /**
- * The lyrics preview, one line tall: the same card, line looks and slide-up as the Lyrics card,
- * showing only the line being sung. The window follows that line's height (one or two lines).
+ * The line being sung, as bare text under the cover: the Lyrics card's line looks and slide-up,
+ * one line at a time, no card. The window follows that line's height (one or two lines).
  */
 export function LyricLineCard({ trackKey, lines, onOpen }: { trackKey: string; lines: LyricLine[]; onOpen: () => void }) {
   return (
-    <Pressable pressScale={0.98} onClick={onOpen} aria-label="Show lyrics" className="fill-glass block w-full rounded-md px-4 py-3 text-left">
+    <Pressable pressScale={0.98} onClick={onOpen} aria-label="Show lyrics" className="block w-full text-left">
       <SyncedPreview trackKey={trackKey} lines={lines} single />
     </Pressable>
   );
@@ -163,7 +163,9 @@ function SyncedPreview({ trackKey, lines, single = false }: { trackKey: string; 
           <span
             key={i}
             className={cn(
-              'block origin-left line-clamp-2 text-sub font-bold text-fg transition-[opacity,transform] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+              'block origin-left line-clamp-2 text-sub transition-[opacity,transform] duration-150 ease-[var(--ease-out)] motion-reduce:transition-none',
+              // Under the cover it sits below the title in weight, like a caption.
+              single ? 'font-semibold text-fg/80' : 'font-bold text-fg',
               LINE_LOOK[i === active ? 'active' : i < active ? 'past' : 'future'],
             )}
           >

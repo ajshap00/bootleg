@@ -326,6 +326,9 @@ function Overlay() {
   );
 }
 
+/** Cover width with the lyric line under it (the line shares it). */
+const ART_W_COMPACT = 'w-[min(100%,calc(100dvh-27rem),26rem)]';
+
 /** The cover and, on mobile for songs with synced lyrics, the line being sung under it. */
 function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduce: boolean; onOpenLyrics: () => void }) {
   const desktop = useIsDesktop();
@@ -347,8 +350,11 @@ function ArtWithLyricLine({ track, reduce, onOpenLyrics }: { track: Track; reduc
             animate={{ height: 'auto', opacity: 1, transition: reduce ? fadeFast : springs.smooth }}
             exit={{ height: 0, opacity: 0, transition: fadeFast }}
           >
-            <div className="mx-auto max-w-[26rem] px-6 pt-4">
-              {lines && videoId && <LyricLineCard key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
+            {/* Same width as the cover, so the line starts at its left edge. */}
+            <div className="flex justify-center px-6 pt-5">
+              <div className={ART_W_COMPACT}>
+                {lines && videoId && <LyricLineCard key={videoId} trackKey={videoId} lines={lines} onOpen={onOpenLyrics} />}
+              </div>
             </div>
           </motion.div>
         )}
@@ -383,7 +389,7 @@ function ArtCarousel({ reduce, compact }: { reduce: boolean; compact: boolean })
               className={cn(
                 'aspect-square transition-[width] duration-300 ease-[var(--ease-out)]',
                 // Room for the lyric line under the cover when the song has synced lyrics.
-                compact ? 'w-[min(100%,calc(100dvh-29rem),26rem)]' : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
+                compact ? ART_W_COMPACT : 'w-[min(100%,calc(100dvh-24rem),26rem)]',
                 'lg:w-[min(100%,calc(100dvh-22rem),34rem)]',
               )}
             >
