@@ -181,12 +181,13 @@ def extra_words(row: sm.CsvRow, track: s.Track) -> int:
 
 def pick_playable(row: sm.CsvRow, candidates: list[s.Track], threshold: float) -> s.Track | None:
     """Among acceptable matches (score >= threshold), the cleanest upload: fewest extra title words
-    (dance videos, freestyles, edits), then the best score."""
+    (dance videos, freestyles, edits), then the official song or the most viewed upload (by order of
+    magnitude: a 2-view rip loses to a million-view one), then the best score."""
     scored = [(t, sm.score_match(row, t)) for t in candidates]
     ok = [(t, sc) for t, sc in scored if sc >= threshold]
     if not ok:
         return None
-    return min(ok, key=lambda p: (extra_words(row, p[0]), -p[1]))[0]
+    return min(ok, key=lambda p: (extra_words(row, p[0]), -sm.quality_tier(p[0]), -p[1]))[0]
 
 
 _SUMMARY_KINDS = {"album", "single", "ep", "playlist", "mixtape"}

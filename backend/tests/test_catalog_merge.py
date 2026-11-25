@@ -368,6 +368,83 @@ def test_resolve_prefers_clean_upload_over_dance_video():
     assert cm.pick_playable(row, [up("Changed", "Geoffrey Golden", 351)], 0.7) is None
 
 
+def _vid(vid, title, original, artist, d, views, source="youtube", labels=()):
+    return s.Track(id=vid, video_id=vid, source=source, title=title, original_title=original, artist=artist,
+                   duration=d, views=views, labels=list(labels))
+
+
+# Cached candidates for J. Cole "Change" (not on YouTube Music), as stored 2026-11-25.
+_CHANGE = [
+    _vid("8caWsL3gpRo", "Change [Dance Freestyle]", "J. Cole - Change [Dance Freestyle] | Simplyjustken", "J. Cole",
+         333, 30),
+    _vid("9bRueEUrVfQ", "j cole", "change — j cole", "change", 332, 2),
+    _vid("w3YSv--Axtk", "J. Cole", "Change - J. Cole", "Change", 337, 8),
+    _vid("_D_R4W0wrT0", "Change 中英字幕", "J.Cole - Change 中英字幕", "J.Cole", 333, 46),
+    _vid("cZ0BEJricd8", "J.Cole Change", "J.Cole Change Official Audio", "⠀Kal", 332, 1_800_000, labels=["official"]),
+]
+
+
+def test_resolve_prefers_popular_upload_when_no_official_song():
+    """A 2-view rip lost to nothing; the million-view upload credits the artist in its title only."""
+    from app import spotify_match as sm
+
+    row = sm.CsvRow("Change", "J. Cole", "4 Your Eyez Only", 331.48, "QMJMT1601086")
+    by_id = {t.video_id: t for t in _CHANGE}
+    assert sm.score_match(row, by_id["cZ0BEJricd8"]) >= 0.7
+    assert sm.score_match(row, by_id["9bRueEUrVfQ"]) >= 0.7  # still acceptable, just less popular
+    assert cm.pick_playable(row, _CHANGE, 0.7).video_id == "cZ0BEJricd8"
+    # Equal extra words: the official song wins over a million-view upload, whatever its views.
+    song = _vid("songAAAAAAA", "Change", "Change", "J. Cole", 338, None, source="ytmusic")
+    assert sm.score_match(row, song) < sm.score_match(row, by_id["cZ0BEJricd8"])  # tier decides, not score
+    assert cm.pick_playable(row, [*_CHANGE, song], 0.7).video_id == "songAAAAAAA"
+    # An exact score tie keeps the popular upload ahead in the ranking (top-5 cut).
+    assert sm.rank(row, [by_id["9bRueEUrVfQ"], by_id["cZ0BEJricd8"]])[0][0].video_id == "cZ0BEJricd8"
+
+
+def test_artist_in_upload_title_needs_the_whole_name():
+    from app import spotify_match as sm
+
+    row = sm.CsvRow("Change", "J. Cole", None, 331.48)
+    other = _vid("xxxxxxxxxxx", "Cole Change", "Cole Change", "Kal", 332, 10)
+    assert sm.score_match(row, other) < 0.7
+    # Official songs keep the existing artist rules.
+    song = _vid("yyyyyyyyyyy", "J.Cole Change", "J.Cole Change", "Kal", 332, None, source="ytmusic")
+    assert sm.score_match(row, song) < 0.7
+
+
+@pytest.mark.parametrize("title", [
+    "Change (@432hz)", "J. Cole - Change 432 Hz", "Change 432hz", "Change (slowed + reverb)", "Change slowed + reverb",
+    "J. Cole - Change (Reverb)", "Change (Sped Up)", "Change sped up", "Change (Nightcore)", "Change nightcore",
+    "Change (8D Audio)", "Change 8D Audio", "J. Cole - Change 8D", "Change (Bass Boosted)", "Change bass boosted",
+    "J. Cole - Change bass boost",
+])
+def test_altered_audio_uploads_are_penalized(title):
+    from app import spotify_match as sm
+
+    row = sm.CsvRow("Change", "J. Cole", None, 331.48)
+    clean = _vid("cleanAAAAAA", "Change", "J. Cole - Change", "J. Cole", 332, 10)
+    altered = _vid("altAAAAAAAA", title, title, "J. Cole", 332, 5_000_000)
+    assert sm.score_match(row, altered) < 0.7
+    assert cm.pick_playable(row, [clean, altered], 0.7).video_id == "cleanAAAAAA"
+
+
+def test_altered_audio_source_title_is_not_penalized():
+    from app import spotify_match as sm
+
+    row = sm.CsvRow("Change (432hz)", "J. Cole", None, 331.48)
+    assert sm.score_match(row, _vid("altAAAAAAAA", "Change (432hz)", "Change (432hz)", "J. Cole", 332, 5)) >= 0.7
+
+
+def test_quality_tier_is_coarse():
+    from app import spotify_match as sm
+
+    tier = lambda views, source="youtube": sm.quality_tier(_vid("x", "t", "t", "a", 1, views, source))  # noqa: E731
+    assert tier(None) == tier(0) == tier(2) == tier(8) == 0
+    assert tier(None) <= min(tier(1), tier(30), tier(1_800_000))
+    assert tier(30) < tier(129) < tier(1_800_000)
+    assert tier(None, "ytmusic") > tier(10**12)
+
+
 def test_album_summary_maps_unknown_catalog_kinds_to_album():
     from app import catalog_merge as cm
 

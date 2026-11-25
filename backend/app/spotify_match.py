@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import unicodedata
 from urllib.parse import unquote_plus
@@ -60,16 +61,18 @@ _VERSION_WORDS = {
     "acoustic": r"acoustic|stripped",
     "demo": r"demo|snippet|leak|unreleased|mixtape",
     "alt": r"version|ver\.?|extended|twin",
+    "altered": r"\d{3}\s*hz|bass\s*boost(?:ed)?",  # re-processed audio: pitched to 432 Hz, bass boosted
 }
 _STRONG = {
     "live": r"live (?:at|from|in|on)|en vivo|ao vivo",
     "remix": r"remix|rmx|mashup",
-    "sped_up": r"sped\s*up|nightcore",
+    "sped_up": r"sped\s*up|nightcore|8d\s+audio",
     "slowed": r"slowed",
     "cover": r"cover|originally performed|made popular",
     "karaoke": r"karaoke|カラオケ",
     "instrumental": r"instrumental",
     "demo": r"snippet|leak|unreleased|mixtape",
+    "altered": r"\d{3}\s*hz|bass\s*boost(?:ed)?",
 }
 _RX = lambda words: {k: re.compile(rf"(?<!\w)(?:{v})(?!\w)", re.IGNORECASE) for k, v in words.items()}  # noqa: E731
 _VERSION_RX, _STRONG_RX = _RX(_VERSION_WORDS), _RX(_STRONG)
@@ -218,6 +221,12 @@ def score_parts(row: CsvRow, track: s.Track) -> tuple[float, float, float | None
         hay = normalize(f"{track.artist} {track.title}")
         if any(_contains(hay, normalize(a)) for a in credited_artists(row.artist) if len(normalize(a)) > 2):
             artist = 1.0
+    if track.source != "ytmusic" and not row.local and not row.loose_artist and row.artist and artist < 1.0:
+        # "J.Cole Change" by channel "Kal": the credited artist is in the upload's title, not its artist field.
+        hay = normalize(track.title)
+        if any(len(n) > 2 and _contains(hay, n) for n in (normalize(a) for a in credited_artists(row.artist))):
+            artist = 1.0
+            cand_titles += _title_variants(_without_artist(track.title, row.artist, loose=True))
     if row.loose_artist and artist < 1.0:
         artist = max(artist_match(row.artist, track.artist) * 0.8, 0.0)
     title = max((title_similarity(a, b) for a in row_titles for b in cand_titles), default=0.0)
@@ -278,8 +287,21 @@ def _raw_score(row: CsvRow, track: s.Track) -> float:
     return score
 
 
+_TOP_TIER = 99
+
+
+def quality_tier(track: s.Track) -> int:
+    """Coarse popularity tie-break, never a score: official songs on top, uploads by order of magnitude
+    of views (2 and 8 views are the same tier; unknown or no views is the lowest)."""
+    if track.source == "ytmusic":
+        return _TOP_TIER
+    views = track.views or 0
+    return min(int(math.log10(views)), _TOP_TIER - 1) if views > 0 else 0
+
+
 def rank(row: CsvRow, candidates: list[s.Track]) -> list[tuple[s.Track, float]]:
-    ranked = sorted(candidates, key=lambda t: _raw_score(row, t), reverse=True)
+    # Exact score ties go to the more popular listing, so identical-score junk does not crowd it out.
+    ranked = sorted(candidates, key=lambda t: (_raw_score(row, t), quality_tier(t)), reverse=True)
     return [(t, score_match(row, t)) for t in ranked]
 
 
@@ -324,11 +346,17 @@ def clean_local_title(title: str) -> str:
     return title
 
 
-def _without_artist(title: str, artist: str) -> str:
-    """Candidate title without the row's artist ("Lil Uzi Vert - Sasuke (Leak)" -> "Sasuke (Leak)")."""
+def _without_artist(title: str, artist: str, loose: bool = False) -> str:
+    """Candidate title without the row's artist ("Lil Uzi Vert - Sasuke (Leak)" -> "Sasuke (Leak)").
+    `loose` also matches the name with other punctuation/spacing ("J.Cole Change" for "J. Cole")."""
+    sep = r"\s*(?:[-–—:|]\s*|(?:x|&|,)\s*)?"
     for name in credited_artists(artist):
-        rx = rf"(?<!\w){re.escape(name)}(?!\w)\s*(?:[-–—:|]\s*|(?:x|&|,)\s*)?"
+        rx = rf"(?<!\w){re.escape(name)}(?!\w){sep}"
         stripped = re.sub(rx, "", title, count=1, flags=re.IGNORECASE).strip(" -–—:|")
+        words = normalize(name).split()
+        if loose and stripped == title and words:
+            rx = rf"(?<!\w){r'[\W_]*'.join(map(re.escape, words))}(?!\w){sep}"
+            stripped = re.sub(rx, "", title, count=1, flags=re.IGNORECASE).strip(" -–—:|")
         if stripped and stripped != title:
             title = stripped
     return title
