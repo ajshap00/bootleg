@@ -191,6 +191,9 @@ class Lyrics(Camel):
 class SyncedLyricsTrack(Camel):
     video_id: Id  # the id lyrics are looked up by (a segment's own id)
     duration: float = Field(ge=0, le=86400)
+    # What the lyrics route looks it up by; with them, a row not looked up yet is queued for the warm-up.
+    title: str | None = Field(default=None, max_length=500)
+    artist: str | None = Field(default=None, max_length=500)
 
 
 class SyncedLyricsQuery(Camel):

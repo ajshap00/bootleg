@@ -197,6 +197,18 @@ def test_warm_stores_lookups_and_skips_known(login, client, monkeypatch):
     track = s.Track(id="sc:9", video_id="sc:9", source="soundcloud", title="Song", original_title="Song", artist="Art", duration=200)
     resolve = track.model_copy(update={"id": "spotify:x", "video_id": "spotify:x"})
     assert lyrics_sync.lyrics_id(resolve) is None
-    assert run(lyrics_sync.warm_one(httpx.AsyncClient(), track))
-    assert not run(lyrics_sync.warm_one(httpx.AsyncClient(), track))  # stored "none fit", still fresh
+    job = lyrics_sync.Job("sc:9", "Song", "Art", 200)
+    assert run(lyrics_sync.warm_one(httpx.AsyncClient(), job))
+    assert not run(lyrics_sync.warm_one(httpx.AsyncClient(), job))  # stored "none fit", still fresh
     assert calls == [("sc:9", True)]
+
+
+def test_tag_asks_queue_unknown_rows_for_the_warm_up(login, client, monkeypatch):
+    login()
+    monkeypatch.setattr(lyrics_sync, "WARM", True)
+    body = {"tracks": [
+        {"videoId": "abcdefghijk", "duration": 230, "title": "Song", "artist": "Art"},
+        {"videoId": "bcdefghijkl", "duration": 230},  # no title/artist: nothing to look it up by
+    ]}
+    assert client.post("/api/lyrics/synced", json=body).json() == {"ids": []}
+    assert [j.vid for j in lyrics_sync._queue] == ["abcdefghijk"]

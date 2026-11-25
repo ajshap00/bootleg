@@ -8,11 +8,15 @@ import { lyricsParams } from './params';
  * The server answers from lyrics lookups it already made (by playing, or its paced warm-up of
  * unreleased and From YouTube shelves) with the same rule the lyrics view uses, so a tag never
  * promises lines the player will not show. Rows ask one by one; asks made in the same tick go out
- * as one request. Not looked up yet = no tag.
+ * as one request. Not looked up yet = no tag for now: the server queues it for its paced warm-up,
+ * so the tag shows on a later visit.
  */
 interface Ask {
   videoId: string;
   duration: number;
+  /** Sent so a row not looked up yet is queued for the server's paced warm-up. */
+  title: string;
+  artist: string;
 }
 
 const BATCH = 200;
@@ -50,7 +54,7 @@ function ask(a: Ask): Promise<boolean> {
 /** Whether `track` (the version that would play) is known to have lyrics that line up. */
 export function useHasSyncedLyrics(track: Track): boolean {
   const p = lyricsParams(track);
-  const a = p && p.duration > 0 ? { videoId: p.videoId, duration: Math.round(p.duration) } : null;
+  const a = p && p.duration > 0 ? { videoId: p.videoId, duration: Math.round(p.duration), title: p.title, artist: p.artist } : null;
   const q = useQuery({
     queryKey: ['lyrics-synced', a?.videoId ?? '', a?.duration ?? 0],
     queryFn: () => ask(a as Ask),

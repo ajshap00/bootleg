@@ -5,8 +5,9 @@ found none that fit) per played id, in ExternalCache under STORE_KEY. Tags only 
 never a provider, and judge them with the same rule as the lyrics response (`lyrics.synced_fits`)
 against the row's length, so a tag and the lyrics view never disagree. No row = no tag.
 
-Rows fill in as tracks play, and from a background warm-up of the lists where picking a version
-matters (an artist's unreleased and From YouTube shelves): `enqueue` queues their tracks, and
+Rows fill in as tracks play, and from a background warm-up: an artist's unreleased and From
+YouTube shelves are queued when served, and any row asking for its tag that has no stored lookup
+yet is queued too (when the client sends its title and artist). `enqueue` queues tracks, and
 `run_forever` looks them up one at a time, PAUSE apart, at most MAX_PER_DAY a day, skipping Genius
 and AZLyrics (plain text only, no use for a tag).
 """
@@ -17,6 +18,7 @@ import json
 import logging
 import time
 from collections import deque
+from typing import NamedTuple
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -88,35 +90,44 @@ async def synced_ids(items: list[tuple[str, float]]) -> list[str]:
 
 # --- background warm-up ---
 
-_queue: deque[s.Track] = deque()
+class Job(NamedTuple):
+    """One warm-up lookup: the lyrics id, and what the lyrics route would look it up by."""
+
+    vid: str
+    title: str
+    artist: str
+    duration: float
+
+
+_queue: deque[Job] = deque()
 _queued: set[str] = set()
 _wake = asyncio.Event()
 
 
 def enqueue(tracks: list[s.Track]) -> None:
     """Queue tracks for a lyrics lookup (those already stored are skipped when their turn comes)."""
+    enqueue_jobs([Job(vid, t.title, t.artist, t.duration) for t in tracks if (vid := lyrics_id(t))])
+
+
+def enqueue_jobs(jobs: list[Job]) -> None:
     if not WARM:
         return
-    for t in tracks:
-        vid = lyrics_id(t)
-        if vid and vid not in _queued and len(_queue) < MAX_QUEUE and t.duration > 0:
-            _queued.add(vid)
-            _queue.append(t)
+    for j in jobs:
+        if j.vid and j.vid not in _queued and len(_queue) < MAX_QUEUE and j.duration > 0 and j.title and j.artist:
+            _queued.add(j.vid)
+            _queue.append(j)
     if _queue:
         _wake.set()
 
 
-async def warm_one(client: httpx.AsyncClient, track: s.Track) -> bool:
-    """Look `track` up unless it has a fresh row; True when it called the providers."""
-    vid = lyrics_id(track)
-    if not vid:
-        return False
-    hit = (await run_db(_read, [vid])).get(vid)
+async def warm_one(client: httpx.AsyncClient, job: Job) -> bool:
+    """Look `job` up unless it has a fresh row; True when it called the providers."""
+    hit = (await run_db(_read, [job.vid])).get(job.vid)
     if hit is not None and (hit[0] is not None or hit[1] < REFRESH.total_seconds()):
         return False
-    found = await lyrics.lookup_lyrics(client, vid, track.title, track.artist, round(track.duration), synced_only=True)
+    found = await lyrics.lookup_lyrics(client, job.vid, job.title, job.artist, round(job.duration), synced_only=True)
     if found.complete or found.timing:
-        await record(vid, found.timing)
+        await record(job.vid, found.timing)
     return True
 
 
@@ -129,15 +140,15 @@ async def run_forever(client: httpx.AsyncClient) -> None:
                 day, done = int(time.time() // 86400), 0
             if done >= MAX_PER_DAY:
                 break
-            track = _queue.popleft()
+            job = _queue.popleft()
             try:
-                if await warm_one(client, track):
+                if await warm_one(client, job):
                     done += 1
                     await asyncio.sleep(PAUSE)
             except Exception as exc:  # noqa: BLE001 - best effort, never kill the loop
-                log.warning("lyrics warm-up for %r failed: %s", track.id, exc)
+                log.warning("lyrics warm-up for %r failed: %s", job.vid, exc)
             finally:
-                _queued.discard(lyrics_id(track) or "")
+                _queued.discard(job.vid)
         if done >= MAX_PER_DAY:
             await asyncio.sleep(3600)
             continue

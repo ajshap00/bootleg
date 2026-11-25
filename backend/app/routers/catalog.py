@@ -645,5 +645,12 @@ async def lyrics(
 @router.post("/lyrics/synced", response_model=s.SyncedLyricsIds)
 async def lyrics_synced(body: s.SyncedLyricsQuery) -> s.SyncedLyricsIds:
     """Of these tracks, the ones known to have synced lyrics that line up (stored lookups only:
-    never calls a lyrics provider; a track not looked up yet is left out)."""
-    return s.SyncedLyricsIds(ids=await lyrics_sync.synced_ids([(t.video_id, t.duration) for t in body.tracks]))
+    never calls a lyrics provider; a track not looked up yet is left out, and queued for the
+    paced background warm-up so its tag can appear on a later visit)."""
+    ids = await lyrics_sync.synced_ids([(t.video_id, t.duration) for t in body.tracks])
+    lyrics_sync.enqueue_jobs([
+        lyrics_sync.Job(t.video_id, t.title, t.artist, t.duration)
+        for t in body.tracks
+        if t.title and t.artist and t.video_id not in ids
+    ])
+    return s.SyncedLyricsIds(ids=ids)
