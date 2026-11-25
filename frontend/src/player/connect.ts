@@ -83,6 +83,9 @@ function saveDeviceId(id: string): void {
   }
 }
 
+/** This tab made up its id at load (none saved): no other tab can hold it. */
+let freshDeviceId = false;
+
 /** Per tab: two tabs on one computer are two devices. */
 function loadDeviceId(): string {
   try {
@@ -93,6 +96,7 @@ function loadDeviceId(): string {
   }
   const id = randomId();
   saveDeviceId(id);
+  freshDeviceId = true;
   return id;
 }
 
@@ -102,9 +106,10 @@ type DeviceClaim = { type: 'claim' | 'taken'; id: string };
  * A duplicated or window.open'd tab gets a copy of sessionStorage, so its saved id may belong to
  * a live tab. Announce the id; a live tab holding it answers, and this tab takes a new one.
  * A reload keeps its id: the old page is gone and cannot answer. The channel stays open so this
- * tab answers later tabs. Resolves once the id is settled.
+ * tab answers later tabs. Resolves once the id is settled. A live tab answers within a few ms
+ * (BroadcastChannel stays in the browser), and the first stream waits on this, so keep it short.
  */
-export function ensureUniqueDeviceId(channel: BroadcastChannel, waitMs = 250): Promise<void> {
+export function ensureUniqueDeviceId(channel: BroadcastChannel, waitMs = 50): Promise<void> {
   const asked = useConnect.getState().deviceId;
   return new Promise((resolve) => {
     let settled = false;
@@ -977,5 +982,6 @@ export function startConnect(): void {
     openStream();
   };
   if (typeof BroadcastChannel === 'undefined') settled();
-  else void ensureUniqueDeviceId(new BroadcastChannel('bootleg-connect-device')).then(settled);
+  // A freshly made id needs no answer to wait for; the channel still opens, to answer later tabs.
+  else void ensureUniqueDeviceId(new BroadcastChannel('bootleg-connect-device'), freshDeviceId ? 0 : undefined).then(settled);
 }

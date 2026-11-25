@@ -14,6 +14,9 @@ import { Artwork } from '../ui/Artwork';
 import { cn } from '../ui/cn';
 import { Pressable } from '../ui/Pressable';
 import { useNowPlayingUi } from './nowPlayingStore';
+import { usePlayerStore } from './store';
+import { useConnect } from './connect';
+import { useIsOffline } from '../api/connectivity';
 
 const PREVIEW_LINES = 5;
 const CREDITS_PER_GROUP = 3;
@@ -82,7 +85,13 @@ function Card({ title, children, footer }: { title: string; children: ReactNode;
 export function useSyncedLines(track: Track): LyricLine[] | null | undefined {
   const params = lyricsParams(track);
   const q = useLyrics(params);
-  if (!params) return isResolveOnPlay(track) ? undefined : null;
+  // A resolve-on-play track has no lyrics key until its match is found: loading only while the
+  // player (here, or the active device: its rate holds at 0 while loading) is still finding it.
+  // Not found, or offline, the song counts as having none.
+  const resolvingHere = usePlayerStore((s) => s.status === 'loading' && s.current?.track.id === track.id);
+  const resolvingThere = useConnect((c) => !!c.remote?.playing && c.remote.rate === 0 && c.remote.track?.id === track.id);
+  const offline = useIsOffline();
+  if (!params) return isResolveOnPlay(track) && (resolvingHere || resolvingThere) && !offline ? undefined : null;
   // Loading only while a request runs: offline (paused) the song counts as having none.
   if (q.isPlaceholderData || q.isPending) return q.isFetching ? undefined : null;
   if (!q.data) return null;

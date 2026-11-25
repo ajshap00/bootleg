@@ -65,7 +65,13 @@ export function NowPlaying() {
   const open = useNowPlayingUi((s) => s.open);
   const track = useDisplayTrack();
   // Back closes the overlay (the exit slide runs), not the page behind it.
-  useBackToClose(open && !!track, () => useNowPlayingUi.getState().setOpen(false));
+  useBackToClose(
+    open && !!track,
+    () => useNowPlayingUi.getState().setOpen(false),
+    () => {
+      if (track) useNowPlayingUi.getState().setOpen(true);
+    },
+  );
   return createPortal(<AnimatePresence>{open && track && <Overlay />}</AnimatePresence>, document.body);
 }
 
@@ -273,8 +279,11 @@ function Overlay() {
           )}
           </AnimatePresence>
           {/* In the art view it floats in the space above the title rather than taking a row, so
-              the cover does not move when another device takes over or hands back. */}
-          <ConnectStatus className={view === 'art' ? 'absolute bottom-full left-0 -mb-1 max-w-full' : 'mb-1'} />
+              the cover does not move when another device takes over or hands back. A phone on its
+              side has no space there (the controls sit beside the cover, which a row cannot move). */}
+          <ConnectStatus
+            className={view === 'art' ? 'absolute bottom-full left-0 -mb-1 max-w-full phone-land:static phone-land:mb-1' : 'mb-1'}
+          />
           <Scrubber showTimes />
           <div className="mt-1 flex items-center justify-between">
             <ShuffleButton />
