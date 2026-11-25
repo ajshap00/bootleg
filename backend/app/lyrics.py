@@ -5,7 +5,6 @@ import asyncio
 import re
 import time
 from typing import Any, NamedTuple
-import unicodedata
 from contextvars import ContextVar
 from html.parser import HTMLParser
 
@@ -15,7 +14,7 @@ from . import schemas as s
 from . import youtube_service
 from .lyrics_providers import BROWSER_UA, lrcmux, netease
 from .lyrics_providers.lrc import parse_lrc
-from .titles import clean_title
+from .titles import clean_title, fold_text, joined_name
 
 LRCLIB_URL = "https://lrclib.net/api/get"
 LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
@@ -120,7 +119,10 @@ _FEAT_RE = re.compile(r"[\(\[]\s*(?:feat|ft|featuring|prod|produced)\b[^\)\]]*[\
 _FEAT_TAIL_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|prod\.?)\s+.*$", re.IGNORECASE)
 _BRACKETS_RE = re.compile(r"\[[^\]]*\]")
 _OFFICIAL_RE = re.compile(r"\(\s*(?:official|lyrics?|audio|video|visuali[sz]er|hd|hq)\b[^\)]*\)", re.IGNORECASE)
-_ARTIST_SPLIT_RE = re.compile(r"\s*(?:,|&|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bx\b|\band\b)\s*", re.IGNORECASE)
+# " x " splits only with a name after it: "Lil Nas X" is one artist.
+_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:,|&|;|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|(?<=\s)[x×](?=\s+[^\s,&;])|\band\b)\s*", re.IGNORECASE
+)
 _ANY_GROUP_RE = re.compile(r"\s*[\(\[\{]([^\(\)\[\]\{\}]*)[\)\]\}]")
 _DASH_TAIL_RE = re.compile(r"\s+[-\u2013\u2014]\s+.*$")
 # Groups naming a version of the song, never its credited artists.
@@ -144,9 +146,9 @@ def lyric_title(title: str) -> str:
 
 
 def _norm(text: str) -> str:
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
-    text = re.sub(r"['\u2019\u2018`]", "", text.lower()).replace("&", " and ")
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text)).strip()
+    """Letters and digits of any script, lowercased and space-separated; Latin accents stripped."""
+    text = re.sub(r"['`]", "", fold_text(text)).replace("&", " and ")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\u0080-\U0010ffff]+", " ", text)).strip()
 
 
 def _norm_title(title: str) -> str:
@@ -198,12 +200,32 @@ def _title_matches(theirs: str, want: str, relaxed: bool = False) -> bool:
     return their_base == want or _loose(their_base) == _loose(want)
 
 
+def _credited(artist: str) -> list[str]:
+    """Credited artists in order, keeping single acts with a separator in their name whole
+    ("Simon & Garfunkel", "Tyler, The Creator")."""
+    parts: list[str] = []
+    text = artist.strip()
+    while text:
+        m = joined_name(text)
+        if m:
+            parts.append(m.group(0))
+            text = text[m.end():]
+            lead = _ARTIST_SPLIT_RE.match(text)
+            text = text[lead.end():] if lead else text
+        else:
+            head, *rest = _ARTIST_SPLIT_RE.split(text, maxsplit=1)
+            parts.append(head)
+            text = rest[0] if rest else ""
+        text = text.strip()
+    return [p.strip() for p in parts if p.strip()]
+
+
 def _artist_names(artist: str) -> set[str]:
-    return {n for n in (_norm(part) for part in _ARTIST_SPLIT_RE.split(artist.strip())) if n}
+    return {n for n in (_norm(part) for part in _credited(artist)) if n}
 
 
 def _primary_artist(artist: str) -> str:
-    return _norm(_ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0])
+    return _norm(_primary_artist_raw(artist))
 
 
 def _artist_matches(ours: str, theirs: str) -> bool:
@@ -281,7 +303,7 @@ async def from_lrclib_search(
 
 
 def _primary_artist_raw(artist: str) -> str:
-    return _ARTIST_SPLIT_RE.split(artist.strip(), maxsplit=1)[0] or artist
+    return next(iter(_credited(artist)), "") or artist
 
 
 class _LyricsExtractor(HTMLParser):

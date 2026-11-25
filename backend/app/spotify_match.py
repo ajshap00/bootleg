@@ -36,7 +36,7 @@ class CsvRow:
 # Qualifiers that never change which recording it is.
 _NEUTRAL = re.compile(
     r"\b(?:(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:version|\d{4}))?|"
-    r"radio\s+edit|single\s+version|album\s+version|original\s+mix|explicit|clean|mono|stereo|"
+    r"radio\s+edit|single\s+version|album\s+version|original\s+mix|(?:explicit|clean)(?:\s+version)?|mono|stereo|"
     r"official\s+(?:music\s+)?(?:video|audio)|official|audio|lyrics?|lyric\s+video|hd|hq|cdq|lq|4k|"
     r"from\s+.+|with\s+.+|(?:feat|ft|featuring)\b\.?\s*.+|prod\.?\s+.+)\b",
     re.IGNORECASE,
@@ -73,7 +73,9 @@ _STRONG = {
 }
 _RX = lambda words: {k: re.compile(rf"(?<!\w)(?:{v})(?!\w)", re.IGNORECASE) for k, v in words.items()}  # noqa: E731
 _VERSION_RX, _STRONG_RX = _RX(_VERSION_WORDS), _RX(_STRONG)
-_NEUTRAL_VERSION = re.compile(r"radio edit|original mix|single version|album version|remaster(?:ed)?(?: version)?", re.IGNORECASE)
+_NEUTRAL_VERSION = re.compile(
+    r"radio edit|original mix|single version|album version|(?:explicit|clean) version|remaster(?:ed)?(?: version)?", re.IGNORECASE
+)
 # Artist fields that mark a cover act.
 _COVER_ARTIST = re.compile(
     r"karaoke|tribute|revival|cover|string quartet|lullaby|music box|piano|hit crew|the muses|instrumental|8d|nightcore",
@@ -120,8 +122,8 @@ def _qualifiers(title: str) -> tuple[str, list[str]]:
 def clean_title(title: str) -> str:
     """Title without neutral qualifiers (remaster, radio edit, feat. X); version qualifiers stay."""
     base, quals = _qualifiers(title)
-    kept = [q for q in quals if _NEUTRAL.sub("", q).strip(" -;,.")]
-    kept = [_NEUTRAL.sub("", q).strip(" -;,.") for q in kept]
+    # A qualifier with no word left is dropped: "Song - From \"Movie!\"" leaves only '!"'.
+    kept = [k for k in (_NEUTRAL.sub("", q).strip(" -;,.") for q in quals) if re.search(r"\w", k)]
     base = re.sub(r"\s+\b(?:feat|ft|featuring)\b\.?\s.*$", "", base, flags=re.IGNORECASE)
     return " ".join([base.strip(), *kept]).strip() or title.strip()
 

@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
 from . import schemas as s
+from .titles import fold_text
 
 _NUM = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
         "eight": "8", "nine": "9", "ten": "10", "ii": "2", "iii": "3", "iv": "4"}
@@ -31,8 +31,9 @@ MIN_FULL_SECONDS = 20 * 60
 
 
 def norm(text: str | None) -> str:
-    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]", "", t.replace("&", "and").replace("$", "s"))
+    """Compact match key: letters and digits of any script ("Мумий Тролль" -> "мумийтролль")."""
+    t = fold_text(text or "")
+    return re.sub(r"[^a-z0-9\u0080-\U0010ffff]", "", t.replace("&", "and").replace("$", "s"))
 
 
 def strip_edition(title: str | None) -> str:
@@ -40,10 +41,10 @@ def strip_edition(title: str | None) -> str:
 
 
 def toks(text: str | None) -> list[str]:
-    t = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
+    t = fold_text(text or "")
     t = t.replace("&", " and ").replace("$", "s")
     t = re.sub(r"(?<=\w)[.'’](?=\w)", "", t)  # K.I.D.S. -> kids, don't -> dont
-    return [_SYN.get(w, w) for w in (_NUM.get(w, w) for w in re.findall(r"[a-z0-9]+", t))]
+    return [_SYN.get(w, w) for w in (_NUM.get(w, w) for w in re.findall(r"[a-z0-9\u0080-\U0010ffff]+", t))]
 
 
 def _core_toks(title: str | None) -> list[str]:

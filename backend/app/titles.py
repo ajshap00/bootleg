@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from functools import lru_cache
 from typing import get_args
 
 from .schemas import Label
@@ -26,6 +28,44 @@ _EMOJI_RE = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿‍️⁣]+")
 _DASH_SPLIT_RE = re.compile(r"\s+[-–—−]\s+|\s*[–—]\s*")
 _SPACE_RE = re.compile(r"\s+")
 _QUOTES = "\"'“”‘’`"
+
+
+# Latin letters NFKD does not decompose; ASCII folding used to drop them.
+_LATIN_FOLD = str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "đ": "d", "ð": "d", "ł": "l", "þ": "th", "ı": "i"})
+
+
+@lru_cache(maxsize=65536)
+def fold_text(text: str) -> str:
+    """Lowercase, accents stripped from Latin letters ("Beyoncé" -> "beyonce", "MØ" -> "mo"),
+    letters, digits and marks of every other script kept as they are ("Привет", "夜に駆ける"),
+    and any other non-ASCII character dropped. Text with no other script folds exactly as the old
+    ASCII-only `encode("ascii", "ignore")` did (bar `_LATIN_FOLD`), so keys built on it do not change."""
+    if text.isascii():
+        return text.lower()
+    decomposed = unicodedata.normalize("NFKD", text.replace("µ", "")).lower().translate(_LATIN_FOLD)
+    out: list[str] = []
+    keep_marks = False  # marks belong to the letter before them
+    for ch in decomposed:
+        if unicodedata.category(ch)[0] == "M":
+            if keep_marks:
+                out.append(ch)
+        elif ch < "\x80":
+            out.append(ch)
+            keep_marks = False
+        else:
+            keep_marks = _other_script(ch)
+            if keep_marks:
+                out.append(ch)
+    return unicodedata.normalize("NFC", "".join(out))
+
+
+def _other_script(ch: str) -> bool:
+    """A letter or decimal digit of a script other than Latin ("я", "夜", "ー", "٣"). Latin letters
+    NFKD cannot reduce to ASCII, spacing modifiers and symbols like "❶" stay dropped, as before."""
+    cat = unicodedata.category(ch)
+    if cat == "Lm":
+        return ch >= "\u0370"  # "ー", "々" spell words; "ʼ", "ˇ" are marks of Latin spelling
+    return (cat[0] == "L" or cat == "Nd") and not unicodedata.name(ch, "").startswith("LATIN ")
 
 
 def _bracket_is_noise(content: str) -> bool:
@@ -78,8 +118,10 @@ def clean_title(raw: str, channel: str | None = None) -> tuple[str, str]:
     return title or (raw or "").strip(), artist
 
 
-# Everything from the first featured/joined artist on: "Lil Wayne ft. Drake", "A & B", "A x B", "A, B", "A/B".
-_FEATURED_RE = re.compile(r"\s*[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?.*$|\s*(?:,|&|/|\s[x×]\s).*$", re.IGNORECASE)
+# Everything from the first featured/joined artist on: "Lil Wayne ft. Drake", "A & B", "A x B", "A, B",
+# "A / B". A slash splits only with spaces around it ("AC/DC" is one band); " x " only with a name
+# after it ("Lil Nas X").
+_FEATURED_RE = re.compile(r"\s*[\(\[]?\s*\b(?:feat|ft|featuring)\b\.?.*$|\s*(?:,|&|\s/\s|\s[x×]\s).*$", re.IGNORECASE)
 
 
 # Single acts whose names contain a separator that would otherwise split them.
@@ -90,16 +132,32 @@ _JOINED_NAMES = (
     "Iron & Wine", "Belle & Sebastian", "Of Monsters and Men", "Bob Marley & The Wailers",
     "Florence + The Machine", "Coheed and Cambria", "Lil Nas X", "Rich Brian", "Sam & Dave",
     "Ashford & Simpson", "Brooks & Dunn", "Big & Rich", "Dan + Shay", "Marina & The Diamonds",
+    "Chase & Status", "Above & Beyond", "Angus & Julia Stone", "Matt and Kim", "Sly & Robbie",
+    "Siouxsie and the Banshees",
 )
-_JOINED_RE = re.compile(r"^(?:" + "|".join(re.escape(n) for n in _JOINED_NAMES) + r")(?=$|\s*[,&/(\[]|\s(?:feat|ft|featuring|x|×)\b)", re.IGNORECASE)
+# Where a name ends: the end, or the next separator.
+_NAME_END = r"(?=$|\s*[,&/;(\[]|\s(?:feat|ft|featuring|x|×|and)\b)"
+_AND = r"\s(?:&|and|\+)\s"  # "&", "and" and "+" are one join: "Simon and Garfunkel", "Florence & The Machine"
+_JOINED_RE = re.compile(
+    r"^(?:" + "|".join(_AND.join(map(re.escape, re.split(_AND, n))) for n in _JOINED_NAMES) + r")" + _NAME_END,
+    re.IGNORECASE,
+)
 # "Kool & the Gang", "Sly & the Family Stone": "& the ..." names one band, not two artists.
-_AND_THE_RE = re.compile(r"^[^,&/]+?\s&\s[Tt]he\s[^,&/(\[]+")
+_AND_THE_RE = re.compile(r"^[^,&/]+?\s&\s[Tt]he\s[^,&/(\[]+?" + _NAME_END)
+# "Years & Years": the same name twice is one act.
+_REPEAT_RE = re.compile(r"^([^,&/]+?)" + _AND + r"\1" + _NAME_END, re.IGNORECASE)
+
+
+def joined_name(text: str) -> re.Match[str] | None:
+    """The single act at the start of a credit whose name holds a separator ("Simon & Garfunkel",
+    "Tyler, The Creator", "Years & Years"), or None."""
+    return _JOINED_RE.match(text) or _REPEAT_RE.match(text) or _AND_THE_RE.match(text)
 
 
 def primary_artist(artist: str | None) -> str:
     """The first credited artist with featured/joined artists removed."""
     text = _SPACE_RE.sub(" ", artist or "").strip()
-    m = _JOINED_RE.match(text) or _AND_THE_RE.match(text)
+    m = joined_name(text)
     if m:
         return m.group(0).strip()
     return _FEATURED_RE.sub("", text).strip(" -–—|·•:,") or text
@@ -111,10 +169,18 @@ def _rx(*words: str) -> re.Pattern[str]:
 
 _RX_OFFICIAL = _rx("official")
 _RX_MIXTAPE = _rx("mixtape", "full tape")
-_RX_LIVE = _rx("live")
+# "live" only where it marks a performance: "(Live)", "[Live at MSG]", "- Live", "Live at/from/in ...",
+# "Live Session". "Live and Let Die" and "Live Forever" are song names.
+_RX_LIVE = re.compile(
+    r"[\(\[\{][^\)\]\}]*\blive\b[^\)\]\}]*[\)\]\}]|[-–—|:]\s*live\s*$|\blive\s*@"
+    r"|\blive\s+(?:at|from|in|on|session|sessions|performance|version|concert|show|set|stream|acoustic|remix|cover|leak)\b",
+    re.IGNORECASE,
+)
 _RX_REMIX = _rx("remix", "rmx")
 _RX_SPED = _rx(r"sped[\s-]*up", r"speed[\s-]*up", "nightcore")
-_RX_SLOWED = _rx("slowed", "reverb")
+# "reverb" only as a version qualifier ("slowed + reverb", "(Reverb)", "& reverb"). "Reverb Park" is a
+# name, and so is "Artist - Reverb": in a raw video title a dash suffix can be the song itself.
+_RX_SLOWED = re.compile(r"\bslowed\b|[\(\[\{][^\)\]\}]*\breverb\b|(?:[+&]|\band)\s*reverb\b", re.IGNORECASE)
 _RX_FAN = _rx(r"fan[\s-]*made", r"unreleased edit", r"ai[\s-]*(?:cover|generated|version|remake)")
 _RX_AI = re.compile(r"\bAI\b")  # case-sensitive: "Ai" is a common name
 _RX_LEAK = _rx(r"leak(?:ed)?", "unreleased", "snippet", "cdq")
