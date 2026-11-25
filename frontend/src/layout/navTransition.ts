@@ -107,8 +107,19 @@ export function installNavTransitions(router: AppRouter) {
     },
     { capture: true, passive: true },
   );
+  // iOS cancels the page's touch when its own swipe-back takes over.
+  window.addEventListener(
+    "touchcancel",
+    () => {
+      if (edgeStart) edgeSwipeAt = performance.now();
+      edgeStart = null;
+    },
+    { capture: true, passive: true },
+  );
   const nativeBack = () =>
-    uaAnimated || performance.now() - edgeSwipeAt < EDGE_WINDOW_MS;
+    uaAnimated ||
+    edgeStart !== null ||
+    performance.now() - edgeSwipeAt < EDGE_WINDOW_MS;
 
   let last = router.state.location;
   let lastIdx = historyIdx();
