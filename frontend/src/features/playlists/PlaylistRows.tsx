@@ -24,7 +24,6 @@ import { TrackMenu } from '../tracks/TrackMenu';
 import { addToQueueWithUndo } from '../tracks/trackMenuItems';
 import { TrackTableRow } from '../tracks/TrackTable';
 import type { TrackColumns } from '../tracks/useTrackColumns';
-import { useTrackMark } from '../downloads/scope';
 
 function Text({ entry, active }: { entry: PlaylistEntry; active: boolean }) {
   const { track } = entry;
@@ -63,7 +62,6 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   const liked = useIsLiked(track.id);
   const confirmed = entry.entryId > 0;
   const hoverTimer = useRef<number | undefined>(undefined);
-  const downloaded = useTrackMark(track) === 'downloaded';
   const duration = trackDuration(track.duration);
   const press = {
     onClick: onPlay,
@@ -91,7 +89,6 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
             showArtwork
             labels={track.labels}
             liked={liked}
-            downloaded={downloaded}
             press={press}
           />
         ) : (

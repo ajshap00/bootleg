@@ -105,7 +105,6 @@ export interface TrackTableRowProps {
   showArtwork: boolean;
   labels: readonly Label[];
   liked: boolean;
-  downloaded: boolean;
   /** Handlers and label for the row's play button. */
   press: HTMLMotionProps<'button'>;
 }
@@ -114,7 +113,7 @@ export interface TrackTableRowProps {
  * One desktop row. The play button covers the whole row from underneath, so the album link can
  * be a real link beside it instead of nested inside a <button>.
  */
-export function TrackTableRow({ track, columns, number, active, playing, showArtwork, labels, liked, downloaded, press }: TrackTableRowProps) {
+export function TrackTableRow({ track, columns, number, active, playing, showArtwork, labels, liked, press }: TrackTableRowProps) {
   return (
     <div
       className={cn(
@@ -143,7 +142,6 @@ export function TrackTableRow({ track, columns, number, active, playing, showArt
       </span>
       {columns.album && <AlbumCell track={track} />}
       <span className="pointer-events-none relative flex items-center justify-end gap-2">
-        {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
         {liked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
         <SyncedLyricsChip track={track} />
         {/* The cell stays (empty) so the grid columns line up. */}

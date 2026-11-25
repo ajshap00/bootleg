@@ -7,7 +7,6 @@ import { PlayingIndicator } from '../../player/PlayingIndicator';
 import { useIsLiked } from '../../api/queries';
 import { usePlayerStore } from '../../player/store';
 import { Icon } from '../../ui/Icons';
-import { useTrackMark } from '../downloads/scope';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenuTrigger } from '../../ui/ContextMenu';
 import { TrackMenu } from './TrackMenu';
@@ -75,8 +74,6 @@ function TrackRowImpl({
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
-  // The trailing icon follows the row mark: hidden inside a downloaded collection (see useTrackMark).
-  const downloaded = useTrackMark(track) === 'downloaded';
   const likedNow = useIsLiked(track.id);
   const isLiked = liked ?? likedNow;
 
@@ -111,7 +108,6 @@ function TrackRowImpl({
             showArtwork={!hideArtwork && number === undefined}
             labels={shownLabels}
             liked={isLiked}
-            downloaded={downloaded}
             press={press}
           />
         ) : (
@@ -155,7 +151,6 @@ function TrackRowImpl({
                   {playsFull}
                 </span>
               )}
-              {downloaded && <Icon name="downloaded" size={13} className="shrink-0 text-accent" aria-label="Downloaded" />}
               {isLiked && <Icon name="heart-filled" size={12} className="shrink-0 text-accent" aria-label="Liked" />}
               <SyncedLyricsChip track={track} />
               {duration && <span className="tabular shrink-0 text-caption text-fg-3">{duration}</span>}
