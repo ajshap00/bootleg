@@ -1,7 +1,7 @@
 // Unit tests for Connect queue publishing and adoption (src/player/connectQueue.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adoptionFor, queueKeyOf } from '../src/player/connectQueue.ts';
+import { adoptionFor, queueKeyOf, sessionOrphaned } from '../src/player/connectQueue.ts';
 import type { Track } from '../src/api/types.ts';
 
 const t = (id: string, videoId = id) => ({ id, videoId, title: id }) as Track;
@@ -33,4 +33,17 @@ test('a stale copy of the current entry still adopts the whole queue, with the c
 test('without entry ids a mismatched queue falls back to the current track alone', () => {
   const r = adoptionFor({ track: t('z'), queue: [t('a'), t('b')], queueIds: [], index: 1 });
   assert.deepEqual(r, { tracks: [t('z')], index: 0 });
+});
+
+test('a session whose other device timed out is orphaned for this device', () => {
+  const next = { activeDeviceId: null, track: t('a') };
+  assert.equal(sessionOrphaned('other', next, 'me'), true);
+  // This device held it: its own state is the session, nothing to take.
+  assert.equal(sessionOrphaned('me', next, 'me'), false);
+  // Already known to be inactive, or never seen: no transition.
+  assert.equal(sessionOrphaned(null, next, 'me'), false);
+  assert.equal(sessionOrphaned(undefined, next, 'me'), false);
+  // Still held, or nothing to take.
+  assert.equal(sessionOrphaned('other', { activeDeviceId: 'other', track: t('a') }, 'me'), false);
+  assert.equal(sessionOrphaned('other', { activeDeviceId: null, track: null }, 'me'), false);
 });

@@ -26,3 +26,17 @@ export function adoptionFor(r: Published): { tracks: Track[]; index: number } {
   if (!slotIsCurrent(r)) return { tracks: [r.track], index: 0 };
   return { tracks: r.queue.map((t, i) => (i === r.index ? r.track : t)), index: r.index };
 }
+
+/**
+ * The session lost its device: another device held it (`prevActiveId`) and the server timed it
+ * out (a paused tab or phone stops sending heartbeats). This device should then hold the
+ * session's track paused, so Play, Next or the lock screen continue that session here instead
+ * of this device's own older track.
+ */
+export function sessionOrphaned(
+  prevActiveId: string | null | undefined,
+  next: { activeDeviceId: string | null; track: Track | null },
+  me: string,
+): boolean {
+  return !!prevActiveId && prevActiveId !== me && next.activeDeviceId === null && next.track !== null;
+}

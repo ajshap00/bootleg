@@ -22,7 +22,7 @@ import type {
   Track,
 } from '../api/types';
 import { toast } from '../ui/toast';
-import { adoptionFor, queueKeyOf, slotIsCurrent } from './connectQueue';
+import { adoptionFor, queueKeyOf, sessionOrphaned, slotIsCurrent } from './connectQueue';
 import { getEngine } from './engine';
 import { isGestureActive, onGestureEnd } from './gesture';
 import { useProgress } from './progress';
@@ -231,6 +231,11 @@ function applyState(s: ConnectState): void {
   const queueEdit = c.queueEdit && c.queueEdit.rev === s.queueRev ? c.queueEdit : null;
   useConnect.setState({ remote: { ...s, queue, queueIds }, skew: s.serverTime - Date.now(), active, queueEdit });
   if (c.active && !active && s.activeDeviceId !== null && !transferring) loseActivity();
+  // The device that held the session timed out (paused and asleep): hold its track here, paused, so
+  // Play continues the session on this device rather than resuming this device's own older track.
+  if (!transferring && !usePlayerStore.getState().playing && sessionOrphaned(c.remote?.activeDeviceId, s, c.deviceId)) {
+    adoptRemote({ ...s, queue, queueIds }, s.position, false);
+  }
   // Silent too long and timed out, but still playing here: publishing makes this device active again.
   // (`claim` lets a non-active device PUT; the server ignores it while no device is active.)
   if (!active && s.activeDeviceId === null && usePlayerStore.getState().playing) schedulePublish(true);
