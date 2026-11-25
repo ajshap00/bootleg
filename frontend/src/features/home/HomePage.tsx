@@ -23,7 +23,6 @@ import { useDiveIn, useForYou, useNewReleases, useRediscover } from './api';
 import type { NewRelease } from './api';
 import { asItem, pickHero, preferUnseen, playedEntities, quickMix, recentCollections, scoreItems, searchEntities, topArtists } from './feed';
 import type { HomeItem } from './feed';
-import { entityRoute } from './entity';
 import { CollectionCard, MixCard, QuickTile } from './HomeCards';
 import { mixArtistCandidates, mixesOf, pickMixPhotos } from './mixes';
 import { HomeHero, LikedHero, WelcomeHero } from './HomeHero';
@@ -214,8 +213,6 @@ export function HomePage() {
     const plays = playedEntities(history.data ?? [], qc);
     const searched = searchEntities(terms, qc, [...visits, ...plays.map((p) => p.entity)]);
     const items = [...scoreItems({ plays, visits, searched, playlists: mine }).values()];
-    const searchedKeys = new Set(searched.map((e) => entityRoute(e)));
-    const byKey = new Map(items.map((i) => [i.key, i]));
 
     const hero = pickHero(items);
     const rest = items.filter((i) => i !== hero);
@@ -230,11 +227,7 @@ export function HomePage() {
     const recent = preferUnseen(recentCollections(rest), seen).slice(0, SHELF_COUNT);
     const artists = preferUnseen(topArtists(rest), seen).slice(0, SHELF_COUNT);
     for (const i of [...recent, ...artists]) seen.add(i.key);
-    const fromSearch = [...searchedKeys]
-      .map((k) => byKey.get(k))
-      .filter((i): i is HomeItem => !!i && !seen.has(i.key))
-      .slice(0, SHELF_COUNT);
-    return { hero, quick, recent, artists, fromSearch, seen };
+    return { hero, quick, recent, artists, seen };
   }, [history.data, qc, visits, terms, mine]);
 
   const suggested = useMemo(
@@ -281,7 +274,7 @@ export function HomePage() {
     return [
       ...missing([...(feed.hero ? [feed.hero] : []), ...feed.quick]),
       ...mixArtistCandidates(mixes).flat(),
-      ...missing([...feed.recent, ...feed.artists, ...feed.fromSearch, ...suggested.map((x) => x.item), ...dive.map((x) => x.item)]),
+      ...missing([...feed.recent, ...feed.artists, ...suggested.map((x) => x.item), ...dive.map((x) => x.item)]),
     ];
   }, [feed, mixes, suggested, dive]);
   const images = useArtistImages(artistIds).data;
@@ -298,7 +291,6 @@ export function HomePage() {
       quick: feed.quick.map(pic),
       recent: feed.recent.map(pic),
       artists: feed.artists.map(pic),
-      fromSearch: feed.fromSearch.map(pic),
     };
   }, [feed, images, pic]);
 
@@ -415,7 +407,6 @@ export function HomePage() {
               </Shelf>,
             )}
           {shared.length > 0 && section(<SharedPlaylists shown={shared} />)}
-          {withArt.fromSearch.length > 0 && section(<ItemShelf title="From your searches" items={withArt.fromSearch} />)}
         </>
       )}
     </div>

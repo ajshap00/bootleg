@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
-import { Outlet } from 'react-router';
+import { Outlet, useLocation, useNavigate } from 'react-router';
+import { IconButton } from '../ui/IconButton';
+import { NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav';
 import { AmbientWash } from '../player/ArtworkBackdrop';
 import { useIsOffline } from '../api/connectivity';
 import { FpsHud } from '../ui/FpsHud';
@@ -54,6 +56,28 @@ function useDocumentPinned() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
+}
+
+/** Top-level pages: no back arrow there. */
+const ROOTS = new Set([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((i) => i.to));
+
+/**
+ * Desktop back arrow, pinned to the top-left of the page column on every pushed page (phone
+ * headers carry their own). With no in-app history (a deep link) it goes home.
+ */
+function DesktopBack() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  if (ROOTS.has(pathname)) return null;
+  const back = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+    void (idx > 0 ? navigate(-1) : navigate('/'));
+  };
+  return (
+    <div className="sticky top-0 z-sticky h-0">
+      <IconButton icon="chevron-left" label="Back" variant="filled" className="absolute top-3 left-3 bg-black/35" onClick={back} />
+    </div>
+  );
 }
 
 /**
@@ -117,6 +141,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
             paddingRight: desktop ? 0 : 'var(--safe-right)',
           }}
         >
+          {desktop && <DesktopBack />}
           <PageTransition>
             <Outlet />
           </PageTransition>
