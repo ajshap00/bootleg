@@ -96,10 +96,18 @@ def to_user(u: User) -> s.User:
     return s.User(id=u.id, username=u.username, is_admin=u.is_admin)
 
 
+MAX_USERNAME = 64  # login caps match these
+MAX_PASSWORD = 256
+
+
 def create_user(session: Session, username: str, password: str, admin: bool = False) -> User:
     username = normalize_username(username)
     if not username or not password:
         raise ApiError(400, "username and password are required")
+    if len(username) > MAX_USERNAME:
+        raise ApiError(400, f"username must be at most {MAX_USERNAME} characters")
+    if len(password) > MAX_PASSWORD:
+        raise ApiError(400, f"password must be at most {MAX_PASSWORD} characters")
     if any(u.username.casefold() == username.casefold() for u in session.exec(select(User))):
         raise ApiError(409, f"user '{username}' already exists")
     first = session.exec(select(User)).first() is None
@@ -114,6 +122,8 @@ def set_password(session: Session, username: str, password: str) -> User:
     """Change a user's password and end all of that user's sessions."""
     if not password:
         raise ApiError(400, "password is required")
+    if len(password) > MAX_PASSWORD:
+        raise ApiError(400, f"password must be at most {MAX_PASSWORD} characters")
     user = find_user(session, username)
     if user is None:
         raise ApiError(404, f"no user '{username.strip()}'")
@@ -217,8 +227,8 @@ router = APIRouter(prefix="/api")
 
 
 class Credentials(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
-    password: str = Field(min_length=1, max_length=256)
+    username: str = Field(min_length=1, max_length=MAX_USERNAME)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD)
 
 
 @router.get("/health")

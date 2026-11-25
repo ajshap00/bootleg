@@ -159,6 +159,14 @@ def _register_errors(app: FastAPI) -> None:
         where = ".".join(str(p) for p in first.get("loc", []) if p != "body")
         return _error(422, "validation_error", f"{where}: {first.get('msg', 'invalid request')}".strip(": "))
 
+    @app.exception_handler(OverflowError)
+    async def _overflow(_: Request, exc: OverflowError) -> JSONResponse:
+        # An id beyond SQLite's 64-bit INTEGER cannot name any row.
+        if "SQLite" not in str(exc):
+            log.exception("unhandled error", exc_info=exc)
+            return _error(500, "server_error", "internal server error")
+        return _error(404, "not_found", "not found")
+
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled error", exc_info=exc)

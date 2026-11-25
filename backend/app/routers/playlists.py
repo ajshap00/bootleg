@@ -5,6 +5,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import Field
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from .. import attribution
@@ -126,6 +127,8 @@ def delete_playlist(playlist_id: int, user: CurrentUser, session: DbSession) -> 
         session.delete(e)
     for share in session.exec(select(ShareRow).where(ShareRow.playlist_id == playlist_id)).all():
         session.delete(share)
+    # Ids are reused by SQLite: a share must not keep pointing at a deleted copy.
+    session.execute(update(ShareRow).where(ShareRow.accepted_playlist_id == playlist_id).values(accepted_playlist_id=None))  # type: ignore[arg-type]
     session.flush()  # children first: the tables declare FKs but no ORM relationships
     _remove_cover_file(pl)
     session.delete(pl)

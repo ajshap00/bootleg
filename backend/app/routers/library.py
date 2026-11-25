@@ -66,13 +66,10 @@ def get_albums(user: CurrentUser, session: DbSession) -> list[s.AlbumSummary]:
 
 @router.put("/albums")
 def put_album(album: s.AlbumSummary, user: CurrentUser, session: DbSession) -> dict[str, bool]:
-    row = session.get(SavedAlbum, (user.id, album.browse_id))
     payload = album.model_dump_json(by_alias=True)
-    if row is None:
-        session.add(SavedAlbum(user_id=user.id, browse_id=album.browse_id, data=payload))  # type: ignore[arg-type]
-    else:
-        row.data = payload
-        session.add(row)
+    # Upsert: a double tap (two requests at once) must not hit the primary key.
+    stmt = sqlite_insert(SavedAlbum).values(user_id=user.id, browse_id=album.browse_id, data=payload, created_at=utcnow())
+    session.exec(stmt.on_conflict_do_update(index_elements=["user_id", "browse_id"], set_={"data": payload}))  # type: ignore[call-overload]
     session.commit()
     return {"ok": True}
 
@@ -96,13 +93,10 @@ def get_artists(user: CurrentUser, session: DbSession) -> list[s.ArtistSummary]:
 
 @router.put("/artists")
 def put_artist(artist: s.ArtistSummary, user: CurrentUser, session: DbSession) -> dict[str, bool]:
-    row = session.get(SavedArtist, (user.id, artist.browse_id))
     payload = artist.model_dump_json(by_alias=True)
-    if row is None:
-        session.add(SavedArtist(user_id=user.id, browse_id=artist.browse_id, data=payload))  # type: ignore[arg-type]
-    else:
-        row.data = payload
-        session.add(row)
+    # Upsert: a double tap (two requests at once) must not hit the primary key.
+    stmt = sqlite_insert(SavedArtist).values(user_id=user.id, browse_id=artist.browse_id, data=payload, created_at=utcnow())
+    session.exec(stmt.on_conflict_do_update(index_elements=["user_id", "browse_id"], set_={"data": payload}))  # type: ignore[call-overload]
     session.commit()
     return {"ok": True}
 
