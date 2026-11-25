@@ -1,11 +1,11 @@
-import { useEffect, useRef } from "react";
-import { animate, motion, useMotionValue } from "motion/react";
-import { fadeFast, springs, useIsReducedMotion } from "../design/motion";
-import { Artwork } from "../ui/Artwork";
-import { Icon } from "../ui/Icons";
-import { Pressable } from "../ui/Pressable";
-import { PlayPauseButton } from "./Controls";
-import { useNowPlayingUi } from "./nowPlayingStore";
+import { useEffect, useRef } from 'react';
+import { animate, motion, useMotionValue } from 'motion/react';
+import { fadeFast, springs, useIsReducedMotion } from '../design/motion';
+import { Artwork } from '../ui/Artwork';
+import { Icon } from '../ui/Icons';
+import { Pressable } from '../ui/Pressable';
+import { PlayPauseButton } from './Controls';
+import { useNowPlayingUi } from './nowPlayingStore';
 import {
   getDisplayProgress,
   subscribeDisplayProgress,
@@ -13,17 +13,16 @@ import {
   useConnect,
   useDisplayTrack,
   usePassive,
-} from "./connect";
-import { ConnectStatus } from "./ConnectUi";
-import { useSkipCarousel } from "./skipCarousel";
+} from './connect';
+import { ConnectStatus } from './ConnectUi';
+import { useSkipCarousel } from './skipCarousel';
 
 function ProgressLine() {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const paint = () => {
       const { position, duration } = getDisplayProgress();
-      if (ref.current)
-        ref.current.style.transform = `scaleX(${duration > 0 ? Math.min(1, position / duration) : 0})`;
+      if (ref.current) ref.current.style.transform = `scaleX(${duration > 0 ? Math.min(1, position / duration) : 0})`;
     };
     paint();
     return subscribeDisplayProgress(paint);
@@ -33,7 +32,7 @@ function ProgressLine() {
       <div
         ref={ref}
         className="h-full w-full origin-left bg-accent will-change-transform"
-        style={{ transform: "scaleX(0)" }}
+        style={{ transform: 'scaleX(0)' }}
       />
     </div>
   );
@@ -88,7 +87,7 @@ export function MiniPlayer() {
     const off = y.get();
     const velocity = y.getVelocity();
     animate(y, 0, reduce ? fadeFast : { ...springs.settle, velocity });
-    if (e.type === "pointerup" && (off < -OPEN_OFFSET || velocity < -OPEN_VELOCITY)) open();
+    if (e.type === 'pointerup' && (off < -OPEN_OFFSET || velocity < -OPEN_VELOCITY)) open();
   };
   return (
     <motion.div
@@ -107,8 +106,7 @@ export function MiniPlayer() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
         style={{
-          background:
-            "linear-gradient(90deg, rgb(var(--np-grad-1) / 0.55), transparent 75%)",
+          background: 'linear-gradient(90deg, rgb(var(--np-grad-1) / 0.55), transparent 75%)',
         }}
       />
       <div className="relative flex h-full items-center gap-1 pr-1 pl-2">
@@ -117,7 +115,7 @@ export function MiniPlayer() {
           <motion.div
             ref={scroller}
             className="no-scrollbar h-full snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain"
-            style={{ y, touchAction: "pan-x" }}
+            style={{ y, touchAction: 'pan-x' }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
@@ -142,23 +140,13 @@ export function MiniPlayer() {
                         className="absolute inset-0 rounded-sm"
                       />
                     )}
-                    <Artwork
-                      src={s.track.artworkUrl}
-                      shape="sm"
-                      size={40}
-                      priority
-                      className="pointer-events-none"
-                    />
+                    <Artwork src={s.track.artworkUrl} shape="sm" size={40} priority className="pointer-events-none" />
                     <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col items-start text-left">
-                      <span className="block max-w-full truncate text-body font-semibold text-fg">
-                        {s.track.title}
-                      </span>
+                      <span className="block max-w-full truncate text-body font-semibold text-fg">{s.track.title}</span>
                       {s.pos === 0 && (passive || tapToPlay) ? (
                         <ConnectStatus interactive={false} className="max-w-full" />
                       ) : (
-                        <span className="block max-w-full truncate text-caption text-fg-2">
-                          {s.track.artist}
-                        </span>
+                        <span className="block max-w-full truncate text-caption text-fg-2">{s.track.artist}</span>
                       )}
                     </span>
                   </div>
