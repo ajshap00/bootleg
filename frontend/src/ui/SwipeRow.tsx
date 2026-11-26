@@ -20,6 +20,8 @@ export interface SwipeRowProps {
   disabled?: boolean;
   /** Corner rounding of the clipping frame; match the row's own (default 'rounded-sm'). */
   rounded?: string;
+  /** Run onCommit only after the row has glided back and bounced (for actions that remove the row). */
+  commitOnLand?: boolean;
 }
 
 /** Released moving outward faster than this (px/ms), any travel commits. */
@@ -53,6 +55,7 @@ export function SwipeRow({
   className,
   disabled,
   rounded = 'rounded-sm',
+  commitOnLand,
 }: SwipeRowProps) {
   const strip = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLDivElement>(null);
@@ -96,6 +99,13 @@ export function SwipeRow({
     // itself. Programmatic scrolls still fire `scroll`, so the fade and arm logic above keep working.
     let frame = 0;
     let bounce: Animation | undefined;
+    // commitOnLand: a commit waiting for the landing (or for a new touch, which ends the landing early).
+    let pending = false;
+    const landed = () => {
+      if (!pending) return;
+      pending = false;
+      commit.current();
+    };
     const freeze = () => {
       el.style.scrollSnapType = 'none';
       el.style.overflowX = 'hidden';
@@ -110,15 +120,16 @@ export function SwipeRow({
       bounce?.cancel();
       bounce = undefined;
       release();
+      landed();
     };
     const settle = (from: number) => {
       const distance = Math.abs(from);
-      if (distance < 0.5) return;
+      if (distance < 0.5) return landed();
       freeze();
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
         el.scrollLeft = 0;
         release();
-        return;
+        return landed();
       }
       const start = performance.now();
       const step = (now: number) => {
@@ -144,8 +155,9 @@ export function SwipeRow({
           );
           bounce.onfinish = () => {
             bounce = undefined;
+            landed();
           };
-        }
+        } else landed();
       };
       frame = requestAnimationFrame(step);
     };
@@ -161,7 +173,8 @@ export function SwipeRow({
       touching = false;
       const t = travel();
       if (armed || (t > 0 && velocity > FLICK_VELOCITY)) {
-        commit.current();
+        if (commitOnLand) pending = true;
+        else commit.current();
         navigator.vibrate?.(14);
       }
       settle(el.scrollLeft);
@@ -177,7 +190,7 @@ export function SwipeRow({
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [direction, threshold, solid, disabled]);
+  }, [direction, threshold, solid, disabled, commitOnLand]);
 
   if (disabled) return <div className={className}>{children}</div>;
 

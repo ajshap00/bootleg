@@ -109,6 +109,7 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
       actionLabel="Remove"
       actionIcon="close"
       className={bg || undefined}
+      commitOnLand
       onCommit={() => queueActions.remove(item.uid)}
     >
       {menu}
