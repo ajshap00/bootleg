@@ -80,7 +80,8 @@ function DesktopBack() {
     void (idx > 0 ? navigate(-1) : navigate('/'));
   };
   return (
-    <div className="sticky top-0 z-sticky h-0">
+    // Above page sticky headers (also z-sticky, later in the DOM).
+    <div className="sticky top-0 z-[11] h-0">
       <motion.div
         aria-hidden="true"
         className="glass pointer-events-none absolute inset-x-0 top-0 border-b border-[var(--glass-edge)]"
@@ -150,6 +151,8 @@ export function AppShell({ sidebarPlaylists, sidebarBadges, onCreatePlaylist, ri
           // Margins, not padding: the scrollbar then sits beside the sidebar/panel, not under them.
           marginLeft: desktop ? 'var(--sidebar-w)' : 0,
           marginRight: desktop && panelOpen ? 'var(--right-panel-w)' : 0,
+          // Where page sticky headers pin: under the desktop back bar on pushed pages.
+          ['--page-top' as string]: pushed ? `${BACK_BAR_H}px` : '0px',
         }}
       >
         {/* Fixed, so it stays put at rest; inside the scroller so a page slide carries it and each page is opaque. */}

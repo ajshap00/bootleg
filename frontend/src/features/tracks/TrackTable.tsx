@@ -40,12 +40,14 @@ export function TrackTableHeader({ columns, className }: { columns: TrackColumns
     const el = sentinel.current;
     const root = pageScroller();
     if (!el || !root) return;
+    // Sticks under the desktop back bar on pushed pages (--page-top, set by AppShell).
+    const top = parseFloat(getComputedStyle(root).getPropertyValue('--page-top')) || 0;
     const io = new IntersectionObserver(
       ([e]) => {
         const stuck = !!e && !e.isIntersecting && e.boundingClientRect.top < (e.rootBounds?.top ?? 0);
         bar.current?.toggleAttribute('data-stuck', stuck);
       },
-      { root },
+      { root, rootMargin: `-${top}px 0px 0px 0px` },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -56,7 +58,7 @@ export function TrackTableHeader({ columns, className }: { columns: TrackColumns
       <div
         ref={bar}
         className={cn(
-          'sticky top-0 z-sticky border-b border-white/10 transition-colors duration-150 data-[stuck]:glass data-[stuck]:border-[var(--glass-edge)]',
+          'sticky top-[var(--page-top,0px)] z-sticky border-b border-white/10 transition-colors duration-150 data-[stuck]:glass data-[stuck]:border-[var(--glass-edge)]',
           className,
         )}
       >
