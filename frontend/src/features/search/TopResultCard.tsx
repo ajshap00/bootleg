@@ -77,7 +77,7 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
       {top.type === 'track' ? (
         <SwipeRow
           rounded="rounded-lg"
-          right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(top.track) }}
+          right={queued ? undefined : { label: 'Queue', icon: 'queue', kind: 'add', onCommit: () => addToQueueWithUndo(top.track) }}
         >
           <TrackMenu track={top.track}>{card}</TrackMenu>
         </SwipeRow>

@@ -100,7 +100,7 @@ function TrackRowImpl({
   return (
     <SwipeRow
       className={className}
-      right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(track) }}
+      right={queued ? undefined : { label: 'Queue', icon: 'queue', kind: 'add', onCommit: () => addToQueueWithUndo(track) }}
     >
       <TrackMenu track={track} onLike={onLike} liked={liked} onAddToPlaylist={onAddToPlaylist} onShare={onShare}>
         {columns ? (

@@ -1,18 +1,25 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { animate, motion, useMotionValue, useTransform } from 'motion/react';
+import type { AnimationPlaybackControls, MotionValue } from 'motion/react';
+import { useIsReducedMotion } from '../design/motion';
 import { Icon } from './Icons';
 import type { IconName } from './Icons';
 import { cn } from './cn';
-import { overshootPx, releaseVelocity, springAtRest, springStep } from './spring';
+import { LONG_PRESS_MS, swallowReleaseClicks } from './useHoldDrag';
+import { armDistance, follow, isArmed, lockDirection, releaseSide, returnVelocity, sideOf } from './swipeMath';
+import type { Lock, Side } from './swipeMath';
 
 export interface SwipeAction {
   /** Revealed under the row by the swipe. */
   label: string;
   icon: IconName;
   onCommit: () => void;
-  tone?: 'glass' | 'danger';
-  /** Run onCommit only after the row has glided back and landed (for actions that remove the row). */
-  commitOnLand?: boolean;
+  /**
+   * 'add' commits on release and springs the row back with a short confirmation; 'remove' slides
+   * the row off, collapses it, then commits (the parent then drops the row).
+   */
+  kind: 'add' | 'remove';
 }
 
 export interface SwipeRowProps {
@@ -24,251 +31,358 @@ export interface SwipeRowProps {
   right?: SwipeAction;
   /** Swipe left (the row slides left), e.g. remove. Revealed on the row's right edge. */
   left?: SwipeAction;
-  /** Share of the row width the row must travel to commit. */
-  threshold?: number;
   /** Extra foreground classes. Without a bg class the row is see-through at rest and opaque (--bg) while displaced. */
   className?: string;
   /** Corner rounding of the clipping frame; match the row's own (default 'rounded-sm'). */
   rounded?: string;
+  /**
+   * A remove collapses the row's height so the rows below glide up (default). Off for rows in a
+   * virtualized list (absolutely positioned at fixed offsets): the row slides off and fades instead.
+   */
+  collapse?: boolean;
 }
 
-type Side = 'left' | 'right';
+/** Spring back to rest: soft, at most one small overshoot (see scripts/swipeMath.test.ts). */
+const RETURN = { type: 'spring', stiffness: 380, damping: 32, mass: 1, restDelta: 0.3, restSpeed: 10 } as const;
+/** Remove: carry on off-screen with the release velocity (about 220ms). */
+const LEAVE = { type: 'spring', stiffness: 600, damping: 50, mass: 1, restDelta: 2, restSpeed: 50 } as const;
+/** Remove: the row's height closes after it has slid off. */
+const COLLAPSE = { duration: 0.24, ease: [0.32, 0.72, 0, 1] } as const;
+/** Arm pop: starts at scale 1 moving outward, peaks near 1.15, settles back. */
+const POP = { type: 'spring', velocity: 6.5, stiffness: 600, damping: 22 } as const;
+/** The action layer fades in over the first px of travel. */
+const FADE_PX = 16;
+/** A removed row still mounted this long (ms) after its commit is brought back (the removal did not happen). */
+const RESTORE_MS = 4000;
 
-/** Released moving outward faster than this (px/ms), any travel commits. */
-const FLICK_VELOCITY = 0.7;
-/** A scroll sample older than this (ms) at release means the finger had stopped: no release velocity. */
-const STALE_SAMPLE_MS = 80;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-/** The action under the row, on the edge the row moves away from; faded in by SwipeRow's scroll listener. */
-function ActionLayer({
-  side,
-  action,
-  layerRef,
-  iconRef,
-}: {
+interface LayerProps {
   side: Side;
   action: SwipeAction;
-  layerRef: RefObject<HTMLDivElement | null>;
-  iconRef: RefObject<HTMLDivElement | null>;
-}) {
+  confirmed: boolean;
+  x: MotionValue<number>;
+  /** Side the current gesture reveals; the other side's layer stays hidden (even through an overshoot). */
+  origin: MotionValue<Side | null>;
+  /** 0 to 1: the armed look. */
+  arm: MotionValue<number>;
+  armPx: MotionValue<number>;
+  pop: MotionValue<number>;
+}
+
+/** The action under the row, on the edge the row moves away from. Driven entirely by motion values. */
+function ActionLayer({ side, action, confirmed, x, origin, arm, armPx, pop }: LayerProps) {
+  const add = action.kind === 'add';
+  const travel = useTransform(() => (side === 'right' ? x.get() : -x.get()));
+  const progress = useTransform(() => clamp01(travel.get() / armPx.get()));
+  const visible = useTransform(() => (origin.get() === side ? clamp01(travel.get() / FADE_PX) : 0));
+  const bg = useTransform(() => {
+    const a = arm.get();
+    const ramp = (add ? 0.28 : 0.35) * progress.get();
+    return ramp + ((add ? 0.45 : 1) - ramp) * a;
+  });
+  const scale = useTransform(() => (0.6 + 0.4 * progress.get()) * pop.get());
+  const labelRamp = useTransform(progress, [0.5, 0.8], [0, 1]);
   return (
-    <div
-      ref={layerRef}
+    <motion.div
       aria-hidden="true"
-      className={cn(
-        'absolute inset-0 flex items-center opacity-0 transition-colors duration-150',
-        side === 'right' ? 'justify-start pl-5' : 'justify-end pr-6',
-        action.tone === 'danger' ? 'bg-danger text-white' : 'glass text-fg-2 data-armed:bg-accent/35 data-armed:text-fg',
-      )}
+      className={cn('absolute inset-0 flex items-center gap-2.5', side === 'right' ? 'pl-5' : 'flex-row-reverse pr-5')}
+      style={{ opacity: visible }}
     >
-      <div ref={iconRef} className="flex flex-col items-center gap-0.5" style={{ transform: 'scale(0.5)' }}>
-        <Icon name={action.icon} size={22} />
-        <span className="text-micro font-bold uppercase">{action.label}</span>
-      </div>
-    </div>
+      <motion.div className={cn('absolute inset-0', add ? 'bg-accent' : 'bg-danger')} style={{ opacity: bg }} />
+      <motion.div className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white" style={{ scale }}>
+        <motion.span className={cn('absolute inset-0 rounded-full', add ? 'bg-accent' : 'bg-white/15')} style={{ opacity: arm }} />
+        <Icon name={confirmed ? 'check' : action.icon} size={20} className="relative" />
+      </motion.div>
+      <motion.span className="relative text-micro font-bold text-white uppercase" style={{ opacity: confirmed ? 1 : labelRamp }}>
+        {confirmed ? 'Queued' : action.label}
+      </motion.span>
+    </motion.div>
   );
 }
 
+interface Gesture {
+  /** Touch.identifier of the finger driving the row. */
+  id: number;
+  target: EventTarget | null;
+  sx: number;
+  sy: number;
+  t0: number;
+  lock: Lock;
+  /** Row offset when the touch began (non-zero when it caught the row mid-return). */
+  base: number;
+  /** Finger x when the horizontal lock happened: travel is measured from here, so nothing jumps by the slop. */
+  lockX: number;
+}
+
+/** The touch started on a control that owns its own drag (the reorder handle, a slider). */
+function ownsTouch(target: EventTarget | null, root: HTMLElement): boolean {
+  for (let n = target instanceof Element ? target : null; n && n !== root; n = n.parentElement) {
+    if (n.matches('input[type="range"]')) return true;
+    if (getComputedStyle(n).touchAction === 'none') return true;
+  }
+  return false;
+}
+
 /**
- * Swipe to reveal an action. Past the threshold it arms, ticks, and commits on release.
- *
- * The row sits in a natively scrolling strip next to an empty slot of its own width (one slot per
- * side that has an action; with both, the row rests in the middle): while the finger is down the
- * browser moves it (on iOS on the compositor, with native rubber-banding and direction locking
- * against the list's vertical scroll), and a passive scroll listener only fades the action in. On
- * release one damped spring carries the row back to rest and through one soft overshoot.
- * Touch only: a mouse or trackpad never swipes (desktop rows have their menus). With no action the
- * row keeps the same element tree (so its children are not remounted) and simply does not scroll.
+ * Swipe to reveal an action, iOS style. The row is a transform driven by the finger (compositor
+ * only): the first move past a few px picks a direction; a clearly horizontal one towards a side
+ * with an action locks the swipe (and cancels native scrolling from then on), anything else is
+ * left to the page. Past the arm distance it rubber-bands, arms with a tick, and commits on release.
+ * Touch only: a mouse or trackpad never swipes (desktop rows have their menus). The element tree is
+ * the same with or without actions, so children are never remounted.
  */
-export function SwipeRow({ children, right, left, threshold = 0.3, className, rounded = 'rounded-sm' }: SwipeRowProps) {
-  const strip = useRef<HTMLDivElement>(null);
+export function SwipeRow({ children, right, left, className, rounded = 'rounded-sm', collapse = true }: SwipeRowProps) {
+  const frame = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
-  const rightLayer = useRef<HTMLDivElement>(null);
-  const rightIcon = useRef<HTMLDivElement>(null);
-  const leftLayer = useRef<HTMLDivElement>(null);
-  const leftIcon = useRef<HTMLDivElement>(null);
-  const actions = useRef({ left, right });
-  useEffect(() => {
-    actions.current = { left, right };
-  });
+  const reduce = useIsReducedMotion();
+  const x = useMotionValue(0);
+  const arm = useMotionValue(0);
+  const armPx = useMotionValue(140);
+  const pop = useMotionValue(1);
+  const origin = useMotionValue<Side | null>(null);
+  // An add that just committed: its layer stays (with the confirmation) while the row closes, even
+  // though the parent drops the action on the next render (the song is now queued).
+  const [latch, setLatch] = useState<{ side: Side; action: SwipeAction } | null>(null);
   // Opaque only while moved, so rows at rest show the ambient wash behind them (unless the caller set a bg).
   const solid = /(^|\s)bg-/.test(className ?? '');
-  const hasLeft = !!left;
-  const hasRight = !!right;
-  const two = hasLeft && hasRight;
-  // One-sided strips keep a single slot; a right swipe uses a row-reverse strip (negative scrollLeft).
-  const reverse = !two && !hasLeft;
-  const active = hasLeft || hasRight;
-
-  // Layout effect: the two-sided strip must sit at its middle rest position before the first paint.
+  const live = useRef({ left, right, reduce, collapse, solid });
   useLayoutEffect(() => {
-    const el = strip.current;
+    live.current = { left, right, reduce, collapse, solid };
+  });
+  const active = !!(left || right);
+
+  useEffect(() => {
+    const el = frame.current;
     const rowEl = row.current;
     if (!el || !rowEl) return;
-    // Rest scroll position: 0 for one-sided strips, one (fractional) slot width for two-sided ones.
-    let rest = two ? el.getBoundingClientRect().width : 0;
-    el.scrollLeft = rest;
-    if (!active) return;
-    const layers: Record<Side, [RefObject<HTMLDivElement | null>, RefObject<HTMLDivElement | null>]> = {
-      left: [leftLayer, leftIcon],
-      right: [rightLayer, rightIcon],
-    };
-    // Offset from rest: negative when the row has moved right (revealing the right-swipe action).
-    const offset = () => el.scrollLeft - rest;
-    const sideOf = (o: number): Side | null => (o < 0 ? (hasRight ? 'right' : null) : o > 0 ? (hasLeft ? 'left' : null) : null);
-    let touching = false;
-    let armed: Side | null = null;
-    let last = { t: 0, o: 0 };
-    // Velocity of the offset, px/ms.
-    let velocity = 0;
-    const onScroll = () => {
-      const o = offset();
-      const now = performance.now();
-      if (now > last.t) velocity = (o - last.o) / (now - last.t);
-      last = { t: now, o };
-      const side = sideOf(o);
-      const t = side ? Math.abs(o) : 0;
-      const reveal = Math.min(1, t / (el.clientWidth * threshold));
-      const next = side && reveal >= 1 ? side : null;
-      if (next !== armed) {
-        armed = next;
-        leftLayer.current?.toggleAttribute('data-armed', armed === 'left');
-        rightLayer.current?.toggleAttribute('data-armed', armed === 'right');
-        if (armed && touching) navigator.vibrate?.(8);
-      }
-      for (const s of ['left', 'right'] as const) {
-        const [layer, icon] = layers[s];
-        const r = s === side ? reveal : 0;
-        if (layer.current) layer.current.style.opacity = String(r);
-        if (icon.current) icon.current.style.transform = `scale(${armed === s ? 1.12 : 0.5 + 0.5 * r})`;
-      }
-      if (!solid) rowEl.classList.toggle('bg-bg', t > 1);
-    };
-    // Release takeover: on release the strip stops scrolling natively (no snap, overflow hidden kills
-    // momentum) and a spring drives the row back to rest. On the reveal side it moves scrollLeft, so
-    // the fade and arm logic above keep working; past rest (the overshoot) scrollLeft stays at rest
-    // and the row is translated instead, so the other side's action never shows.
-    let frame = 0;
-    // commitOnLand: a commit waiting for the landing (or for a new touch, which ends the landing early).
+    const fine = matchMedia('(pointer: fine)');
+    const has = (side: Side) => !!live.current[side];
+    let g: Gesture | null = null;
+    let anim: AnimationPlaybackControls | null = null;
+    let armed = false;
+    // A remove in flight: new touches are ignored; its commit still fires if the row unmounts first.
+    let leaving = false;
     let pending: (() => void) | null = null;
-    const landed = () => {
+    let restoreTimer = 0;
+
+    const offX = x.on('change', (v) => {
+      if (!live.current.solid) rowEl.classList.toggle('bg-bg', Math.abs(v) > 0.5);
+    });
+
+    const setArmed = (on: boolean, haptic = true) => {
+      if (on === armed) return;
+      armed = on;
+      if (on && haptic) navigator.vibrate?.(8);
+      if (live.current.reduce) {
+        arm.set(on ? 1 : 0);
+        return;
+      }
+      animate(arm, on ? 1 : 0, { duration: 0.15, ease: 'easeOut' });
+      if (on) animate(pop, 1, POP);
+    };
+    const stop = () => {
+      anim?.stop();
+      anim = null;
+    };
+    const rested = () => {
+      origin.set(null);
+      setArmed(false);
+      arm.set(0);
+      setLatch(null);
+    };
+    const springBack = (velocity: number) => {
+      stop();
+      if (live.current.reduce || x.get() === 0) {
+        x.set(0);
+        rested();
+        return;
+      }
+      anim = animate(x, 0, { ...RETURN, velocity: returnVelocity(x.get(), velocity), onComplete: rested });
+    };
+    const commitNow = () => {
+      if (!pending) return;
+      const fire = pending;
+      pending = null;
+      fire?.();
+      // Still here a while later: the removal did not happen (a remote queue that refused it); bring the row back.
+      restoreTimer = window.setTimeout(() => {
+        leaving = false;
+        x.set(0);
+        rested();
+        if (live.current.reduce) {
+          el.style.height = '';
+          el.style.opacity = '';
+          return;
+        }
+        const h = el.scrollHeight;
+        animate(el, { height: [el.offsetHeight, h], opacity: [Number(el.style.opacity || 1), 1] }, { ...COLLAPSE, onComplete: () => {
+          el.style.height = '';
+          el.style.opacity = '';
+        } });
+      }, RESTORE_MS);
+    };
+    const remove = (side: Side, action: SwipeAction, velocity: number) => {
+      leaving = true;
+      pending = () => action.onCommit();
+      stop();
+      if (live.current.reduce) return commitNow();
+      const w = el.offsetWidth + 20;
+      anim = animate(x, side === 'right' ? w : -w, {
+        ...LEAVE,
+        // Only outward speed carries over: a finger easing back in must not dip the row before it leaves.
+        velocity: side === 'right' ? Math.max(0, velocity) : Math.min(0, velocity),
+        onComplete: () => {
+          anim = null;
+          if (live.current.collapse) {
+            animate(el, { height: [el.offsetHeight, 0], opacity: [1, 0] }, { ...COLLAPSE, onComplete: commitNow });
+          } else {
+            animate(el, { opacity: [1, 0] }, { duration: 0.18, ease: 'easeOut', onComplete: commitNow });
+          }
+        },
+      });
+    };
+    const release = (cancelled: boolean) => {
+      const v = x.getVelocity(); // px/s
+      const side = cancelled ? null : releaseSide(x.get(), v / 1000, armPx.get(), has);
+      const action = side ? live.current[side] : undefined;
+      if (!side || !action) {
+        setArmed(false);
+        return springBack(v);
+      }
+      if (action.kind === 'remove') return remove(side, action, v);
+      // Add: commit now (the row stays), confirm, and spring back.
+      setArmed(true, false);
+      if (!live.current.reduce) animate(pop, 1, POP);
+      navigator.vibrate?.(14);
+      setLatch({ side, action });
+      action.onCommit();
+      springBack(v);
+    };
+
+    // The press under the finger (motion's whileTap scale, the hold timer) ends when the swipe locks:
+    // native scrolling used to cancel it, a locked swipe does not.
+    let pointerId = 0;
+    const onPointerDown = (e: PointerEvent) => {
+      pointerId = e.pointerId;
+    };
+    const cancelPress = (target: EventTarget | null) => {
+      target?.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, isPrimary: true, pointerType: 'touch', pointerId }));
+    };
+    const finger = (e: TouchEvent, id: number) => {
+      for (const t of Array.from(e.touches)) if (t.identifier === id) return t;
+      return undefined;
+    };
+
+    const onStart = (e: TouchEvent) => {
+      if (leaving || fine.matches) return;
+      if (g) {
+        // A stale gesture whose end never arrived: a fresh single touch replaces it.
+        if (e.touches.length !== 1) return;
+        g = null;
+      }
+      if (e.touches.length !== 1) return;
+      if (!live.current.left && !live.current.right && x.get() === 0) return;
+      const t = e.touches[0];
+      if (!t || ownsTouch(e.target, el)) return;
+      // Catch the row wherever a return has it.
+      stop();
+      setLatch(null);
+      armPx.set(armDistance(el.offsetWidth));
+      g = {
+        id: t.identifier,
+        target: e.target,
+        sx: t.clientX,
+        sy: t.clientY,
+        t0: performance.now(),
+        lock: 'pending',
+        base: x.get(),
+        lockX: t.clientX,
+      };
+    };
+    const abandon = (gesture: Gesture) => {
+      gesture.lock = 'vertical';
+      if (x.get() !== 0 && !anim) springBack(0);
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!g || g.lock === 'vertical') return;
+      const t = finger(e, g.id);
+      if (!t) return;
+      if (g.lock === 'pending') {
+        // A held row lifting into a reorder drag (its own listener, deeper, runs first) owns the touch.
+        if (e.defaultPrevented) return abandon(g);
+        const base = g.base;
+        const lock = lockDirection(t.clientX - g.sx, t.clientY - g.sy, (s) => has(s) || base !== 0);
+        if (lock === 'pending') return;
+        // Too late to claim (the browser is scrolling), or the press was held long enough for the song menu.
+        if (lock === 'vertical' || !e.cancelable || performance.now() - g.t0 >= LONG_PRESS_MS) return abandon(g);
+        g.lock = 'horizontal';
+        g.lockX = t.clientX;
+        origin.set(sideOf(base) ?? (t.clientX > g.sx ? 'right' : 'left'));
+        swallowReleaseClicks();
+        cancelPress(g.target);
+      }
+      if (e.cancelable) e.preventDefault();
+      const nx = follow(g.base + t.clientX - g.lockX, armPx.get(), has);
+      x.set(nx);
+      const side = sideOf(nx);
+      if (side && side !== origin.get() && has(side)) origin.set(side);
+      setArmed(isArmed(nx, armPx.get(), has));
+    };
+    const onEnd = (e: TouchEvent) => {
+      // Only the driving finger lifting ends the gesture.
+      if (!g || finger(e, g.id)) return;
+      const lock = g.lock;
+      g = null;
+      if (lock === 'horizontal') release(e.type === 'touchcancel');
+      else if (x.get() !== 0 && !anim && !leaving) springBack(0);
+    };
+
+    el.addEventListener('pointerdown', onPointerDown, { passive: true });
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    return () => {
+      el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+      offX();
+      stop();
+      window.clearTimeout(restoreTimer);
+      // Unmounted mid-remove (the sheet closed): the removal still happens.
       const fire = pending;
       pending = null;
       fire?.();
     };
-    const freeze = () => {
-      el.style.scrollSnapType = 'none';
-      el.style.overflowX = 'hidden';
-    };
-    const release = () => {
-      el.style.scrollSnapType = '';
-      el.style.overflowX = '';
-    };
-    const stopReturn = () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
-      // Drops at most the (capped) overshoot: the reveal-side part is already in scrollLeft.
-      rowEl.style.transform = '';
-      release();
-      landed();
-    };
-    const settle = () => {
-      const o = offset();
-      // Scroll direction of the side released on; x runs positive towards it.
-      const s = o < 0 ? -1 : 1;
-      let x = Math.abs(o);
-      let v = performance.now() - last.t > STALE_SAMPLE_MS ? 0 : releaseVelocity(velocity * s);
-      const finish = () => {
-        frame = 0;
-        el.scrollLeft = rest;
-        rowEl.style.transform = '';
-        release();
-        landed();
-      };
-      if (springAtRest(x, v)) return finish();
-      freeze();
-      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
-      let prev = performance.now();
-      const step = (now: number) => {
-        const dt = Math.min(0.05, Math.max(0, (now - prev) / 1000));
-        prev = now;
-        [x, v] = springStep(x, v, dt);
-        if (springAtRest(x, v)) return finish();
-        if (x >= 0) {
-          el.scrollLeft = rest + x * s;
-          rowEl.style.transform = '';
-        } else {
-          el.scrollLeft = rest;
-          rowEl.style.transform = `translateX(${-overshootPx(x) * s}px)`;
-        }
-        frame = requestAnimationFrame(step);
-      };
-      frame = requestAnimationFrame(step);
-    };
-    const onTouchStart = () => {
-      // A new touch catches the row wherever the spring has it and scrolls natively again.
-      stopReturn();
-      touching = true;
-      velocity = 0;
-      last = { t: performance.now(), o: offset() };
-    };
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length || !touching) return;
-      touching = false;
-      const o = offset();
-      const side = sideOf(o);
-      const outward = o < 0 ? -velocity : velocity;
-      const action = side ? actions.current[side] : undefined;
-      if (side && action && (armed === side || outward > FLICK_VELOCITY)) {
-        const fire = () => actions.current[side]?.onCommit();
-        if (action.commitOnLand) pending = fire;
-        else fire();
-        navigator.vibrate?.(14);
-      }
-      settle();
-    };
-    // Keep the two-sided strip centred when the row's width changes.
-    const resize = two
-      ? new ResizeObserver(() => {
-          rest = el.getBoundingClientRect().width;
-          if (!touching && !frame) el.scrollLeft = rest;
-        })
-      : null;
-    resize?.observe(el);
-    el.addEventListener('scroll', onScroll, { passive: true });
-    el.addEventListener('touchstart', onTouchStart, { passive: true });
-    el.addEventListener('touchend', onTouchEnd, { passive: true });
-    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
-    return () => {
-      stopReturn();
-      resize?.disconnect();
-      el.removeEventListener('scroll', onScroll);
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
-    };
-  }, [two, active, hasLeft, hasRight, threshold, solid]);
+  }, [x, arm, armPx, pop, origin]);
+
+  const layer = (side: Side) => {
+    const action = side === 'right' ? right : left;
+    const shown = action ?? (latch?.side === side ? latch.action : undefined);
+    return shown ? (
+      <ActionLayer
+        side={side}
+        action={shown}
+        confirmed={latch?.side === side}
+        x={x}
+        origin={origin}
+        arm={arm}
+        armPx={armPx}
+        pop={pop}
+      />
+    ) : null;
+  };
 
   return (
-    <div className={cn('relative overflow-hidden', rounded)}>
-      {right ? <ActionLayer side="right" action={right} layerRef={rightLayer} iconRef={rightIcon} /> : null}
-      {left ? <ActionLayer side="left" action={left} layerRef={leftLayer} iconRef={leftIcon} /> : null}
-      <div
-        ref={strip}
-        className={cn(
-          'no-scrollbar relative flex overflow-y-hidden',
-          active
-            ? 'snap-x snap-mandatory overflow-x-auto overscroll-x-contain [@media(pointer:fine)]:overflow-x-hidden'
-            : 'overflow-x-hidden',
-          reverse && 'flex-row-reverse',
-        )}
-      >
-        {two ? <div aria-hidden="true" className="w-full shrink-0" /> : null}
-        <div ref={row} data-swipe-row="" className={cn('relative w-full shrink-0 snap-start', className)}>
-          {children}
-        </div>
-        <div aria-hidden="true" className="w-full shrink-0" />
-      </div>
+    <div ref={frame} className={cn('relative overflow-hidden', rounded)} style={active || latch ? { touchAction: 'pan-y' } : undefined}>
+      {layer('right')}
+      {layer('left')}
+      <motion.div ref={row} data-swipe-row="" className={cn('relative', className)} style={{ x }}>
+        {children}
+      </motion.div>
     </div>
   );
 }

@@ -79,7 +79,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   };
 
   return (
-    <SwipeRow right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(track) }}>
+    <SwipeRow right={queued ? undefined : { label: 'Queue', icon: 'queue', kind: 'add', onCommit: () => addToQueueWithUndo(track) }}>
       <TrackMenu track={track} onRemoveFromPlaylist={confirmed ? onRemove : undefined}>
         {columns ? (
           <TrackTableRow
