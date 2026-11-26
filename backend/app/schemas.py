@@ -679,8 +679,10 @@ class ForYouArtist(Camel):
 
 
 class ForYouMix(Camel):
-    id: str  # "for-you" (the main mix) or "genre:<slug>"
-    genre: str | None = None  # the genre name as cached (lowercase), None for the main mix
+    id: str  # "for-you" (the main mix), "new-for-you" or "genre:<slug>"
+    # for_you / genre: songs the user knows mixed with popular unplayed ones; new_for_you: unplayed only.
+    kind: Literal["for_you", "new_for_you", "genre"] = "genre"
+    genre: str | None = None  # the genre name as cached (lowercase), None for For You / New for You
     tracks: list[Track]
 
 

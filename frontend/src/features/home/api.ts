@@ -56,8 +56,10 @@ export interface ForYouArtist {
 }
 
 export interface ForYouMix {
-  /** `for-you` (the main mix) or `genre:<slug>`. */
+  /** `for-you` (the main mix), `new-for-you` or `genre:<slug>`. */
   id: string;
+  /** Missing in answers cached before it existed: see `mixKind`. */
+  kind?: 'for_you' | 'new_for_you' | 'genre';
   genre: string | null;
   tracks: Track[];
 }

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Track } from '../src/api/types.ts';
 import type { ForYouMix, HomeForYou } from '../src/features/home/api.ts';
-import { genreTitle, mixesOf, mixRoute, mixTitle, pickMixPhotos } from '../src/features/home/mixes.ts';
+import { genreTitle, mixBlurb, mixesOf, mixKind, mixRoute, mixTitle, pickMixPhotos } from '../src/features/home/mixes.ts';
 
 const track = (id: string, artistId: string | null): Track =>
   ({ id, videoId: id, source: 'yt', title: id, originalTitle: id, artist: 'a', artistId, duration: 1, labels: [] }) as unknown as Track;
@@ -15,6 +15,16 @@ test('genre titles stay readable', () => {
   assert.equal(genreTitle('lo-fi'), 'Lo-Fi');
   assert.equal(mixTitle({ genre: 'hip hop' }), 'Hip Hop Mix');
   assert.equal(mixTitle({ genre: null }), 'For You');
+});
+
+test('mix kinds name and describe each mix, with an id fallback for answers without kind', () => {
+  assert.equal(mixTitle({ id: 'new-for-you', kind: 'new_for_you', genre: null }), 'New for You');
+  assert.equal(mixTitle({ id: 'new-for-you', genre: null }), 'New for You');
+  assert.equal(mixTitle({ id: 'for-you', genre: null }), 'For You');
+  assert.equal(mixKind({ id: 'genre:pop', genre: 'pop' }), 'genre');
+  assert.equal(mixKind({ id: 'for-you', genre: null }), 'for_you');
+  assert.match(mixBlurb({ id: 'new-for-you', genre: null }), /haven't heard/);
+  assert.match(mixBlurb({ id: 'genre:pop', kind: 'genre', genre: 'pop' }), /Songs you love/);
 });
 
 test('an old cached answer without mixes becomes one main mix', () => {

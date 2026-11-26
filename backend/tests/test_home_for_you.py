@@ -19,10 +19,28 @@ KANYE = "UCkanye000000000000000000"
 RECENT = NOW - timedelta(days=2)
 
 
+class Artists:
+    """Stands in for `home._fetch_artist`: {artist id: {"songs": [Track], "related": [(id, name)]}}."""
+
+    def __init__(self, pages: dict[str, dict] | None = None):
+        self.calls: list[str] = []
+        self.pages = pages or {}
+
+    async def __call__(self, browse_id: str):
+        self.calls.append(browse_id)
+        page = self.pages.get(browse_id)
+        if page is None:
+            return None
+        return {"songs": [t.model_dump(mode="json", by_alias=True) for t in page.get("songs", [])],
+                "related": [{"browseId": i, "name": n} for i, n in page.get("related", [])]}
+
+
 @pytest.fixture(autouse=True)
-def _clean_state():
+def _clean_state(monkeypatch):
     home._fy_failed_at.clear()
     home._fy_tasks.clear()
+    monkeypatch.setattr(home, "_fetch_artist", Artists())  # never YouTube
+    monkeypatch.setattr(home, "FY_ROTATE", False)  # familiar songs in score order
     yield
     home._fy_failed_at.clear()
     home._fy_tasks.clear()
@@ -31,7 +49,7 @@ def _clean_state():
 def song(vid: str, title: str, artist: str, artist_id: str | None, album: str | None = "LP", **extra) -> s.Track:
     return s.Track(id=vid, video_id=vid, source=extra.pop("source", "ytmusic"), title=title, original_title=title,
                    artist=artist, artist_id=artist_id, album=album, album_id=f"MPRE{vid}" if album else None,
-                   duration=200, **extra)
+                   duration=extra.pop("duration", 200), **extra)
 
 
 def spotify_import(key: str, title: str, artist: str) -> dict:
@@ -100,7 +118,7 @@ def test_cold_start_is_empty_and_starts_nothing(login, client, monkeypatch):
     assert not started
 
 
-def test_for_you_refresh_filters_by_song_identity_and_caps_artists(login, client, monkeypatch):
+def test_for_you_blends_familiar_and_explore(login, client, monkeypatch):
     login()
     library()
     user = uid()
@@ -120,25 +138,119 @@ def test_for_you_refresh_filters_by_song_identity_and_caps_artists(login, client
     assert sorted(radio.calls) == ["adelelove11", "kanyeheart1"]  # one seed per artist; imports have no video id
     r = client.get("/api/home/for-you").json()
     assert r["pending"] is False and r["updatedAt"]
-    ids = [t["id"] for t in r["tracks"]]
-    assert [m["id"] for m in r["mixes"]] == ["for-you"] and r["mixes"][0]["tracks"] == r["tracks"]
-    # Day 'n' Nite came from two seeds: first. Kid Cudi capped at 2. Played / liked songs (other ids),
-    # live takes, videos and album-less uploads dropped.
-    assert ids == ["v_cudi00001", "v_travis001", "v_cudi00002"]
+    # Every radio song is in For You, so there is no New for You.
+    assert [(m["id"], m["kind"]) for m in r["mixes"]] == [("for-you", "for_you")]
+    assert r["mixes"][0]["tracks"] == r["tracks"]
+    # Familiar (most streamed first, the liked-only song last) alternating with explore (radio: Day 'n'
+    # Nite came from two seeds, first). Played / liked songs under other ids, live takes, videos and
+    # album-less uploads are not explore songs; Kid Cudi capped at FY_BLEND_PER_ARTIST.
+    assert [t["id"] for t in r["tracks"]] == [
+        "kanyeheart1", "v_cudi00001", "spotify:h:run", "v_travis001", "spotify:h:pink", "v_cudi00002",
+        "adelelove11", "v_cudi00003"]
+    tags = [e["tag"] for e in home._read_key(home._fy_key(user))[0]["mixes"][0]["tracks"]]
+    assert tags == ["familiar", "explore"] * 4
     names = {a["name"]: a for a in r["artists"]}
     assert set(names) == {"Kid Cudi", "Travis Scott"}
     assert names["Kid Cudi"] == {"name": "Kid Cudi", "artistId": CUDI, "artworkUrl": None, "because": "Kanye West"}
     assert names["Travis Scott"]["because"] == "Adele"
-    assert [a["name"] for a in r["artists"]][0] == "Kid Cudi"  # most songs first
 
-    # Read-time filter: playing a candidate under another id removes it on the next request (no refresh).
+    # Playing an explore song under another id keeps it in the blend (it is familiar now).
+    before = r["tracks"]
     other = track("zz_daynite", title="Day 'n' Nite (feat. Someone)", artist="Kid Cudi", artistId=CUDI, album="Man")
     put(other)
     play(other, at=RECENT)
     r = client.get("/api/home/for-you").json()
-    assert [t["id"] for t in r["tracks"]] == ["v_travis001", "v_cudi00002", "v_cudi00003"]
+    assert r["tracks"] == before
     assert "Kid Cudi" not in {a["name"] for a in r["artists"]}  # now a played artist
     assert r["pending"] is False
+
+
+def test_new_for_you_is_strictly_unplayed(login, client, monkeypatch):
+    login()
+    library()
+    monkeypatch.setattr(home, "FY_BLEND", 4)  # For You takes 2 explore songs, New for You the rest
+    radio = {**RADIO, "adelelove11": [*RADIO["adelelove11"], song("v_cudi00004", "Soundtrack 2 My Life", "Kid Cudi", CUDI),
+                                      song("v_skit00001", "Skit", "Zed", "UCzed0000000000000000000"),
+                                      song("v_intlude01", "Night (Interlude)", "Zed", "UCzed0000000000000000000")]}
+    monkeypatch.setattr(home.yt, "related", Radio(radio=radio))
+    asyncio.run(home.refresh_for_you(uid()))
+    r = client.get("/api/home/for-you").json()
+    assert [(m["id"], m["kind"], m["genre"]) for m in r["mixes"]] == [
+        ("for-you", "for_you", None), ("new-for-you", "new_for_you", None)]
+    assert [t["id"] for t in r["tracks"]] == ["kanyeheart1", "v_cudi00001", "spotify:h:run", "v_travis001"]
+    # Kid Cudi capped at FY_PER_ARTIST; filler (skits, interludes) never picked.
+    new = [t["id"] for t in r["mixes"][1]["tracks"]]
+    assert new == ["v_cudi00004", "v_cudi00002"]
+
+    # A New for You song played under another id leaves it on the next request (no refresh).
+    other = track("zz_pursuit", title="Pursuit of Happiness (feat. MGMT)", artist="Kid Cudi", artistId=CUDI, album="Man")
+    put(other)
+    play(other, at=RECENT)
+    r = client.get("/api/home/for-you").json()
+    assert [t["id"] for t in r["mixes"][1]["tracks"]] == ["v_cudi00004", "v_cudi00003"]
+    every = [t["id"] for m in r["mixes"] for t in m["tracks"]]
+    assert len(every) == len(set(every))
+
+
+def test_explore_from_artist_top_songs_and_related(login, client, monkeypatch):
+    login()
+    library()
+    rel = "UCrel00000000000000000000"
+    artists = Artists({
+        KANYE: {"songs": [
+            song("kanyeheart2", "Heartless", "Kanye West", KANYE),  # played (another id): not explore
+            song("v_guest0001", "Guest Hit", "Big Star, Kanye West", "UCbig00000000000000000000"),  # a guest verse
+            song("v_medley001", "Medley", "Kanye West", KANYE, duration=900),  # too long for a song
+            song("v_stronger1", "Stronger", "Kanye West", KANYE),
+        ], "related": [(rel, "Rel Artist")]},
+        rel: {"songs": [song("v_relhit001", "Rel Hit", "Rel Artist", rel)]},
+    })
+    monkeypatch.setattr(home, "_fetch_artist", artists)
+    monkeypatch.setattr(home.yt, "related", Radio())
+    asyncio.run(home.refresh_for_you(uid()))
+    assert set(artists.calls) == {KANYE, "UCadele000000000000000000", rel}
+    r = client.get("/api/home/for-you").json()
+    # Two artist top songs to one radio song; Kanye capped at 3 (two familiar, one explore).
+    assert [t["id"] for t in r["tracks"]] == [
+        "kanyeheart1", "v_stronger1", "spotify:h:run", "v_relhit001", "spotify:h:pink", "v_cudi00001",
+        "adelelove11", "v_travis001", "v_cudi00002", "v_cudi00003"]
+
+    # The next refresh reads Kanye's page from the cache.
+    artists.calls.clear()
+    asyncio.run(home.refresh_for_you(uid()))
+    assert KANYE not in artists.calls and rel not in artists.calls
+
+
+def test_rotation_is_seeded_and_keeps_the_rest(monkeypatch):
+    import random
+
+    monkeypatch.setattr(home, "FY_ROTATE", True)
+    fams = [home._Fam(f"a{i}|s", song(f"rot{i:08d}", f"S{i}", f"A{i}", None), f"a{i}", f"A{i}", None, 20 - i * 0.1)
+            for i in range(30)]
+    one = home._rotated(fams, 5, random.Random("1:2026-11-26"))
+    assert one == home._rotated(fams, 5, random.Random("1:2026-11-26"))  # same day, same order
+    assert sorted(f.song for f in one[:10]) == sorted(f.song for f in fams[:10]) and one[:10] != fams[:10]
+    assert one[10:] == fams[10:]  # beyond 2x the size: score order
+    other = [home._rotated(fams, 5, random.Random(f"1:day{d}"))[:10] for d in range(5)]
+    assert any(o != one[:10] for o in other)
+
+
+def test_blend_alternates_and_caps_artists(login):
+    login()
+    from sqlmodel import Session as S
+
+    with S(db.get_engine()) as session:
+        mine = home._mine(session, uid())
+    fams = [home._Fam(f"a|f{i}", song(f"fam{i:08d}", f"F{i}", "A", "UCa000000000000000000000"), "A", "A", None, 10 - i)
+            for i in range(5)]
+    fams += [home._Fam(f"b|f{i}", song(f"fbm{i:08d}", f"B{i}", "B", "UCb000000000000000000000"), "B", "B", None, 1)
+             for i in range(3)]
+    explore = [song(f"exp{i:08d}", f"E{i}", f"E{i}", f"UCe{i:021d}") for i in range(2)]
+    out = home._blend(fams, explore, 30, mine)
+    titles = [(e["tag"][0], e["track"]["title"]) for e in out]
+    # A capped at 3; explore runs out after two, familiar fills the rest.
+    assert titles == [("f", "F0"), ("e", "E0"), ("f", "F1"), ("e", "E1"), ("f", "F2"), ("f", "B0"), ("f", "B1"), ("f", "B2")]
+    assert len(home._blend(fams, explore, 4, mine)) == 4
 
 
 def test_failed_refresh_keeps_cache_and_cools_down(login, client, monkeypatch):
@@ -163,7 +275,7 @@ def test_failed_refresh_keeps_cache_and_cools_down(login, client, monkeypatch):
     started: list[int] = []
     monkeypatch.setattr(home, "_start_for_you", started.append)
     r = client.get("/api/home/for-you").json()
-    assert r["pending"] is False and len(r["tracks"]) == 3 and not started
+    assert r["pending"] is False and len(r["tracks"]) == 8 and not started
     home._fy_failed_at[user] -= home.FAIL_COOLDOWN + 1
     assert client.get("/api/home/for-you").json()["pending"] is True and started == [user]
 
@@ -178,7 +290,8 @@ def test_history_without_usable_seed_caches_empty(login, client, monkeypatch):
     asyncio.run(home.refresh_for_you(uid()))
     assert not radio.calls
     r = client.get("/api/home/for-you").json()
-    assert r["tracks"] == [] and r["pending"] is False and r["updatedAt"]
+    # No radio, no artist page: For You is the familiar song alone.
+    assert [t["id"] for t in r["tracks"]] == ["spotify:h:solo"] and r["pending"] is False and r["updatedAt"]
 
 
 def test_seed_from_cached_import_match(login, client, monkeypatch):
@@ -235,28 +348,33 @@ GENRE_RADIO = {
 }
 
 
-def test_genre_mixes_from_genre_seeds(login, client, monkeypatch):
+def test_genre_mixes_blend_genre_songs(login, client, monkeypatch):
     login()
     genre_library()
     monkeypatch.setattr(home, "FY_SEEDS", 1)  # main mix seeds from Kanye only
+    monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
+    monkeypatch.setattr(home, "FY_MIX_MIN", 4)
     radio = Radio(radio=GENRE_RADIO)
     monkeypatch.setattr(home.yt, "related", radio)
     asyncio.run(home.refresh_for_you(uid()))
     # Each seed's radio read once, though Kanye seeds the main mix and hip hop, Bea / Cee hip hop and trap.
     assert sorted(radio.calls) == sorted(["kanyeheart1", "beaseed0001", "ceeseed0001", "adelelove11", "frankseed01"])
-    data = home._read_key(home._fy_key(uid()))[0]
-    assert [m["id"] for m in data["mixes"]] == ["genre:hip-hop", "genre:trap", "genre:pop"]
 
     r = client.get("/api/home/for-you").json()
     assert r["tracks"] == r["mixes"][0]["tracks"]
     main = [t["id"] for t in r["tracks"]]
-    assert main == [f"v_main{i:06d}" for i in range(4)] + [gsong(1, "a").id]
-    # Trap (same songs as hip hop, all shown already) and pop (3 songs) are left out.
-    assert [(m["id"], m["genre"]) for m in r["mixes"]] == [("for-you", None), ("genre:hip-hop", "hip hop")]
+    assert main == ["kanyeheart1", "v_main000000", "beaseed0001", "v_main000001", "ceeseed0001", "v_main000002",
+                    "frankseed01", "v_main000003", "adelelove11", gsong(1, "a").id]
+    # Trap has its two familiar songs only (its radio songs are all in hip hop): left out.
+    assert [(m["id"], m["kind"], m["genre"]) for m in r["mixes"]] == [
+        ("for-you", "for_you", None), ("genre:hip-hop", "genre", "hip hop"), ("genre:pop", "genre", "pop")]
     hip = [t["id"] for t in r["mixes"][1]["tracks"]]
-    assert len(hip) == 11 and gsong(1, "a").id not in hip and gsong(1, "b").id in hip
-    every = [t["id"] for m in r["mixes"] for t in m["tracks"]]
-    assert len(every) == len(set(every))  # no song in two mixes
+    # Its familiar songs are the hip hop artists' (overlap with For You allowed), then its explore songs.
+    assert hip[:5] == ["kanyeheart1", gsong(2, "a").id, "beaseed0001", gsong(3, "a").id, "ceeseed0001"]
+    assert gsong(1, "a").id not in hip and gsong(1, "b").id in hip
+    assert [t["id"] for t in r["mixes"][2]["tracks"]] == ["frankseed01", "v_pop0000000", "adelelove11", "v_pop0000001", "v_pop0000002"]
+    explore = [t["id"] for m in r["mixes"] for t in m["tracks"] if not t["id"].endswith(("seed0001", "seed01", "heart1", "love11"))]
+    assert len(explore) == len(set(explore))  # no explore song in two mixes
 
 
 def test_genre_with_one_seed_is_skipped(login, monkeypatch):
@@ -323,8 +441,14 @@ def test_old_cache_shape_is_served_and_refreshed(login, client, monkeypatch):
     monkeypatch.setattr(home, "_start_for_you", started.append)
     r = client.get("/api/home/for-you").json()
     assert [t["id"] for t in r["tracks"]] == ["v_cudi00001"]
-    assert [m["id"] for m in r["mixes"]] == ["for-you"] and r["mixes"][0]["tracks"] == r["tracks"]
+    assert [(m["id"], m["kind"]) for m in r["mixes"]] == [("for-you", "for_you")] and r["mixes"][0]["tracks"] == r["tracks"]
     assert r["albums"] == [] and r["pending"] is True and started == [user]
+
+    # The previous shape (genre mixes, no version) is served too, and refreshed.
+    write_cache(home._fy_key(user), {"tracks": [{"track": old.model_dump(mode="json", by_alias=True), "because": "Kanye West"}],
+                                     "mixes": [], "albums": [], "artists": [], "complete": True, "seeds": 2})
+    r = client.get("/api/home/for-you").json()
+    assert [t["id"] for t in r["tracks"]] == ["v_cudi00001"] and r["pending"] is True and started == [user, user]
 
 
 # ---------------------------------------------------------------- dive in

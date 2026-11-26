@@ -21,7 +21,7 @@ import { TrackList, useTrackColumns } from '../tracks';
 import { useForYou } from './api';
 import type { ForYouMix } from './api';
 import { MixCover } from './HomeCards';
-import { mixArtistCandidates, mixContext, mixesOf, mixTitle, pickMixPhotos } from './mixes';
+import { mixArtistCandidates, mixBlurb, mixContext, mixesOf, mixTitle, pickMixPhotos } from './mixes';
 
 /** /mix/:id — a For you mix, read from the (persisted) For you answer. */
 export function MixPage() {
@@ -63,7 +63,7 @@ function MixView({ mix, photo }: { mix: ForYouMix; photo: string | undefined }) 
   const tint = useArtworkTint(photo ?? tracks.find((t) => t.artworkUrl)?.artworkUrl);
   const columns = useTrackColumns(tracks.some((t) => !!t.album));
   const seconds = tracks.reduce((s, t) => s + (t.duration || 0), 0);
-  const subtitle = ['For You', plural(tracks.length, 'song'), seconds > 0 ? formatTotalDuration(seconds) : null].filter(Boolean).join(' · ');
+  const subtitle = [mixBlurb(mix), plural(tracks.length, 'song'), seconds > 0 ? formatTotalDuration(seconds) : null].filter(Boolean).join(' · ');
 
   const playAll = () => playOrToggle(tracks.slice(), 0, context);
   const saveAsPlaylist = () => {

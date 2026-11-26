@@ -26,8 +26,29 @@ export function genreTitle(genre: string): string {
     .join('');
 }
 
-export function mixTitle(mix: Pick<ForYouMix, 'genre'>): string {
-  return mix.genre ? `${genreTitle(mix.genre)} Mix` : 'For You';
+export const NEW_MIX_ID = 'new-for-you';
+
+export type MixKind = NonNullable<ForYouMix['kind']>;
+type MixLike = Pick<ForYouMix, 'genre'> & Partial<Pick<ForYouMix, 'id' | 'kind'>>;
+
+/** The mix's kind; answers cached before `kind` existed fall back on the id. */
+export function mixKind(mix: MixLike): MixKind {
+  if (mix.kind) return mix.kind;
+  if (mix.id === NEW_MIX_ID) return 'new_for_you';
+  return mix.genre || mix.id?.startsWith('genre:') ? 'genre' : 'for_you';
+}
+
+export function mixTitle(mix: MixLike): string {
+  const kind = mixKind(mix);
+  if (kind === 'new_for_you') return 'New for You';
+  return kind === 'genre' && mix.genre ? `${genreTitle(mix.genre)} Mix` : 'For You';
+}
+
+/** One line on the mix page saying what the mix is. */
+export function mixBlurb(mix: MixLike): string {
+  return mixKind(mix) === 'new_for_you'
+    ? "Songs you haven't heard yet, picked from your taste"
+    : 'Songs you love and new picks from the artists around them';
 }
 
 export function mixRoute(id: string): string {
