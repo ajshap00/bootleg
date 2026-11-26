@@ -19,7 +19,7 @@ parallel builders never edit the same file.
 
 | Module | Owns | Notes |
 |---|---|---|
-| `config.py` | settings from env (`BOOTLEG_DB`, `BOOTLEG_DATA_DIR`, `BOOTLEG_SECURE_COOKIE`, `BOOTLEG_HOST`, `BOOTLEG_PORT`, `BOOTLEG_FRONTEND_DIST`, `BOOTLEG_WIKI_CONTACT`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`) | pydantic-settings or plain `os.environ` |
+| `config.py` | settings from env (`BOOTLEG_DB`, `BOOTLEG_DATA_DIR`, `BOOTLEG_SECURE_COOKIE`, `BOOTLEG_HOST`, `BOOTLEG_PORT`, `BOOTLEG_FRONTEND_DIST`, `BOOTLEG_WIKI_CONTACT`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `LASTFM_API_KEY` (optional: song tags for genre mixes)) | pydantic-settings or plain `os.environ` |
 | `db.py` | engine, `get_session` dependency, `init_db()` | SQLite, WAL mode |
 | `models.py` | all SQLModel tables | single file, schema owner |
 | `schemas.py` | Pydantic response/request models (camelCase aliases) matching `types.ts` | single owner of the wire shapes |

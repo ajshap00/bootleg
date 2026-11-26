@@ -39,6 +39,7 @@ class Settings:
     wiki_contact: str
     spotify_client_id: str = ""
     spotify_client_secret: str = field(default="", repr=False)  # never logged
+    lastfm_api_key: str = field(default="", repr=False)  # song tags for genre mixes; never logged
 
     @property
     def covers_dir(self) -> Path:
@@ -60,6 +61,7 @@ def load_settings() -> Settings:
         wiki_contact=os.environ.get("BOOTLEG_WIKI_CONTACT", "").strip(),
         spotify_client_id=os.environ.get("SPOTIFY_CLIENT_ID", "").strip(),
         spotify_client_secret=os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip(),
+        lastfm_api_key=os.environ.get("LASTFM_API_KEY", "").strip(),
     )
 
 

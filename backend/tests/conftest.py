@@ -101,6 +101,18 @@ def _no_genre_lookups(monkeypatch):
     monkeypatch.setattr(genres, "schedule", lambda _names: set())
 
 
+@pytest.fixture(autouse=True)
+def _no_lastfm(monkeypatch):
+    """Last.fm is never reached in tests (even with LASTFM_API_KEY in the shell): no key, no
+    background tagging; tests of it patch these again and mock the HTTP client."""
+    from app import lastfm, song_genres
+
+    monkeypatch.setattr(lastfm, "enabled", lambda: False)
+    monkeypatch.setattr(lastfm, "_paused_until", 0.0)
+    monkeypatch.setattr(song_genres, "BACKFILL", False)
+    song_genres.reset()
+
+
 def stats_top_artists(tracks):
     """Artist rows for Track objects played once each, grouped the way /api/stats/overview groups them."""
     from types import SimpleNamespace

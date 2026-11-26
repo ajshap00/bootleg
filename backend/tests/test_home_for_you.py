@@ -382,13 +382,46 @@ def test_genre_mixes_blend_genre_songs(login, client, monkeypatch):
     assert len(explore) == len(set(explore))  # no explore song in two mixes
 
 
+def test_genre_mix_checks_each_explore_song(login, client, monkeypatch):
+    """A song's own tags beat its artist's genres: a Gee song Last.fm tags pop stays out of the hip
+    hop mix though Gee raps; an untagged song by an artist with no known genre stays out too."""
+    login()
+    genre_library()
+    monkeypatch.setattr(home, "FY_SEEDS", 1)
+    monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
+    monkeypatch.setattr(home, "FY_MIX_MIN", 4)
+    set_genres(**{f"Gee_{i}": ["southern hip hop"] for i in range(1, 7)}, **{f"Popper_{i}": ["pop"] for i in range(3)})
+    set_track_tags("Gee 2", "G2 a", [("pop", 100), ("hip hop", 10)])
+    set_track_tags("Gee 3", "G3 a", [("trap", 100)])
+    monkeypatch.setattr(home.yt, "related", Radio(radio=GENRE_RADIO))
+    asyncio.run(home.refresh_for_you(uid()))
+    r = client.get("/api/home/for-you").json()
+    hip = next(m for m in r["mixes"] if m["genre"] == "hip hop")
+    ids = [t["id"] for t in hip["tracks"]]
+    assert gsong(3, "a").id in ids and gsong(2, "a").id not in ids and gsong(2, "b").id in ids
+    assert not any(i.startswith("v_main") for i in ids)  # Main Artist 0-3: no genre known
+
+
 def test_genre_with_one_seed_is_skipped(login, monkeypatch):
     login()
     genre_library()
     set_genres(Frank=["folk"])  # pop now has one seed (Adele)
     _seeds, genre_seeds, _mine = home._seeds(uid(), ["hip hop", "pop", "folk", "trap"])
+    # Bea and Cee are trap artists on MusicBrainz, but an artist's genres never make a subgenre mix.
+    assert [(g, [v for v, _a in gs]) for g, gs in genre_seeds] == [
+        ("hip hop", ["kanyeheart1", "beaseed0001", "ceeseed0001"])]
+    # Last.fm tags their songs trap: now they seed trap (and still hip hop).
+    set_track_tags("Bea", "Bee Song", [("trap", 100), ("hip-hop", 60)])
+    set_track_tags("Cee", "Cee Song", [("Trap", 80), ("seen live", 100)])
+    _seeds, genre_seeds, _mine = home._seeds(uid(), ["hip hop", "pop", "folk", "trap"])
     assert [(g, [v for v, _a in gs]) for g, gs in genre_seeds] == [
         ("hip hop", ["kanyeheart1", "beaseed0001", "ceeseed0001"]), ("trap", ["beaseed0001", "ceeseed0001"])]
+
+
+def set_track_tags(artist: str, title: str, tags: list[tuple[str, int]]) -> None:
+    from app import lastfm
+
+    write_cache(lastfm.track_cache_key(artist, title), {"v": [list(t) for t in tags]})
 
 
 def alb(vid: str, title: str, artist: str, album: str, album_id: str) -> s.Track:
@@ -484,15 +517,24 @@ def fam(i: int, artist: str, score: float = 1.0) -> home._Fam:
 
 def test_pick_genres_skips_overlapping_genres(monkeypatch):
     monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
-    fams = [fam(i, a) for a in "ABCDE" for i in range(2)]
-    gmap = {"a": ["hip hop", "trap"], "b": ["southern hip hop", "trap"], "c": ["trap", "hip hop"],
-            "d": ["r&b"], "e": ["contemporary r&b"]}
-    picked = home._pick_genres(["hip hop", "trap", "r&b", "contemporary r&b"], fams, gmap)
-    # Narrower genres count ("southern hip hop" is hip hop); trap (A, B, C) is hip hop's artists again
-    # (Jaccard 1.0): skipped; contemporary r&b has one artist only: no mix.
-    assert [(g, sorted({f.artist for f in m})) for g, m in picked] == [("hip hop", ["A", "B", "C"]), ("r&b", ["D", "E"])]
-    assert home._fits("hip hop", ["southern hip hop"]) and home._fits("hip hop", ["rap"])
-    assert not home._fits("pop", ["pop rap"]) and not home._fits("hip hop", None)
+    from app.song_genres import SongGenres
+
+    fams = [fam(i, a) for a in "ABCDEF" for i in range(2)]
+
+    def track(*gs: str) -> SongGenres:
+        return SongGenres(tuple((g, 1.0) for g in gs), "track")
+
+    by_artist = {"A": track("hip hop", "trap"), "B": track("southern hip hop", "trap"), "C": track("trap"),
+                 "D": track("r&b"), "E": track("contemporary r&b"),
+                 "F": SongGenres((("trap", 0.5),), "artist")}  # artist-level: hip hop at most
+    smap = {f.song: by_artist[f.artist] for f in fams}
+    picked = home._pick_genres(["hip hop", "trap", "r&b", "contemporary r&b"], fams, smap)
+    # Narrower genres count ("southern hip hop", "trap" are hip hop); trap (A, B, C; never F) is hip
+    # hop's artists again (Jaccard 0.75): skipped; contemporary r&b has one artist only: no mix.
+    assert [(g, sorted({f.artist for f in m})) for g, m in picked] == [("hip hop", ["A", "B", "C", "F"]), ("r&b", ["D", "E"])]
+    assert home._fits("hip hop", track("southern hip hop")) and home._fits("hip hop", track("trap"))
+    assert not home._fits("pop", track("pop rap")) and not home._fits("hip hop", None)
+    assert not home._fits("trap", by_artist["F"]) and home._fits("hip hop", by_artist["F"])
 
 
 def test_spread_never_repeats_an_artist_back_to_back():
