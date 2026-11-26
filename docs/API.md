@@ -1050,6 +1050,35 @@ closed, so `EventSource` reconnects to the new process.
   refused autoplay. The target then loads the track at the position, stays paused, and shows
   "Tap to play here". It still publishes (paused) so the session stays consistent.
 
+### Stream overlay (`backend/app/routers/overlay.py`, 2026-11-26)
+
+A public "now playing" feed for OBS / Streamlabs / StreamElements browser sources (how-to:
+`docs/OVERLAY.md`). Data comes from the Connect hub: the active device's publishes (every
+change plus the 5 s heartbeat) are the source, so the player sends nothing extra. Overlay
+listeners are not Connect devices (never listed, never transfer targets, max 4 open streams per
+user, the oldest closed beyond that).
+
+Token: per user, random (`secrets.token_urlsafe(32)`, 43 characters), table `overlay_tokens`.
+Stored as is (not hashed) so Settings can show the link again. It grants only the fields below
+for its user. Every overlay response is `Cache-Control: no-store`; `token=` is redacted from the
+uvicorn access log.
+
+| Method | Path | Auth | Response |
+|---|---|---|---|
+| GET | /api/overlay/settings | cookie | `{token, path}` (`path` = `/overlay?token=…`); creates the token on first call |
+| POST | /api/overlay/token | cookie | same shape, new token. The old one stops working at once; its open streams get `bye {reason: "revoked"}` |
+| GET | /api/overlay/now-playing?token= | token | `OverlayNowPlaying` |
+| GET | /api/overlay/stream?token= | token | SSE: `nowPlaying` (`OverlayNowPlaying`) on every state change and at least every 15 s; `bye {reason}` (`revoked`, `evicted`) |
+| GET | /api/overlay/art?token=&v= | token | the current track's artwork (through the image proxy or the stored cover). `v` is the key in `artworkUrl`; any other value 404. No caller-chosen URL. |
+
+`OverlayNowPlaying`: `{playing: false, serverTime}` when nothing is loaded, else
+`{playing, title, artist, album, artworkUrl, durationMs, positionMs, rate, updatedAt, serverTime}`.
+`positionMs` is computed at send time; `rate` is 0 while paused, loading or buffering. The
+page counts the position on from when it received the update (not from `serverTime`).
+
+Errors: 401 `invalid_token` (missing, malformed, unknown or replaced token); 429 after 30 bad
+tokens per IP in 5 minutes, or 300 requests per user per minute.
+
 ## Title cleaning and labels (`backend/app/titles.py`, pure functions, unit tested)
 
 `clean_title(raw, channel) -> (title, artist)`: strip `[Official Video]`, `(Official Music Video)`,

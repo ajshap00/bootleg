@@ -203,6 +203,8 @@ self.addEventListener('fetch', (event) => {
   if (req.method === 'POST' && path === '/api/auth/logout') return event.respondWith(logout(event));
   if (req.method !== 'GET') return;
 
+  // Stream overlay (Settings preview iframe): always live from the server, never the app shell.
+  if (path === '/overlay' || path === '/overlay/' || path === '/overlay.html' || path.startsWith('/api/overlay/')) return;
   if (req.mode === 'navigate') return event.respondWith(navigate(event));
   if (path.startsWith('/api/stream/')) {
     // Not downloaded: leave the request to the browser untouched (native streaming path).

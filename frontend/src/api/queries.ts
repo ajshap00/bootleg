@@ -625,3 +625,19 @@ export function usePrefetchOnVisible(ref: RefObject<Element | null>, fn: () => v
     return () => io.disconnect();
   }, [ref, enabled]);
 }
+
+/** Stream overlay link (GET /api/overlay/settings). Holds a secret: never persisted (not in persist.ts roots). */
+export interface OverlaySettings {
+  token: string;
+  path: string;
+}
+
+export const overlaySettingsKey = ['overlay-settings'] as const;
+
+export function useOverlaySettings() {
+  return useQuery({
+    queryKey: overlaySettingsKey,
+    queryFn: ({ signal }) => api.get<OverlaySettings>('/api/overlay/settings', { signal }),
+    staleTime: Infinity,
+  });
+}

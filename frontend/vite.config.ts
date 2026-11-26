@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -42,13 +43,38 @@ function serviceWorker(): Plugin {
   };
 }
 
+/** Dev server: serve the stream overlay's own entry at /overlay, as the backend does in production. */
+function overlayRoute(): Plugin {
+  return {
+    name: 'bootleg-overlay-route',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url && /^\/overlay\/?(\?|$)/.test(req.url)) req.url = req.url.replace(/^\/overlay\/?/, '/overlay.html');
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), serviceWorker()],
+  plugins: [react(), tailwindcss(), serviceWorker(), overlayRoute()],
   server: {
     host: true,
     proxy: {
       '/api': { target: process.env.BOOTLEG_API ?? 'http://127.0.0.1:8000', changeOrigin: false },
     },
   },
-  build: { target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 800 },
+  build: {
+    target: 'es2022',
+    sourcemap: false,
+    chunkSizeWarningLimit: 800,
+    // Second page: the stream overlay (/overlay), kept apart from the app bundle.
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        overlay: fileURLToPath(new URL('./overlay.html', import.meta.url)),
+      },
+    },
+  },
 });

@@ -31,6 +31,14 @@ def _fresh_login_throttles():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_overlay_state():
+    """Overlay token cache and rate limits are module-level: start each test empty."""
+    from app.routers import overlay
+
+    overlay.reset_state()
+
+
+@pytest.fixture(autouse=True)
 def _no_artist_lookups(monkeypatch):
     """Attribution never reaches YT Music in tests; tests that need lookups patch this again."""
     from app import attribution

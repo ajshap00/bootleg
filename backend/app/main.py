@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
 from .errors import ApiError, code_for
-from .routers import artist_images, catalog, connect, credits, history, home, imports, library, mixtape, playlists, shares, stats, taste, track_overrides, unofficial
+from .routers import artist_images, catalog, connect, credits, history, home, imports, library, mixtape, overlay, playlists, shares, stats, taste, track_overrides, unofficial
 from .youtube_service import ExtractionError
 
 log = logging.getLogger("bootleg")
@@ -28,7 +29,7 @@ log = logging.getLogger("bootleg")
 # Audio relays byte ranges (Content-Range/Content-Length must match the raw bytes) and images
 # are already compressed: these paths pass through uncompressed. The Connect event stream must
 # not be buffered by the compressor (events would arrive late or never).
-GZIP_EXEMPT_PREFIXES = ("/api/stream/", "/api/img", "/api/connect/events")
+GZIP_EXEMPT_PREFIXES = ("/api/stream/", "/api/img", "/api/connect/events", "/api/overlay/stream")
 
 
 class SelectiveGZip:
@@ -146,6 +147,24 @@ async def lifespan(app: FastAPI):
         await app.state.http.aclose()
 
 
+_TOKEN_IN_QUERY = re.compile(r"(token=)[^&\s]+")
+
+
+class _RedactTokens(logging.Filter):
+    """Access log lines carry the request path: hide the stream overlay's secret `token=`."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and any(isinstance(a, str) and "token=" in a for a in record.args):
+            record.args = tuple(_TOKEN_IN_QUERY.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+def _redact_access_log() -> None:
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _RedactTokens) for f in access.filters):
+        access.addFilter(_RedactTokens())
+
+
 def _register_errors(app: FastAPI) -> None:
     @app.exception_handler(ExtractionError)
     async def _extraction(_: Request, exc: ExtractionError) -> JSONResponse:
@@ -178,11 +197,14 @@ def _register_errors(app: FastAPI) -> None:
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:
     index = dist / "index.html"
+    overlay_page = dist / "overlay.html"  # the stream overlay's own small entry (no app shell)
 
     @app.get("/{path:path}", include_in_schema=False)
     async def spa(path: str):  # noqa: ANN202
         if path == "api" or path.startswith("api/"):
             return _error(404, "not_found", "no such endpoint")
+        if path in ("overlay", "overlay/") and overlay_page.is_file():
+            return FileResponse(overlay_page, headers={"Cache-Control": "no-cache"})
         candidate = (dist / path).resolve()
         if path and candidate.is_file() and candidate.is_relative_to(dist):
             cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
@@ -193,13 +215,14 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 def create_app() -> FastAPI:
     app = FastAPI(title="Bootleg", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.connect = ConnectHub()
+    _redact_access_log()
     _register_errors(app)
     app.add_middleware(SelectiveGZip, minimum_size=1000)
     app.add_middleware(BodyLimit)  # outermost: refuses before anything reads the body
     for r in (auth.router, stream.router, catalog.router, library.router, playlists.router,
               history.router, home.router, stats.router, mixtape.router, imports.router, imports.resolve_router, shares.router, unofficial.router,
               track_overrides.router, artist_images.router, credits.router,
-              connect.router, taste.router):
+              connect.router, taste.router, overlay.router):
         app.include_router(r)
     if (settings.frontend_dist / "index.html").is_file():
         _mount_spa(app, settings.frontend_dist)

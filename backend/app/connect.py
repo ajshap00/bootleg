@@ -63,6 +63,18 @@ class Connection:
         self.wake.set()
 
 
+@dataclass(eq=False)
+class Watcher:
+    """A read-only listener on a user's playback state (stream overlay)."""
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    closed: bool = False
+    bye: str | None = None
+
+    def close(self, bye: str | None = None) -> None:
+        self.closed, self.bye = True, bye
+        self.wake.set()
+
+
 @dataclass
 class Device:
     id: str
@@ -103,6 +115,8 @@ class UserSession:
     version: int = 0
     last_publish: float = 0.0  # monotonic time of the active device's last PUT (or takeover)
     timer: asyncio.TimerHandle | None = None
+    # Read-only state listeners (stream overlay). Not devices: never listed, never transfer targets.
+    watchers: list[Watcher] = field(default_factory=list)
 
     def connections(self) -> list[Connection]:
         return [d.conn for d in self.devices.values() if d.conn]
@@ -158,6 +172,29 @@ class ConnectHub:
             c.state_dirty |= state
             c.devices_dirty |= devices
             c.wake.set()
+        if state:
+            for w in u.watchers:
+                w.wake.set()
+
+    # ---- read-only watchers (stream overlay) -------------------------------------------
+
+    def watch(self, user_id: int, max_watchers: int) -> Watcher:
+        """Register a state listener; the oldest beyond `max_watchers` is closed."""
+        u = self.session(user_id)
+        for old in u.watchers[: max(0, len(u.watchers) - (max_watchers - 1))]:
+            old.close("evicted")
+        u.watchers = [w for w in u.watchers if not w.closed]
+        w = Watcher()
+        u.watchers.append(w)
+        return w
+
+    def unwatch(self, user_id: int, w: Watcher) -> None:
+        u = self.session(user_id)
+        u.watchers = [x for x in u.watchers if x is not w]
+
+    def close_watchers(self, user_id: int, bye: str) -> None:
+        for w in self.session(user_id).watchers:
+            w.close(bye)
 
     def _command(self, u: UserSession, device_id: str | None, cmd: dict) -> bool:
         dev = u.devices.get(device_id) if device_id else None
@@ -314,6 +351,8 @@ class ConnectHub:
         for u in self.users.values():
             for c in u.connections():
                 c.close()
+            for w in u.watchers:
+                w.close()
 
 
 def install_shutdown_hook(hub: ConnectHub) -> None:

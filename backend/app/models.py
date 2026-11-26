@@ -26,6 +26,15 @@ class SessionRow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class OverlayToken(SQLModel, table=True):
+    """Secret for the public stream overlay (read-only now playing). Stored as is, not hashed:
+    Settings shows the overlay URL again. Regenerating replaces the row."""
+    __tablename__ = "overlay_tokens"
+    user_id: int = Field(foreign_key="users.id", primary_key=True)
+    token: str = Field(unique=True, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class TrackRow(SQLModel, table=True):
     __tablename__ = "tracks"
     id: str = Field(primary_key=True)

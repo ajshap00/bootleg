@@ -12,6 +12,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import pkg from '../../../package.json';
 import { AdminSection } from './AdminSection';
 import { EqualizerSection } from './EqualizerSection';
+import { OverlaySection } from './OverlaySection';
 import { INSET_DIVIDER, Row, Section } from './Section';
 import { Slider } from './Slider';
 import { Toggle } from './Toggle';
@@ -113,6 +114,8 @@ export function SettingsPage() {
       </Section>
 
       <EqualizerSection />
+
+      <OverlaySection />
 
       {user?.isAdmin && <AdminSection />}
 

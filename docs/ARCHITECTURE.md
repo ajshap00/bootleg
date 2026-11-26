@@ -161,6 +161,8 @@ with a toast, before the engine's own failure path runs.
 `/artist/:id` · `/album/:id` · `/ytplaylist/:id` · `/playlist/:id` · `/mixtape/:videoId` ·
 `/library` (+ `/library/liked`, `/library/albums`, `/library/artists`, `/library/history`, `/library/downloads`) ·
 `/stats` · `/import` · `/settings` · `/login`. Now Playing is an overlay, not a route.
+`/overlay` (stream overlay, `docs/OVERLAY.md`) is a second Vite entry (`overlay.html`,
+`src/overlay/`), not a router route: no app shell, login redirect or service worker.
 
 ### Shared-element transitions
 
