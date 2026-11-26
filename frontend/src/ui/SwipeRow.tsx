@@ -52,8 +52,11 @@ const COLLAPSE = { duration: 0.24, ease: [0.32, 0.72, 0, 1] } as const;
 const POP = { type: 'spring', velocity: 6.5, stiffness: 600, damping: 22 } as const;
 /** The action layer fades in over the first px of travel. */
 const FADE_PX = 16;
-/** A removed row still mounted this long (ms) after its commit is brought back (the removal did not happen). */
-const RESTORE_MS = 4000;
+/**
+ * A removed row still mounted this long (ms) after its commit is brought back (the removal did not
+ * happen). Long enough for a remote queue (Connect) to confirm over a slow link.
+ */
+const RESTORE_MS = 15000;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -151,6 +154,9 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
     live.current = { left, right, reduce, collapse, solid };
   });
   const active = !!(left || right);
+  // See-through rows turn opaque while displaced. A style from a motion value, not a hand-toggled
+  // class: a re-render mid-swipe would rewrite className and drop it.
+  const fill = useTransform(x, (v) => (Math.abs(v) > 0.5 ? 'var(--color-bg)' : 'transparent'));
 
   useEffect(() => {
     const el = frame.current;
@@ -165,10 +171,6 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
     let leaving = false;
     let pending: (() => void) | null = null;
     let restoreTimer = 0;
-
-    const offX = x.on('change', (v) => {
-      if (!live.current.solid) rowEl.classList.toggle('bg-bg', Math.abs(v) > 0.5);
-    });
 
     const setArmed = (on: boolean, haptic = true) => {
       if (on === armed) return;
@@ -226,7 +228,12 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
       leaving = true;
       pending = () => action.onCommit();
       stop();
-      if (live.current.reduce) return commitNow();
+      if (live.current.reduce) {
+        // No slide: hide the row at once, so a slow or refused removal never leaves it half off-screen.
+        x.set(0);
+        el.style.opacity = '0';
+        return commitNow();
+      }
       const w = el.offsetWidth + 20;
       anim = animate(x, side === 'right' ? w : -w, {
         ...LEAVE,
@@ -285,9 +292,8 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
       if (!live.current.left && !live.current.right && x.get() === 0) return;
       const t = e.touches[0];
       if (!t || ownsTouch(e.target, el)) return;
-      // Catch the row wherever a return has it.
+      // Catch the row wherever a return has it. A latched add confirmation stays until the row rests.
       stop();
-      setLatch(null);
       armPx.set(armDistance(el.offsetWidth));
       g = {
         id: t.identifier,
@@ -349,7 +355,6 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
       el.removeEventListener('touchmove', onMove);
       el.removeEventListener('touchend', onEnd);
       el.removeEventListener('touchcancel', onEnd);
-      offX();
       stop();
       window.clearTimeout(restoreTimer);
       // Unmounted mid-remove (the sheet closed): the removal still happens.
@@ -380,7 +385,7 @@ export function SwipeRow({ children, right, left, className, rounded = 'rounded-
     <div ref={frame} className={cn('relative overflow-hidden', rounded)} style={active || latch ? { touchAction: 'pan-y' } : undefined}>
       {layer('right')}
       {layer('left')}
-      <motion.div ref={row} data-swipe-row="" className={cn('relative', className)} style={{ x }}>
+      <motion.div ref={row} data-swipe-row="" className={cn('relative', className)} style={solid ? { x } : { x, backgroundColor: fill }}>
         {children}
       </motion.div>
     </div>
