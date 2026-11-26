@@ -18,7 +18,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -35,7 +35,7 @@ from ..db import get_engine, run_db
 from ..models import ExternalCache, Like
 from ..titles import primary_artist
 from ..tracks_repo import RESOLVE_PREFIXES, iso, parse_track
-from .stats import _context, _metas, _per_track, period
+from .stats import Period, _context, _metas, _per_track, period
 
 log = logging.getLogger("bootleg.home")
 
@@ -226,7 +226,34 @@ FY_JUNK_LABELS = {"live", "remix", "sped_up", "slowed", "fan_made", "leak", "mix
 FY_FILLER = re.compile(r"\b(interlude|skit|intro|outro|bonus)\b", re.I)  # album filler, not a pick
 # For You and the genre mixes blend songs the user knows (familiar) with popular songs they have not
 # played (explore) from the same and related artists; New for You is unplayed songs only.
-FY_VERSION = 2  # cache shape: blends built at refresh time
+FY_VERSION = 3  # cache shape: blends built at refresh time (2: no weekly / repeat / radar mixes yet)
+FY_READABLE = (2, 3)  # blend-shaped caches the view still reads (an older one is served until its refresh)
+FY_GENRE_PLANS = FY_GENRES + 2  # genres planned (a planned one can still be skipped when its songs are taken)
+FY_GENRE_JACCARD = 0.5  # a genre whose top familiar artists overlap a picked genre's more than this is skipped
+FY_GENRE_USED_MAX = 0.6  # ... and one with more than this share of its familiar songs in earlier genre mixes
+FY_GENRE_QUEUE = 40  # unknown related / radio artists queued for a genre lookup per refresh
+# "southern hip hop" fits a hip hop mix (the genre is its last words); these count as the same genre too.
+FY_GENRE_SIBLINGS = {"hip hop": ("rap",), "rap": ("hip hop",)}
+FY_NEW_RESERVE = 40  # New for You songs (the week's list) kept out of the blends
+OR_DAYS = 30  # On Repeat: songs played most in this many days
+OR_MIN_STREAMS = 2
+OR_SIZE = 30
+OR_PER_ARTIST = 3
+OR_MIN = 10
+RW_FROM_DAYS = 730  # Repeat Rewind: songs played at least RW_MIN_STREAMS times 24 to 6 months ago ...
+RW_TO_DAYS = 180
+RW_MIN_STREAMS = 5
+RW_RECENT_DAYS = 90  # ... and at most RW_RECENT_MAX times in the last 90 days
+RW_RECENT_MAX = 1
+RW_SIZE = 30
+RW_PER_ARTIST = 3
+RW_MIN = 10
+RR_DAYS = 14  # Release Radar: songs released this many days back at most
+RR_SIZE = 30
+RR_PER_ARTIST = 3
+RR_ALBUM_TRACKS = 2  # first songs taken from an album (singles and EPs: up to RR_PER_ARTIST)
+RR_LOOKUPS = 16  # releases whose track list is read per refresh (Spotify, cached 30 days)
+RR_MIN = 5
 FY_BLEND = 30  # For You songs
 FY_GENRE_BLEND = 25  # genre mix songs
 FY_BLEND_PER_ARTIST = 3  # per artist in one blend, familiar and explore together
@@ -362,15 +389,35 @@ def _slug(genre: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", genre.lower()).strip("-")
 
 
-def _seeds(user_id: int, genre_names: list[str] | None = None
+def _fits(genre: str, artist_genres: list[str] | None) -> bool:
+    """An artist's cached genres fit a genre mix: the genre itself, a narrower one ending in it
+    ("southern hip hop" for hip hop, "contemporary r&b" for r&b) or a listed sibling. Unknown: no."""
+    names = (genre, *FY_GENRE_SIBLINGS.get(genre, ()))
+    return any(a == n or a.endswith(f" {n}") for a in artist_genres or [] for n in names)
+
+
+def _unique_genres(genre_names: list[str] | None) -> list[str]:
+    wanted: list[str] = []  # one per slug
+    for g in genre_names or []:
+        if _slug(g) and all(_slug(g) != _slug(w) for w in wanted):
+            wanted.append(g)
+    return wanted
+
+
+def _mine_of(user_id: int) -> _Mine:
+    with Session(get_engine()) as session:
+        return _mine(session, user_id)
+
+
+def _seeds(user_id: int, genre_names: list[str] | None = None, mine: _Mine | None = None, limit: int = FY_GENRES
            ) -> tuple[list[tuple[str, str]], list[tuple[str, list[tuple[str, str]]]], _Mine]:
     """([(YouTube video id, artist name)], [(genre, its seeds)], what the user knows): the most streamed
     songs of the last RECENT_DAYS and the newest liked songs, alternating, at most one per artist.
     Genre seeds are the first FY_GENRE_SEEDS of those (one per artist) whose artist's cached genres
-    include the genre, for up to FY_GENRES of `genre_names` (best first) with at least
-    FY_GENRE_MIN_SEEDS seeds. Ids and genres come from the DB and cache only."""
+    fit the genre, for up to `limit` of `genre_names` (best first) with at least FY_GENRE_MIN_SEEDS
+    seeds. Ids and genres come from the DB and cache only."""
     with Session(get_engine()) as session:
-        mine = _mine(session, user_id)
+        mine = mine or _mine(session, user_id)
         recent = _per_track(session, user_id, period(days=RECENT_DAYS, from_=None, to=None, tz=0))
     ident = mine.ident
     tracks_of: defaultdict[str, list[str]] = defaultdict(list)
@@ -410,10 +457,7 @@ def _seeds(user_id: int, genre_names: list[str] | None = None
             if len(out) >= FY_SEEDS:
                 break
 
-    wanted: list[str] = []  # top genres, one per slug
-    for g in genre_names or []:
-        if _slug(g) and all(_slug(g) != _slug(w) for w in wanted):
-            wanted.append(g)
+    wanted = _unique_genres(genre_names)  # top genres, one per slug
     per_genre: dict[str, list[tuple[str, str]]] = {g: [] for g in wanted}
     if wanted:
         names = list(dict.fromkeys(ident.artists[ident.artist_of[tracks_of[k][0]]].name for k in scan))
@@ -424,7 +468,7 @@ def _seeds(user_id: int, genre_names: list[str] | None = None
             if artist in done:
                 continue
             name = ident.artists[artist].name
-            need = [g for g in hit.get(sa.norm(name)) or [] if g in per_genre and len(per_genre[g]) < FY_GENRE_SEEDS]
+            need = [g for g in per_genre if _fits(g, hit.get(sa.norm(name))) and len(per_genre[g]) < FY_GENRE_SEEDS]
             if not need:
                 continue
             video = video_of(song)
@@ -433,7 +477,7 @@ def _seeds(user_id: int, genre_names: list[str] | None = None
             done.add(artist)
             for g in need:
                 per_genre[g].append((video, name))
-    genre_seeds = [(g, per_genre[g]) for g in wanted if len(per_genre[g]) >= FY_GENRE_MIN_SEEDS][:FY_GENRES]
+    genre_seeds = [(g, per_genre[g]) for g in wanted if len(per_genre[g]) >= FY_GENRE_MIN_SEEDS][:limit]
     return out, genre_seeds, mine
 
 
@@ -682,8 +726,7 @@ async def _load_artists(ids: list[str], need_related: bool, budget: list[int]) -
 def _related_for(artists: list[str], info: dict[str, dict[str, Any]], genre: str | None,
                  gmap: dict[str, list[str] | None]) -> dict[str, list[str]]:
     """Per blend artist, up to FY_RELATED_PER_ARTIST related artists not already in the blend. A genre
-    blend takes related artists with that genre cached first, then ones with no genres cached; a
-    related artist cached with other genres only is left out."""
+    blend takes only related artists whose cached genres fit it (`_fits`); unknown ones are left out."""
     taken = set(artists)
     out: dict[str, list[str]] = {}
     for aid in artists:
@@ -691,9 +734,7 @@ def _related_for(artists: list[str], info: dict[str, dict[str, Any]], genre: str
         if genre is None:
             order = [r for r, _n in rel]
         else:
-            match = [r for r, n in rel if genre in (gmap.get(sa.norm(n)) or [])]
-            unknown = [r for r, n in rel if gmap.get(sa.norm(n)) is None]
-            order = match + unknown
+            order = [r for r, n in rel if _fits(genre, gmap.get(sa.norm(n)))]
         mine_: list[str] = []
         for r in order:
             if r not in taken and len(mine_) < FY_RELATED_PER_ARTIST:
@@ -775,15 +816,245 @@ def _blend(familiar: list[_Fam], explore: list[s.Track], size: int, mine: _Mine)
     return out
 
 
+def _spread(entries: list[dict[str, Any]], key: Any, first: str | None = None) -> list[dict[str, Any]]:
+    """Mix entries reordered so one artist never plays twice in a row and an artist's songs sit about
+    evenly apart (at least max(2, n / their count / 2) slots), familiar / explore alternating where
+    that allows. Starts with the entry whose track id is `first` (else the first familiar one). An
+    order that already satisfies this is kept as is; where spacing cannot work, nothing is dropped."""
+    n = len(entries)
+    if n < 3:
+        return entries
+    arts = [key(e) for e in entries]
+    count = Counter(arts)
+
+    def gap(a: str) -> int:
+        return max(2, int(n / count[a] / 2))
+
+    start = next((i for i, e in enumerate(entries) if first is not None and e["track"]["id"] == first), None)
+    if start is None:
+        start = next((i for i, e in enumerate(entries) if e.get("tag") == "familiar"), 0)
+    last: dict[str, int] = {}
+    for p, a in enumerate(arts):
+        if a in last and p - last[a] < gap(a):
+            break
+        last[a] = p
+    else:
+        if start == 0:
+            return entries
+    remaining = [i for i in range(n) if i != start]
+    out = [start]
+    last = {arts[start]: 0}
+    while remaining:
+        pos, prev = len(out), arts[out[-1]]
+        want = "explore" if entries[out[-1]].get("tag") == "familiar" else "familiar"
+        cands = [i for i in remaining if arts[i] != prev] or remaining
+        heavy, c = Counter(arts[i] for i in remaining).most_common(1)[0]
+        if heavy != prev and 2 * c > len(remaining):  # it must go now or end up back to back
+            cands = [i for i in cands if arts[i] == heavy]
+        ready = [i for i in cands if pos - last.get(arts[i], -n) >= gap(arts[i])] or cands
+        i = min(ready, key=lambda i: (entries[i].get("tag") != want, i))
+        out.append(i)
+        remaining.remove(i)
+        last[arts[i]] = pos
+    return [entries[i] for i in out]
+
+
+def _pick_genres(genre_names: list[str], fams: list[_Fam], gmap: dict[str, list[str] | None]
+                 ) -> list[tuple[str, list[_Fam]]]:
+    """Up to FY_GENRE_PLANS of the user's genres (best first) with their familiar songs (score order):
+    FY_GENRE_MIN_FAMILIAR songs and 2 artists at least, and distinct: a genre is skipped when its top
+    familiar artists (of its best 2 x FY_GENRE_BLEND songs) overlap an already picked genre's by
+    Jaccard > FY_GENRE_JACCARD, or when more than FY_GENRE_USED_MAX of its best FY_GENRE_BLEND songs
+    are among the picked genres' best FY_GENRE_BLEND songs (a narrower genre of a picked one)."""
+    picked: list[tuple[str, list[_Fam], set[str]]] = []
+    heads: set[str] = set()  # best songs of the picked genres
+    for g in _unique_genres(genre_names):
+        mine_g = [f for f in fams if _fits(g, gmap.get(sa.norm(f.name)))]
+        if len(mine_g) < FY_GENRE_MIN_FAMILIAR or len({f.artist for f in mine_g}) < 2:
+            continue
+        arts = {f.artist for f in mine_g[:2 * FY_GENRE_BLEND]}
+        clash = [(p, len(arts & pa) / len(arts | pa)) for p, _m, pa in picked]
+        if any(j > FY_GENRE_JACCARD for _p, j in clash):
+            log.info("for you: genre %s skipped, overlaps %s", g, [(p, round(j, 2)) for p, j in clash if j > FY_GENRE_JACCARD])
+            continue
+        head = {f.song for f in mine_g[:FY_GENRE_BLEND]}
+        if len(head & heads) > FY_GENRE_USED_MAX * len(head):
+            log.info("for you: genre %s skipped, %d of its %d best songs are in earlier genres", g, len(head & heads), len(head))
+            continue
+        heads |= head
+        picked.append((g, mine_g, arts))
+        if len(picked) >= FY_GENRE_PLANS:
+            break
+    return [(g, m) for g, m, _a in picked]
+
+
+def _now() -> datetime:
+    """Server local time: New for You turns over at local Monday 00:00, Release Radar at Friday 00:00."""
+    return datetime.now().astimezone()
+
+
+def _day_start(now: datetime, back: int) -> datetime:
+    return (now - timedelta(days=back)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _week_start(now: datetime) -> datetime:
+    return _day_start(now, now.weekday())
+
+
+def _friday_start(now: datetime) -> datetime:
+    return _day_start(now, (now.weekday() - 4) % 7)
+
+
+def _repeat_mixes(user_id: int, mine: _Mine) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(On Repeat, Repeat Rewind) entries, DB only. On Repeat: the songs streamed most in the last
+    OR_DAYS (OR_MIN_STREAMS at least; ties: played last first). Repeat Rewind: songs streamed
+    RW_MIN_STREAMS+ times RW_FROM_DAYS to RW_TO_DAYS ago and at most RW_RECENT_MAX times in the last
+    RW_RECENT_DAYS, most streamed then first. Both: max 3 per artist, no filler; a list shorter than
+    its minimum is empty."""
+    now = datetime.now(timezone.utc)
+
+    def window(lo: int, hi: int | None = None) -> Period:
+        return Period(None, None, now.date(), 0, now - timedelta(days=lo), now - timedelta(days=hi) if hi else None)
+
+    with Session(get_engine()) as session:
+        lately = _per_track(session, user_id, window(OR_DAYS))
+        old = _per_track(session, user_id, window(RW_FROM_DAYS, RW_TO_DAYS))
+        recent = _per_track(session, user_id, window(RW_RECENT_DAYS))
+    ident = mine.ident
+
+    def per_song(aggs: dict[str, sa.TrackAgg]) -> tuple[Counter[str], dict[str, str]]:
+        n: Counter[str] = Counter()
+        last: dict[str, str] = {}
+        for tid, agg in aggs.items():
+            if agg.streams and tid in ident.song_of:
+                k = ident.song_of[tid]
+                n[k] += agg.streams
+                last[k] = max(last.get(k, ""), agg.last or "")
+        return n, last
+
+    def pick(order: list[str], size: int, cap: int, least: int) -> tuple[list[dict[str, Any]], set[str]]:
+        out: list[dict[str, Any]] = []
+        songs: set[str] = set()
+        per_artist: Counter[str] = Counter()
+        for k in order:
+            tid = ident.song_track.get(k)
+            if tid is None or tid not in mine.metas or tid not in ident.artist_of:
+                continue
+            t = parse_track(mine.metas[tid].data)
+            if t is None or FY_FILLER.search(t.title) or per_artist[ident.artist_of[tid]] >= cap:
+                continue
+            per_artist[ident.artist_of[tid]] += 1
+            songs.add(k)
+            out.append({"track": t.model_dump(mode="json", by_alias=True), "tag": "familiar"})
+            if len(out) >= size:
+                break
+        if len(out) < least:
+            return [], set()
+        return _spread(out, lambda e: mine.artist_key(e["track"]["artist"], e["track"].get("artistId"))), songs
+
+    n30, last30 = per_song(lately)
+    order = sorted((k for k in n30 if n30[k] >= OR_MIN_STREAMS), key=lambda k: last30.get(k, ""), reverse=True)
+    order.sort(key=lambda k: -n30[k])
+    on_repeat, on_songs = pick(order, OR_SIZE, OR_PER_ARTIST, OR_MIN)
+    n_old, _l = per_song(old)
+    n_recent, _l = per_song(recent)
+    order = sorted((k for k in n_old if n_old[k] >= RW_MIN_STREAMS and n_recent[k] <= RW_RECENT_MAX and k not in on_songs),
+                   key=lambda k: (-n_old[k], k))
+    rewind, _s = pick(order, RW_SIZE, RW_PER_ARTIST, RW_MIN)
+    return on_repeat, rewind
+
+
+async def _release_radar(user_id: int, fams: list[_Fam], prev: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Release Radar for the week that began last Friday 00:00 (local): songs released in the last
+    RR_DAYS from the cached new releases of the user's top artists (`refresh_new_releases`), the
+    first RR_ALBUM_TRACKS songs of an album, up to RR_PER_ARTIST of a single or EP, RR_PER_ARTIST per
+    artist, the user's favourite artists first. Built once per week: a complete build is reused until
+    the next Friday; an incomplete one (new releases not refreshed since Friday, a Spotify lookup
+    failed) is built again on the next refresh, the previous list shown meanwhile."""
+    friday = _friday_start(now)
+    week = friday.date().isoformat()
+    old = prev.get("release_radar") or {}
+    if old.get("week") == week and old.get("complete"):
+        return old
+    hit = await run_db(_read, user_id) if spc.enabled() else None
+    if hit is None:
+        return {**old, "complete": False} if old else {"week": week, "built": iso(friday), "complete": False, "tracks": []}
+    data, fetched = hit
+    today = now.date()
+    affinity: Counter[str] = Counter()
+    for f in fams:
+        affinity[_name_key(f.name)] += f.score
+    items: list[tuple[dict[str, Any], date]] = []
+    for i in data.get("items") or []:
+        try:
+            day = date.fromisoformat(i.get("releaseDate") or "")
+        except ValueError:
+            continue
+        if today - timedelta(days=RR_DAYS) <= day <= today:
+            items.append((i, day))
+    items.sort(key=lambda x: (-affinity[_name_key(x[0]["artist"])], -x[1].toordinal(), x[0]["kind"] == "single", x[0]["title"]))
+    # The source has seen this Friday's releases, every artist answered.
+    complete = bool(data.get("complete")) and fetched >= friday.astimezone(timezone.utc)
+    tracks: list[s.Track] = []
+    per_artist: Counter[str] = Counter()
+    seen: set[str] = set()
+    lookups = 0
+    with spc.background():
+        for i, _day in items:
+            artist = _name_key(i["artist"])
+            sp_id = spc.parse_id(i["browseId"])
+            if len(tracks) >= RR_SIZE or per_artist[artist] >= RR_PER_ARTIST or not sp_id:
+                continue
+            if lookups >= RR_LOOKUPS:
+                complete = False
+                break
+            lookups += 1
+            try:
+                album = await spc.album(sp_id)
+            except spc.SpotifyError as exc:
+                log.info("release radar: %s skipped: %s", i["browseId"], exc)
+                complete = False
+                if "paused" in str(exc):
+                    break
+                continue
+            if not album:
+                continue
+            take = RR_ALBUM_TRACKS if i.get("kind") == "album" else RR_PER_ARTIST
+            meta = album.get("album") or {}
+            for row in album.get("tracks") or []:
+                if take <= 0 or per_artist[artist] >= RR_PER_ARTIST or len(tracks) >= RR_SIZE:
+                    break
+                if FY_FILLER.search(row["title"]) or sm.has_own_version(row["title"]):
+                    continue
+                t = catalog_merge.catalog_track(row, album=meta.get("title") or i["title"], album_id=i["browseId"],
+                                                artist_id=i.get("artistId"), art=meta.get("art"))
+                if _song_id(t) in seen:
+                    continue
+                seen.add(_song_id(t))
+                tracks.append(t)
+                per_artist[artist] += 1
+                take -= 1
+    entries = [{"track": t.model_dump(mode="json", by_alias=True), "tag": "explore"} for t in tracks]
+    if not complete and len(entries) < RR_MIN and old.get("tracks"):
+        return {**old, "complete": False}  # a partial build that came up short: the previous list stays
+    entries = _spread(entries, lambda e: _name_key(e["track"]["artist"]), entries[0]["track"]["id"] if entries else None)
+    return {"week": week, "built": iso(friday), "complete": complete, "tracks": entries if len(entries) >= RR_MIN else []}
+
+
 async def refresh_for_you(user_id: int) -> None:
     """Read the radio of the user's seed songs and the top songs / related artists of their artists,
-    and cache For You, New for You, genre mixes, albums and artists. A seed shared by several mixes
-    is read once; artist pages come from caches first (FY_ARTIST_FETCH lookups at most)."""
+    and cache For You, New for You, On Repeat, Release Radar, genre mixes, Repeat Rewind, albums and
+    artists. A seed shared by several mixes is read once; artist pages come from caches first
+    (FY_ARTIST_FETCH lookups at most); Release Radar reads at most RR_LOOKUPS Spotify albums, once a
+    week. New for You keeps the week's list (local Monday to Sunday) across refreshes."""
     from .. import taste  # late: taste reads Stats helpers from the routers
 
     profile = await run_db(taste.build, user_id)  # DB + genre cache only (no lookups scheduled)
     genre_names = [g.name for g in profile.profile.genres]
-    seeds, genre_seeds, mine = await run_db(_seeds, user_id, genre_names)
+    mine = await run_db(_mine_of, user_id)
+    fams, gmap = await run_db(_familiar, user_id, mine)
+    genre_plans = _pick_genres(genre_names, fams, gmap)
+    seeds, genre_seeds, mine = await run_db(_seeds, user_id, [g for g, _m in genre_plans], mine, len(genre_plans))
     every = list(dict.fromkeys([*seeds, *(x for _g, gs in genre_seeds for x in gs)]))
     videos = list(dict.fromkeys(v for v, _a in every))
     slots = asyncio.Semaphore(FY_CONCURRENCY)
@@ -813,61 +1084,107 @@ async def refresh_for_you(user_id: int) -> None:
         by_video.setdefault(v, a)  # first seed artist named for a shared video
 
     # Blends: which familiar songs each one starts from, then the artists their explore songs come from.
-    fams, gmap = await run_db(_familiar, user_id, mine)
+    now = _now()
+    prev_hit = await run_db(_read_key, _fy_key(user_id))
+    prev = prev_hit[0] if prev_hit and prev_hit[0].get("v") == FY_VERSION else {}
+    new_week = _week_start(now).date().isoformat()
+    keep_new = prev.get("new_week") == new_week and isinstance(prev.get("new"), list)
     rng = random.Random(f"{user_id}:{datetime.now(timezone.utc).date().isoformat()}")
     plans: list[tuple[str | None, list[_Fam]]] = [(None, _rotated(fams, FY_BLEND, rng))]
-    wanted: list[str] = []
-    for g in genre_names:
-        if _slug(g) and all(_slug(g) != _slug(w) for w in wanted):
-            wanted.append(g)
-    for g in wanted:
-        mine_g = [f for f in fams if g in (gmap.get(sa.norm(f.name)) or [])]
-        if len(mine_g) >= FY_GENRE_MIN_FAMILIAR and len({f.artist for f in mine_g}) >= 2:
-            plans.append((g, _rotated(mine_g, FY_GENRE_BLEND, rng)))
+    plans += [(g, _rotated(mine_g, FY_GENRE_BLEND, rng)) for g, mine_g in genre_plans]
     budget = [FY_ARTIST_FETCH]
     blend_artists = [_explore_artists(f) for _g, f in plans]
     info = await _load_artists(list(dict.fromkeys(a for lst in blend_artists for a in lst)), True, budget)
     rel_ids = list(dict.fromkeys(r for a in info.values() for r, _n in a["related"] or []))
     rel_names = {r: n for a in info.values() for r, n in a["related"] or []}
-    rgmap = await run_db(genres.cached, list(dict.fromkeys(rel_names.values())))
+    radio_names = [primary_artist(t.artist) for r in results.values() for t in r or []]
+    rgmap = await run_db(genres.cached, list(dict.fromkeys([*rel_names.values(), *radio_names])))
+    if genre_plans:  # genre mixes take only artists whose genres are known: look the rest up for later refreshes
+        unknown = [n for n in dict.fromkeys([*rel_names.values(), *radio_names]) if n.strip() and rgmap.get(sa.norm(n)) is None]
+        genres.schedule(unknown[:FY_GENRE_QUEUE])
     related = [_related_for(arts, info, g, rgmap) for (g, _f), arts in zip(plans, blend_artists)]
     wanted_rel = list(dict.fromkeys(r for rel in related for lst in rel.values() for r in lst if r in rel_ids))
     info.update(await _load_artists([r for r in wanted_rel if r not in info], False, budget))
 
     names = {**rel_names, **{f.artist_id: f.name for f in fams if f.artist_id}}
-    radio_of = {g: _ranked(gs, results, seed_ids, mine) for g, gs in genre_seeds}
+    # A genre mix's radio songs: only by artists whose cached genres fit the genre.
+    radio_of = {g: [c for c in _ranked(gs, results, seed_ids, mine)
+                    if _fits(g, rgmap.get(sa.norm(primary_artist(c["track"].artist))))] for g, gs in genre_seeds}
     used: set[str] = set()  # explore songs already in a blend: each in one mix only
+    if keep_new:  # this week's New for You stays as built: no blend takes the songs it shows (and spares)
+        per_artist: Counter[str] = Counter()
+        reserved = 0
+        for c in prev["new"]:
+            t = s.Track.model_validate(c["track"])
+            if reserved >= FY_NEW_RESERVE or mine.song_key(t) in mine.songs:
+                continue
+            key = mine.artist_key(t.artist, t.artist_id)
+            if per_artist[key] < FY_PER_ARTIST:  # as the view picks
+                per_artist[key] += 1
+                reserved += 1
+                used.add(_song_id(t))
     main_songs: set[str] = set()
+    genre_songs: set[str] = set()  # song keys in an accepted genre mix: each song in one genre mix only
+    fam_of = {f.track.id: f for f in fams}
+    stamp = iso(datetime.now(timezone.utc))
     mixes: list[dict[str, Any]] = []
     leftovers: list[s.Track] = []
+    n_genres = 0
+
+    def artist_of(e: dict[str, Any]) -> str:
+        return mine.artist_key(e["track"]["artist"], e["track"].get("artistId"))
+
     for (g, fam), arts, rel in zip(plans, blend_artists, related):
-        if g is not None:  # familiar songs For You already has go last (overlap only to fill)
+        if g is not None:
+            if n_genres >= FY_GENRES:
+                break
+            known = {f.song for f in fam}
+            if len(known & genre_songs) > FY_GENRE_USED_MAX * len(known):
+                log.info("for you: genre %s skipped, %d of %d songs in earlier genre mixes", g, len(known & genre_songs), len(known))
+                continue
+            # Songs an earlier genre mix has are out; ones For You has go last (overlap only to fill).
+            fam = [f for f in fam if f.song not in genre_songs]
             fam = [f for f in fam if f.song not in main_songs] + [f for f in fam if f.song in main_songs]
         explore = _explore(arts, rel, info, ranked if g is None else radio_of.get(g, []), mine, used, names)
         tracks = _blend(fam, explore, FY_BLEND if g is None else FY_GENRE_BLEND, mine)
         if g is not None and (len(tracks) < FY_MIX_MIN or sum(e["tag"] == "familiar" for e in tracks) < FY_GENRE_MIN_FAMILIAR):
             continue
+        top = (fams[0] if g is None else max(fam, key=lambda f: f.score)) if fam else None
+        tracks = _spread(tracks, artist_of, top.track.id if top else None)
         picked = [s.Track.model_validate(e["track"]) for e in tracks]
         used.update(_song_id(t) for t, e in zip(picked, tracks) if e["tag"] == "explore")
         if g is None:
             main_songs.update(mine.song_key(t) for t in picked)
             leftovers = explore
+        else:
+            n_genres += 1
+            genre_songs.update(fam_of[t.id].song if e["tag"] == "familiar" and t.id in fam_of else mine.song_key(t)
+                               for t, e in zip(picked, tracks))
         mixes.append({"id": "for-you" if g is None else f"genre:{_slug(g)}", "kind": "for_you" if g is None else "genre",
-                      "genre": g, "tracks": tracks})
-        if len(mixes) > FY_GENRES:
-            break
+                      "genre": g, "tracks": tracks, "updated_at": stamp})
 
-    # New for You: the main radio's unplayed songs (new-to-you artists a little ahead), then For You's
-    # unused explore songs; none that a blend already has.
-    fresh = sorted(ranked, key=lambda c: (-(c["seeds"] + (0.5 if not mine.knows_artist(c["track"].artist, c["track"].artist_id) else 0)),
-                                          c["pos"], c["track"].title.lower()))
-    fresh += [{"track": t, "because": None} for t in leftovers]
-    taken = set(used)
-    fresh = [c for c in fresh if _song_id(c["track"]) not in taken and not taken.add(_song_id(c["track"]))]
+    if keep_new:
+        new_pool, new_built = prev["new"], prev.get("new_built") or iso(_week_start(now))
+    else:
+        # New for You: the main radio's unplayed songs (new-to-you artists a little ahead), then For
+        # You's unused explore songs; none that a blend already has. Kept until the week ends.
+        fresh = sorted(ranked, key=lambda c: (-(c["seeds"] + (0.5 if not mine.knows_artist(c["track"].artist, c["track"].artist_id) else 0)),
+                                              c["pos"], c["track"].title.lower()))
+        fresh += [{"track": t, "because": None} for t in leftovers]
+        taken = set(used)
+        fresh = [c for c in fresh if _song_id(c["track"]) not in taken and not taken.add(_song_id(c["track"]))]
+        new_pool, new_built = _capped(fresh, FY_POOL), iso(_week_start(now))
+    on_repeat, rewind = await run_db(_repeat_mixes, user_id, mine)
+    radar = await _release_radar(user_id, fams, prev, now)
     value = {
         "v": FY_VERSION,
         "mixes": mixes,
-        "new": _capped(fresh, FY_POOL),
+        "new": new_pool,
+        "new_week": new_week,
+        "new_built": new_built,
+        "on_repeat": on_repeat,
+        "repeat_rewind": rewind,
+        "release_radar": radar,
         "albums": _albums(list(by_video.items()), results, seed_ids, mine),
         "artists": [s.ForYouArtist(name=a["name"], artist_id=aid, because=a["because"]).model_dump(by_alias=True)
                     for aid, a in top_artists],
@@ -922,22 +1239,41 @@ def _for_you_view(user_id: int) -> tuple[bool, s.HomeForYou, dict | None, dateti
         shown.update(_song_id(t) for t in tracks)
         return tracks
 
-    if data.get("v") == FY_VERSION:
-        # Blends are served as built (a song played since is now simply familiar); New for You
-        # drops what the user has played or liked since, and every song a blend has.
+    if data.get("v") in FY_READABLE:
+        # Blends, On Repeat, Release Radar and Repeat Rewind are served as built (a song played since
+        # is now simply familiar); New for You drops what the user has played or liked since, and
+        # every song a blend has. Order: For You, New for You, On Repeat, Release Radar, genre mixes,
+        # Repeat Rewind.
+        stamp = iso(fetched)
         blends = [(m, [s.Track.model_validate(e["track"]) for e in m.get("tracks") or []]) for m in data.get("mixes") or []]
         shown.update(_song_id(t) for _m, ts in blends for t in ts)
         new = pick(data.get("new") or [])
-        mixes = []
         main: list[s.Track] = []
+        head: list[s.ForYouMix] = []
+        genre_mixes: list[s.ForYouMix] = []
         for m, ts in blends:
-            mixes.append(s.ForYouMix(id=m["id"], kind=m.get("kind") or "genre", genre=m.get("genre"), tracks=ts))
-            if m.get("kind") == "for_you":
+            mix = s.ForYouMix(id=m["id"], kind=m.get("kind") or "genre", genre=m.get("genre"), tracks=ts,
+                              updated_at=m.get("updated_at") or stamp)
+            if mix.kind == "for_you":
                 main = ts
-                if new:
-                    mixes.append(s.ForYouMix(id="new-for-you", kind="new_for_you", genre=None, tracks=new))
-        if not main and new:  # no blend at all: New for You still shows
-            mixes.insert(0, s.ForYouMix(id="new-for-you", kind="new_for_you", genre=None, tracks=new))
+                head.append(mix)
+            else:
+                genre_mixes.append(mix)
+        if new:
+            head.append(s.ForYouMix(id="new-for-you", kind="new_for_you", tracks=new, updated_at=data.get("new_built") or stamp))
+
+        def built(entries: list[dict[str, Any]] | None, mix_id: str, kind: str, least: int, updated: str | None) -> list[s.ForYouMix]:
+            ts = [s.Track.model_validate(e["track"]) for e in entries or []]
+            return [s.ForYouMix(id=mix_id, kind=kind, tracks=ts, updated_at=updated or stamp)] if len(ts) >= least else []
+
+        radar = data.get("release_radar") or {}
+        mixes = [
+            *head,
+            *built(data.get("on_repeat"), "on-repeat", "on_repeat", OR_MIN, None),
+            *built(radar.get("tracks"), "release-radar", "release_radar", RR_MIN, radar.get("built")),
+            *genre_mixes,
+            *built(data.get("repeat_rewind"), "repeat-rewind", "repeat_rewind", RW_MIN, None),
+        ]
     else:  # an older cache (unplayed songs only), served until its refresh lands
         main = pick(data.get("tracks") or [])
         mixes = [s.ForYouMix(id="for-you", kind="for_you", genre=None, tracks=main)]

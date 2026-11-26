@@ -12,6 +12,7 @@ from app import schemas as s
 from app.external_cache import write_cache
 from app.models import ExternalCache
 from app.routers import home
+from app.tracks_repo import iso
 from conftest import track
 from test_taste import NOW, like, play, put, uid
 
@@ -210,10 +211,11 @@ def test_explore_from_artist_top_songs_and_related(login, client, monkeypatch):
     asyncio.run(home.refresh_for_you(uid()))
     assert set(artists.calls) == {KANYE, "UCadele000000000000000000", rel}
     r = client.get("/api/home/for-you").json()
-    # Two artist top songs to one radio song; Kanye capped at 3 (two familiar, one explore).
+    # Two artist top songs to one radio song; Kanye capped at 3 (two familiar, one explore). Stronger
+    # (Kanye) moves back: never the same artist twice in a row, an artist's songs spread out.
     assert [t["id"] for t in r["tracks"]] == [
-        "kanyeheart1", "v_stronger1", "spotify:h:run", "v_relhit001", "spotify:h:pink", "v_cudi00001",
-        "adelelove11", "v_travis001", "v_cudi00002", "v_cudi00003"]
+        "kanyeheart1", "v_relhit001", "spotify:h:run", "v_cudi00001", "spotify:h:pink", "v_stronger1",
+        "adelelove11", "v_cudi00002", "v_travis001", "v_cudi00003"]
 
     # The next refresh reads Kanye's page from the cache.
     artists.calls.clear()
@@ -354,10 +356,14 @@ def test_genre_mixes_blend_genre_songs(login, client, monkeypatch):
     monkeypatch.setattr(home, "FY_SEEDS", 1)  # main mix seeds from Kanye only
     monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
     monkeypatch.setattr(home, "FY_MIX_MIN", 4)
+    # Radio artists' genres: the Gee artists rap under a narrower hip hop name, the Poppers pop; Main
+    # Artist 0 has none cached (left out of genre mixes).
+    set_genres(**{f"Gee_{i}": ["southern hip hop"] for i in range(1, 7)}, **{f"Popper_{i}": ["pop"] for i in range(3)})
     radio = Radio(radio=GENRE_RADIO)
     monkeypatch.setattr(home.yt, "related", radio)
     asyncio.run(home.refresh_for_you(uid()))
-    # Each seed's radio read once, though Kanye seeds the main mix and hip hop, Bea / Cee hip hop and trap.
+    # Each seed's radio read once, though Kanye seeds the main mix and hip hop, Bea / Cee hip hop.
+    # Trap (Bea and Cee) overlaps hip hop (Kanye, Bea, Cee) by Jaccard 2/3: never planned, no radio of its own.
     assert sorted(radio.calls) == sorted(["kanyeheart1", "beaseed0001", "ceeseed0001", "adelelove11", "frankseed01"])
 
     r = client.get("/api/home/for-you").json()
@@ -365,7 +371,6 @@ def test_genre_mixes_blend_genre_songs(login, client, monkeypatch):
     main = [t["id"] for t in r["tracks"]]
     assert main == ["kanyeheart1", "v_main000000", "beaseed0001", "v_main000001", "ceeseed0001", "v_main000002",
                     "frankseed01", "v_main000003", "adelelove11", gsong(1, "a").id]
-    # Trap has its two familiar songs only (its radio songs are all in hip hop): left out.
     assert [(m["id"], m["kind"], m["genre"]) for m in r["mixes"]] == [
         ("for-you", "for_you", None), ("genre:hip-hop", "genre", "hip hop"), ("genre:pop", "genre", "pop")]
     hip = [t["id"] for t in r["mixes"][1]["tracks"]]
@@ -449,6 +454,304 @@ def test_old_cache_shape_is_served_and_refreshed(login, client, monkeypatch):
                                      "mixes": [], "albums": [], "artists": [], "complete": True, "seeds": 2})
     r = client.get("/api/home/for-you").json()
     assert [t["id"] for t in r["tracks"]] == ["v_cudi00001"] and r["pending"] is True and started == [user, user]
+
+
+def test_v2_blend_cache_is_served_and_refreshed(login, client, monkeypatch):
+    login()
+    library()
+    user = uid()
+    fam = song("kanyeheart1", "Heartless", "Kanye West", KANYE, album="808s")
+    new = song("v_cudi00001", "Day 'n' Nite", "Kid Cudi", CUDI)
+    write_cache(home._fy_key(user), {
+        "v": 2, "mixes": [{"id": "for-you", "kind": "for_you", "genre": None,
+                           "tracks": [{"track": fam.model_dump(mode="json", by_alias=True), "tag": "familiar"}]}],
+        "new": [{"track": new.model_dump(mode="json", by_alias=True), "because": None}],
+        "albums": [], "artists": [], "complete": True, "seeds": 2})
+    started: list[int] = []
+    monkeypatch.setattr(home, "_start_for_you", started.append)
+    r = client.get("/api/home/for-you").json()
+    assert [(m["id"], [t["id"] for t in m["tracks"]]) for m in r["mixes"]] == [
+        ("for-you", ["kanyeheart1"]), ("new-for-you", ["v_cudi00001"])]
+    assert all(m["updatedAt"] == r["updatedAt"] for m in r["mixes"])  # no per-mix time cached yet: the refresh time
+    assert r["pending"] is True and started == [user]
+
+
+# ---------------------------------------------------------------- genre picking and sequencing
+
+def fam(i: int, artist: str, score: float = 1.0) -> home._Fam:
+    return home._Fam(f"{artist}|s{i}", song(f"f{artist}{i:08d}"[:11], f"S{i}", artist, None), artist, artist, None, score)
+
+
+def test_pick_genres_skips_overlapping_genres(monkeypatch):
+    monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
+    fams = [fam(i, a) for a in "ABCDE" for i in range(2)]
+    gmap = {"a": ["hip hop", "trap"], "b": ["southern hip hop", "trap"], "c": ["trap", "hip hop"],
+            "d": ["r&b"], "e": ["contemporary r&b"]}
+    picked = home._pick_genres(["hip hop", "trap", "r&b", "contemporary r&b"], fams, gmap)
+    # Narrower genres count ("southern hip hop" is hip hop); trap (A, B, C) is hip hop's artists again
+    # (Jaccard 1.0): skipped; contemporary r&b has one artist only: no mix.
+    assert [(g, sorted({f.artist for f in m})) for g, m in picked] == [("hip hop", ["A", "B", "C"]), ("r&b", ["D", "E"])]
+    assert home._fits("hip hop", ["southern hip hop"]) and home._fits("hip hop", ["rap"])
+    assert not home._fits("pop", ["pop rap"]) and not home._fits("hip hop", None)
+
+
+def test_spread_never_repeats_an_artist_back_to_back():
+    def e(i: int, artist: str, tag: str) -> dict:
+        return {"track": {"id": f"t{i}", "artist": artist}, "tag": tag}
+
+    entries = [e(0, "A", "familiar"), e(1, "A", "explore"), e(2, "A", "familiar"), e(3, "B", "explore"),
+               e(4, "B", "familiar"), e(5, "C", "explore"), e(6, "D", "familiar"), e(7, "E", "explore"),
+               e(8, "F", "familiar")]
+    out = home._spread(entries, lambda x: x["track"]["artist"], first="t4")
+    arts = [x["track"]["artist"] for x in out]
+    assert out[0]["track"]["id"] == "t4" and sorted(x["track"]["id"] for x in out) == sorted(x["track"]["id"] for x in entries)
+    assert all(a != b for a, b in zip(arts, arts[1:]))
+    a_at = [i for i, a in enumerate(arts) if a == "A"]
+    assert min(b - a for a, b in zip(a_at, a_at[1:])) >= 2
+    fine = [e(0, "A", "familiar"), e(1, "B", "explore"), e(2, "C", "familiar")]
+    assert home._spread(fine, lambda x: x["track"]["artist"]) is fine  # already spaced: kept as is
+
+
+def overlap_library():
+    """Eight artists, two played songs each. Soul: S1-S4; funk: S3-S7 (Jaccard 2/7 with soul, so both
+    are planned; S3 / S4 songs go to whichever comes first only); groove: S1, S2, S8 (Jaccard 0.4 with
+    soul, but 4 of its 6 songs are soul's: skipped)."""
+    out = []
+    for i in range(1, 9):
+        for j in range(2):
+            t = track(f"ovl{i}s{j}00000"[:11], title=f"Song {i}{j}", artist=f"S{i}", artistId=f"UCovl{i:020d}", album=f"A{i}")
+            put(t)
+            play(t, n=10 - i, at=RECENT)
+            out.append(t)
+    set_genres(S1=["soul", "groove"], S2=["soul", "groove"], S3=["soul", "funk"], S4=["soul", "funk"],
+               S5=["funk"], S6=["funk"], S7=["funk"], S8=["groove"])
+    return out
+
+
+def test_genre_mixes_are_distinct_and_spread(login, client, monkeypatch):
+    login()
+    overlap_library()
+    monkeypatch.setattr(home, "FY_GENRE_MIN_FAMILIAR", 2)
+    monkeypatch.setattr(home, "FY_MIX_MIN", 4)
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(uid()))
+    r = client.get("/api/home/for-you").json()
+    genre_mixes = [m for m in r["mixes"] if m["kind"] == "genre"]
+    # Groove is skipped whichever of soul / funk the profile ranks first: 4 of its 6 songs are taken.
+    assert sorted(m["genre"] for m in genre_mixes) == ["funk", "soul"]
+    first, second = ({t["id"] for t in m["tracks"]} for m in genre_mixes)
+    assert not first & second  # no song in two genre mixes
+    by_genre = {m["genre"]: {t["artist"] for t in m["tracks"]} for m in genre_mixes}
+    shared = {"S3", "S4"}  # soul and funk artists: their songs are in the first genre mix only
+    assert by_genre[genre_mixes[0]["genre"]] >= shared and not by_genre[genre_mixes[1]["genre"]] & shared
+    for m in r["mixes"]:
+        arts = [t["artist"] for t in m["tracks"]]
+        assert all(a != b for a, b in zip(arts, arts[1:])), m["id"]
+
+
+# ---------------------------------------------------------------- weekly New for You
+
+WED = datetime(2026, 11, 25, 15, 0, tzinfo=timezone.utc)
+
+
+def test_new_for_you_is_kept_for_the_week(login, client, monkeypatch):
+    login()
+    library()
+    user = uid()
+    monkeypatch.setattr(home, "FY_BLEND", 4)
+    extra = [song(f"v_wk{i:07d}", f"Week {i}", f"Weeker {i}", f"UCwk{i:021d}") for i in range(4)]
+    radio = {**RADIO, "adelelove11": [*RADIO["adelelove11"], song("v_cudi00004", "Soundtrack 2 My Life", "Kid Cudi", CUDI)]}
+    monkeypatch.setattr(home.yt, "related", Radio(radio=radio))
+    monkeypatch.setattr(home, "_now", lambda: WED)
+    asyncio.run(home.refresh_for_you(user))
+    r = client.get("/api/home/for-you").json()
+    new = next(m for m in r["mixes"] if m["kind"] == "new_for_you")
+    first = [t["id"] for t in new["tracks"]]
+    assert first and new["updatedAt"] == "2026-11-23T00:00:00.000Z"  # the Monday the week began
+
+    # Thursday: the radio has moved on, New for You has not.
+    monkeypatch.setattr(home.yt, "related", Radio(radio={**radio, "kanyeheart1": [*extra, *radio["kanyeheart1"]]}))
+    monkeypatch.setattr(home, "_now", lambda: WED + timedelta(days=1))
+    asyncio.run(home.refresh_for_you(user))
+    r = client.get("/api/home/for-you").json()
+    new = next(m for m in r["mixes"] if m["kind"] == "new_for_you")
+    assert [t["id"] for t in new["tracks"]] == first and new["updatedAt"] == "2026-11-23T00:00:00.000Z"
+    blends = {t["id"] for m in r["mixes"] if m["kind"] in ("for_you", "genre") for t in m["tracks"]}
+    assert not blends & set(first)
+
+    # Next Monday: rebuilt from the radio as it is now.
+    monkeypatch.setattr(home, "_now", lambda: WED + timedelta(days=5))
+    asyncio.run(home.refresh_for_you(user))
+    r = client.get("/api/home/for-you").json()
+    new = next(m for m in r["mixes"] if m["kind"] == "new_for_you")
+    assert [t["id"] for t in new["tracks"]] != first and new["updatedAt"] == "2026-11-30T00:00:00.000Z"
+    assert any(t["id"].startswith("v_wk") for m in r["mixes"] for t in m["tracks"])
+
+
+# ---------------------------------------------------------------- On Repeat, Repeat Rewind, Release Radar
+
+def repeat_library() -> dict[str, list[str]]:
+    """Recent heavy rotation (12 songs over 4 artists, plus a 4th song of one artist and an interlude)
+    and old favourites (12 over 4 artists, edge cases around the windows)."""
+    ids: dict[str, list[str]] = {"repeat": [], "rewind": []}
+    for i in range(12):
+        t = track(f"rep{i:08d}", title=f"Repeat {i}", artist=f"Rep {i % 4}", artistId=f"UCrep{i % 4:020d}", album="R")
+        put(t)
+        play(t, n=2 + i, at=NOW - timedelta(days=5))
+        ids["repeat"].append(t["id"])
+    fourth = track("rep4th00001", title="Repeat Extra", artist="Rep 0", artistId=f"UCrep{0:020d}", album="R")
+    skit = track("repskit0001", title="Night (Interlude)", artist="Rep 9", album="R")
+    once = track("reponce0001", title="Once", artist="Rep 8", album="R")
+    put(fourth, skit, once)
+    play(fourth, n=2, at=NOW - timedelta(days=6))  # Rep 0's 4th song (ties Repeat 0, played before it): over the cap
+    play(skit, n=30, at=NOW - timedelta(days=5))
+    play(once, n=1, at=NOW - timedelta(days=5))  # once is not on repeat
+    for i in range(12):
+        t = track(f"old{i:08d}", title=f"Old {i}", artist=f"Old {i % 4}", artistId=f"UCold{i % 4:020d}", album="O")
+        put(t)
+        play(t, n=5 + i, at=NOW - timedelta(days=300))
+        if i == 0:
+            play(t, n=1, at=NOW - timedelta(days=10))  # near zero lately: still rewound
+        ids["rewind"].append(t["id"])
+    back = track("oldback0001", title="Back Again", artist="Old 7", album="O")
+    ancient = track("oldancient1", title="Ancient", artist="Old 8", album="O")
+    light = track("oldlight001", title="Light", artist="Old 9", album="O")
+    put(back, ancient, light)
+    play(back, n=20, at=NOW - timedelta(days=300))
+    play(back, n=2, at=NOW - timedelta(days=60))  # played again lately: not a rewind
+    play(ancient, n=20, at=NOW - timedelta(days=800))  # before the window
+    play(light, n=4, at=NOW - timedelta(days=300))  # too few
+    return ids
+
+
+def test_on_repeat_and_repeat_rewind(login, client, monkeypatch):
+    login()
+    ids = repeat_library()
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(uid()))
+    r = client.get("/api/home/for-you").json()
+    mixes = {m["kind"]: m for m in r["mixes"]}
+    rep = [t["id"] for t in mixes["on_repeat"]["tracks"]]
+    assert mixes["on_repeat"]["id"] == "on-repeat" and sorted(rep) == sorted(ids["repeat"])
+    assert rep[0] == "rep00000011"  # the most played first
+    rew = [t["id"] for t in mixes["repeat_rewind"]["tracks"]]
+    assert mixes["repeat_rewind"]["id"] == "repeat-rewind" and sorted(rew) == sorted(ids["rewind"])
+    assert rew[0] == "old00000011"
+    for m in (mixes["on_repeat"], mixes["repeat_rewind"]):
+        arts = [t["artist"] for t in m["tracks"]]
+        assert all(a != b for a, b in zip(arts, arts[1:])) and m["updatedAt"]
+    kinds = [m["kind"] for m in r["mixes"]]
+    assert kinds.index("on_repeat") < kinds.index("repeat_rewind") == len(kinds) - 1
+
+
+def test_repeat_mixes_need_ten_songs(login, client, monkeypatch):
+    login()
+    for i in range(9):
+        t = track(f"few{i:08d}", title=f"Few {i}", artist=f"Few {i % 3}", album="F")
+        put(t)
+        play(t, n=3, at=NOW - timedelta(days=5))
+        o = track(f"fold{i:07d}", title=f"Few Old {i}", artist=f"Few Old {i % 3}", album="F")
+        put(o)
+        play(o, n=6, at=NOW - timedelta(days=400))  # qualifies for Repeat Rewind, but only 9 of them
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(uid()))
+    kinds = [m["kind"] for m in client.get("/api/home/for-you").json()["mixes"]]
+    assert "on_repeat" not in kinds and "repeat_rewind" not in kinds
+
+
+def sp_id(n: int) -> str:
+    return f"{n:022d}"
+
+
+def release(n: int, title: str, artist: str, days_ago: int, kind: str = "single") -> dict:
+    return {"browseId": f"spotify:{sp_id(n)}", "title": title, "artist": artist, "artistId": None,
+            "releaseDate": (datetime.now().astimezone().date() - timedelta(days=days_ago)).isoformat(),
+            "kind": kind, "trackCount": 3, "artworkUrl": None}
+
+
+def sp_album(n: int, title: str, artist: str, songs: list[str]) -> None:
+    rows = [{"id": f"spotify:{n:02d}{i:020d}", "title": t, "artist": artist, "album": title,
+             "albumId": f"spotify:{sp_id(n)}", "disc": 1, "number": i + 1, "duration": 180.0, "explicit": False}
+            for i, t in enumerate(songs)]
+    write_cache(f"spcat:album:{sp_id(n)}", {"v": {"album": {"id": f"spotify:{sp_id(n)}", "title": title, "art": None},
+                                                  "tracks": rows}})
+
+
+def test_release_radar(login, client, monkeypatch):
+    login()
+    library()  # Kanye played most, Adele liked
+    repeat_library()
+    user = uid()
+    monkeypatch.setattr(home.spc, "enabled", lambda: True)
+    write_cache(home._key(user), {"complete": True, "items": [
+        release(1, "New LP", "Kanye West", 3, "album"),
+        release(2, "Kanye Single", "Kanye West", 5),
+        release(3, "Late Single", "Kanye West", 6),
+        release(4, "Adele EP", "Adele", 1, "ep"),
+        release(5, "Old Single", "Adele", 20),
+    ]})
+    sp_album(1, "New LP", "Kanye West", ["Intro", "Track One", "Track Two", "Track Three"])
+    sp_album(2, "Kanye Single", "Kanye West", ["Kanye Single"])
+    sp_album(3, "Late Single", "Kanye West", ["Late Single"])
+    sp_album(4, "Adele EP", "Adele", ["EP One", "EP Two"])
+    sp_album(5, "Old Single", "Adele", ["Old Single"])
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(user))
+    r = client.get("/api/home/for-you").json()
+    radar = next(m for m in r["mixes"] if m["kind"] == "release_radar")
+    # Kanye first (most played), 3 at most: the album's first two songs (no intro), then a single; Adele's EP.
+    assert radar["id"] == "release-radar"
+    assert [t["title"] for t in radar["tracks"]] == ["Track One", "EP One", "Track Two", "EP Two", "Kanye Single"]
+    assert all(t["source"] == "spotify" for t in radar["tracks"])
+    now = datetime.now().astimezone()
+    friday = (now - timedelta(days=(now.weekday() - 4) % 7)).replace(hour=0, minute=0, second=0, microsecond=0)
+    assert radar["updatedAt"] == iso(friday)
+    assert [m["kind"] for m in r["mixes"]][:3] == ["for_you", "on_repeat", "release_radar"]
+    assert r["mixes"][-1]["kind"] == "repeat_rewind"
+
+    # Within the week the radar is not built again (no Spotify lookup).
+    async def boom(_id):
+        raise AssertionError("looked up again")
+
+    monkeypatch.setattr(home.spc, "album", boom)
+    asyncio.run(home.refresh_for_you(user))
+    again = next(m for m in client.get("/api/home/for-you").json()["mixes"] if m["kind"] == "release_radar")
+    assert again["tracks"] == radar["tracks"]
+
+
+def test_release_radar_retries_an_incomplete_week(login, client, monkeypatch):
+    login()
+    library()
+    user = uid()
+    monkeypatch.setattr(home.spc, "enabled", lambda: True)
+    # Some artist lookups failed when the new releases were read: the radar is built but not kept for the week.
+    write_cache(home._key(user), {"complete": False, "items": [release(1, "New LP", "Kanye West", 3, "album")]})
+    sp_album(1, "New LP", "Kanye West", ["One", "Two", "Three"])
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(user))
+    assert home._read_key(home._fy_key(user))[0]["release_radar"]["complete"] is False
+    looked: list[str] = []
+    real = home.spc.album
+
+    async def spy(album_id):
+        looked.append(album_id)
+        return await real(album_id)
+
+    monkeypatch.setattr(home.spc, "album", spy)
+    asyncio.run(home.refresh_for_you(user))
+    assert looked == [sp_id(1)]
+
+
+def test_release_radar_needs_five_songs(login, client, monkeypatch):
+    login()
+    library()
+    user = uid()
+    monkeypatch.setattr(home.spc, "enabled", lambda: True)
+    write_cache(home._key(user), {"complete": True, "items": [release(2, "Kanye Single", "Kanye West", 5)]})
+    sp_album(2, "Kanye Single", "Kanye West", ["Kanye Single"])
+    monkeypatch.setattr(home.yt, "related", Radio(radio={}))
+    asyncio.run(home.refresh_for_you(user))
+    assert "release_radar" not in [m["kind"] for m in client.get("/api/home/for-you").json()["mixes"]]
 
 
 # ---------------------------------------------------------------- dive in

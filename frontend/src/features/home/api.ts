@@ -56,12 +56,16 @@ export interface ForYouArtist {
 }
 
 export interface ForYouMix {
-  /** `for-you` (the main mix), `new-for-you` or `genre:<slug>`. */
+  /** `for-you` (the main mix), `new-for-you`, `on-repeat`, `release-radar`, `repeat-rewind` or `genre:<slug>`. */
   id: string;
   /** Missing in answers cached before it existed: see `mixKind`. */
-  kind?: 'for_you' | 'new_for_you' | 'genre';
+  kind?: 'for_you' | 'new_for_you' | 'on_repeat' | 'release_radar' | 'repeat_rewind' | 'genre';
   genre: string | null;
   tracks: Track[];
+  /** When the server last rebuilt this mix (ISO). Missing in older answers; see `mixUpdatedAt`. */
+  updatedAt?: string | null;
+  /** Snake-case spelling of `updatedAt`, accepted too. */
+  updated_at?: string | null;
 }
 
 export interface ForYouAlbum {

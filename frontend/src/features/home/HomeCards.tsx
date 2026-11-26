@@ -15,7 +15,7 @@ import { PlaylistArt } from '../library';
 import { Mosaic } from '../playlists';
 import type { ForYouMix } from './api';
 import { entityRoute } from './entity';
-import { mixContext, mixRoute, mixTitle } from './mixes';
+import { mixColor, mixContext, mixRoute, mixShortBlurb, mixTitle } from './mixes';
 import type { HomeItem } from './feed';
 import { playCollection } from './playCollection';
 
@@ -189,15 +189,24 @@ export function CollectionCard({ item, meta, badge }: { item: HomeItem; meta?: s
 const DISC =
   'fill-accent flex size-11 items-center justify-center rounded-full shadow-[0_8px_20px_rgb(0_0_0/0.5)] [@media(hover:hover)_and_(prefers-reduced-motion:no-preference)]:translate-y-1.5 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:transition-[opacity,translate] [@media(hover:hover)]:duration-200 [@media(hover:hover)]:group-hover/card:translate-y-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:group-focus-within/card:translate-y-0 [@media(hover:hover)]:group-focus-within/card:opacity-100 data-[playing=true]:translate-y-0 data-[playing=true]:opacity-100';
 
+/** Long names shrink so two lines hold them: "Release Radar" fits big, "Alternative R&B Mix" smaller. */
+function coverTitleSize(title: string): string {
+  if (title.length > 22) return 'text-[clamp(11px,7.5cqw,22px)]';
+  if (title.length > 13) return 'text-[clamp(12px,9cqw,26px)]';
+  return 'text-[clamp(13px,11cqw,30px)]';
+}
+
 /**
- * A For you mix cover: the photo of an artist on the mix filling the square, a dark fade at the
- * bottom and the mix name over it, so the mixes read as a set. No photo (loading, or none found):
- * the mosaic of the mix's covers.
+ * A For you mix cover, one look for the whole set: an artist photo filling the square, a solid band
+ * of the mix's color along the bottom fading up into the photo, and "Made for you" over the mix name
+ * on it. No photo (loading, or none found): the mosaic of the mix's covers under a full wash of the
+ * color, with the same name.
  */
 export function MixCover({
   title,
   tracks,
   photo,
+  color = 'var(--accent-rgb)',
   priority,
   shape = 'md',
   className = 'w-full',
@@ -205,15 +214,18 @@ export function MixCover({
   title: string;
   tracks: readonly Track[];
   photo?: string | null;
+  /** The band color, "r g b" (`mixColor`); defaults to the accent. */
+  color?: string;
   priority?: boolean;
   shape?: 'md' | 'lg';
   /** Width (and any shadow); defaults to filling the parent. */
   className?: string;
 }) {
-  if (!photo) {
-    const urls = tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u);
-    return <Mosaic urls={urls} shape={shape} className={className} />;
-  }
+  const urls = photo ? [] : tracks.map((t) => t.artworkUrl).filter((u): u is string => !!u);
+  // Photo: solid band on the bottom 26%, fading out over the next 22%. No photo: the color washes the whole mosaic.
+  const wash = photo
+    ? `linear-gradient(to top, rgb(${color}) 0%, rgb(${color}) 26%, rgb(${color} / 0.55) 36%, rgb(${color} / 0) 48%)`
+    : `linear-gradient(to top, rgb(${color}) 0%, rgb(${color}) 26%, rgb(${color} / 0.7) 55%, rgb(${color} / 0.45) 100%)`;
   return (
     <div
       className={cn(
@@ -222,14 +234,16 @@ export function MixCover({
         className,
       )}
     >
-      <Artwork src={photo} alt="" shape="none" priority={priority} className="absolute inset-0 size-full object-cover" style={{ aspectRatio: 'auto' }} />
-      <div aria-hidden="true" className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgb(0 0 0 / 0.72) 0%, rgb(0 0 0 / 0.25) 38%, transparent 62%)' }} />
-      <span
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 line-clamp-2 p-[7cqw] text-[clamp(15px,12cqw,30px)] leading-[1.05] font-extrabold tracking-[-0.03em] break-words text-white [text-shadow:0_2px_12px_rgb(0_0_0/0.45)]"
-      >
-        {title}
-      </span>
+      {photo ? (
+        <Artwork src={photo} alt="" shape="none" priority={priority} className="absolute inset-0 size-full object-cover" style={{ aspectRatio: 'auto' }} />
+      ) : (
+        <Mosaic urls={urls} shape={shape} className="absolute inset-0 size-full" />
+      )}
+      <div aria-hidden="true" className="absolute inset-0" style={{ background: wash }} />
+      <div aria-hidden="true" className="absolute inset-x-0 bottom-0 flex flex-col gap-[1.5cqw] px-[7cqw] pb-[6cqw] text-white">
+        <span className="text-[clamp(8px,4.2cqw,12px)] leading-none font-semibold tracking-[0.08em] uppercase opacity-80">Made for you</span>
+        <span className={cn('line-clamp-2 leading-[1.05] font-extrabold tracking-[-0.03em] break-words', coverTitleSize(title))}>{title}</span>
+      </div>
     </div>
   );
 }
@@ -240,16 +254,16 @@ export function MixCard({ mix, photo }: { mix: ForYouMix; photo?: string | null 
   const context = mixContext(mix);
   const playing = useIsPlayingNow(context);
   const n = mix.tracks.length;
-  const songs = `${n} ${n === 1 ? 'song' : 'songs'}`;
+  const meta = `${n} ${n === 1 ? 'song' : 'songs'} · ${mixShortBlurb(mix)}`;
   return (
     <div className="group/card relative w-full min-w-0">
       <PressableLink to={mixRoute(mix.id)} className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
         <div className={cn('relative w-full rounded-md', LIFT)}>
-          <MixCover title={title} tracks={mix.tracks} photo={photo} />
+          <MixCover title={title} tracks={mix.tracks} photo={photo} color={mixColor(mix)} />
         </div>
         <div className="flex w-full min-w-0 flex-col gap-0.5">
           <span title={title} className="truncate text-body font-semibold text-fg">{title}</span>
-          <span className="truncate text-caption text-fg-2">{mix.genre ? `For You · ${songs}` : `${songs} for you`}</span>
+          <span title={meta} className="truncate text-caption text-fg-2">{meta}</span>
         </div>
       </PressableLink>
       <div className={cn('pointer-events-none absolute inset-x-0 top-0 flex aspect-square items-end justify-end p-2.5', RISE)}>

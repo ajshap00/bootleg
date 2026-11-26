@@ -679,11 +679,16 @@ class ForYouArtist(Camel):
 
 
 class ForYouMix(Camel):
-    id: str  # "for-you" (the main mix), "new-for-you" or "genre:<slug>"
-    # for_you / genre: songs the user knows mixed with popular unplayed ones; new_for_you: unplayed only.
-    kind: Literal["for_you", "new_for_you", "genre"] = "genre"
-    genre: str | None = None  # the genre name as cached (lowercase), None for For You / New for You
+    # "for-you" (the main mix), "new-for-you", "on-repeat", "repeat-rewind", "release-radar" or "genre:<slug>"
+    id: str
+    # for_you / genre: songs the user knows mixed with popular unplayed ones; new_for_you: unplayed only
+    # (rebuilt weekly); on_repeat: most played lately; repeat_rewind: old favourites not played lately;
+    # release_radar: new songs from the user's artists (rebuilt weekly, Fridays).
+    kind: Literal["for_you", "new_for_you", "genre", "on_repeat", "repeat_rewind", "release_radar"] = "genre"
+    genre: str | None = None  # the genre name as cached (lowercase), None for every other kind
     tracks: list[Track]
+    # ISO time: the Monday (New for You) or Friday (Release Radar) its week began, else the last refresh.
+    updated_at: str | None = None
 
 
 class ForYouAlbum(Camel):

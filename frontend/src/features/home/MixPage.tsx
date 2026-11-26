@@ -21,7 +21,7 @@ import { TrackList, useTrackColumns } from '../tracks';
 import { useForYou } from './api';
 import type { ForYouMix } from './api';
 import { MixCover } from './HomeCards';
-import { mixArtistCandidates, mixBlurb, mixContext, mixesOf, mixTitle, pickMixPhotos } from './mixes';
+import { mixArtistCandidates, mixBlurb, mixColor, mixContext, mixesOf, mixTitle, mixUpdatedAt, pickMixPhotos, updatedLabel } from './mixes';
 
 /** /mix/:id — a For you mix, read from the (persisted) For you answer. */
 export function MixPage() {
@@ -64,6 +64,8 @@ function MixView({ mix, photo }: { mix: ForYouMix; photo: string | undefined }) 
   const columns = useTrackColumns(tracks.some((t) => !!t.album));
   const seconds = tracks.reduce((s, t) => s + (t.duration || 0), 0);
   const subtitle = [mixBlurb(mix), plural(tracks.length, 'song'), seconds > 0 ? formatTotalDuration(seconds) : null].filter(Boolean).join(' · ');
+  const updated = updatedLabel(mixUpdatedAt(mix));
+  const color = mixColor(mix);
 
   const playAll = () => playOrToggle(tracks.slice(), 0, context);
   const saveAsPlaylist = () => {
@@ -97,11 +99,12 @@ function MixView({ mix, photo }: { mix: ForYouMix; photo: string | undefined }) 
           className={COLLECTION_HEADER}
           style={{ background: `linear-gradient(to bottom, rgb(${tint ?? 'var(--accent-rgb)'} / 0.38), transparent)` }}
         >
-          <MixCover title={title} tracks={tracks} photo={photo} priority shape="lg" className={COLLECTION_COVER} />
+          <MixCover title={title} tracks={tracks} photo={photo} color={color} priority shape="lg" className={COLLECTION_COVER} />
           <div className="min-w-0 flex-1">
             <p className="text-caption font-semibold uppercase text-fg-2">Mix</p>
             <h1 className={cn(COLLECTION_TITLE, 'mt-1 font-extrabold text-balance text-fg')}>{title}</h1>
             <p className="mt-1 text-body text-fg-2">{subtitle}</p>
+            {updated && <p className="mt-0.5 text-caption text-fg-3">{updated}</p>}
             {actions}
           </div>
         </header>
@@ -110,10 +113,11 @@ function MixView({ mix, photo }: { mix: ForYouMix; photo: string | undefined }) 
           <CollapsingHeader
             title={title}
             onBack={() => void navigate(-1)}
-            artwork={<MixCover title={title} tracks={tracks} photo={photo} priority shape="lg" />}
+            artwork={<MixCover title={title} tracks={tracks} photo={photo} color={color} priority shape="lg" />}
           >
             <div className="flex flex-col items-center">
-              <p className="mb-2 text-caption text-fg-2">{subtitle}</p>
+              <p className={cn('text-caption text-fg-2', updated ? 'mb-0.5' : 'mb-2')}>{subtitle}</p>
+              {updated && <p className="mb-2 text-caption text-fg-3">{updated}</p>}
               {actions}
             </div>
           </CollapsingHeader>
