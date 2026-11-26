@@ -112,7 +112,8 @@ export function AppShell({ sidebarPlaylists, sidebarBadges, onCreatePlaylist, ri
   const offline = useIsOffline();
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore(panelVisible);
-  const pushed = desktop && !ROOTS.has(useLocation().pathname);
+  const { pathname } = useLocation();
+  const pushed = desktop && !ROOTS.has(pathname);
   useDocumentPinned();
   useNavTransitionAttr();
   useEffect(() => (desktop ? watchSizes() : undefined), [desktop]);
