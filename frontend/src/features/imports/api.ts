@@ -20,9 +20,14 @@ export function useCommitSpotify() {
 }
 
 export function useUndoSpotifyHistory() {
+  return useUndoHistory('/api/import/spotify-history');
+}
+
+/** DELETE one source's imported plays (`/api/import/<source>-history`). */
+export function useUndoHistory(path: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api.del<{ removed: number }>('/api/import/spotify-history'),
+    mutationFn: () => api.del<{ removed: number }>(path),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['stats'] });
       void qc.invalidateQueries({ queryKey: ['history'] });

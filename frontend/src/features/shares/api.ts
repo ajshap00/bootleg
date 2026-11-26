@@ -13,8 +13,10 @@ export interface SendShareInput {
 }
 
 export function useSendShare() {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: SendShareInput) => api.post<Share>('/api/shares', v),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.sharesSent }),
     onError: (e) => toast(e.message || 'Could not send'),
   });
 }
@@ -24,7 +26,9 @@ export function useMarkSeen() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.post<{ ok: boolean }>(`/api/shares/${id}/seen`),
-    onMutate: (id) => {
+    onMutate: async (id) => {
+      // A poll already in flight could land with seen: false and undo the flip (sticky badge).
+      await qc.cancelQueries({ queryKey: qk.shares, exact: true });
       qc.setQueryData<Share[]>(qk.shares, (old) => old?.map((s) => (s.id === id ? { ...s, seen: true } : s)));
     },
   });

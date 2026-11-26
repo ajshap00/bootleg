@@ -188,6 +188,7 @@ class ArtistPage(Camel):
     from_youtube: list[Track] = []
     unreleased: list[Track] = []  # always empty: see UnreleasedResults (GET /api/artist/{id}/unreleased)
     custom_albums: list[AlbumSummary] = []  # albums users named in track overrides (`custom:` ids)
+    related: list[ArtistSummary] = []  # YT Music's "Fans might also like"; empty for other sources
     # Served from the stored copy while a rebuild runs: the client asks again shortly. Never stored.
     stale: bool = False
 
@@ -501,6 +502,8 @@ class Share(Camel):
     message: str | None = None
     created_at: str
     seen: bool
+    # Recipient; filled on GET /api/shares/sent, null on inbox rows.
+    to: User | None = None
 
     model_config = ConfigDict(
         alias_generator=lambda n: "from" if n == "from_" else to_camel(n),

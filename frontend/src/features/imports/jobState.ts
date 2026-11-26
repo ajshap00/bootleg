@@ -1,13 +1,23 @@
 import type { SpotifyHistoryImport, YoutubeImport } from '../../api/types';
 
-export type JobKind = 'youtube' | 'spotify' | 'history';
+export type JobKind = 'youtube' | 'spotify' | 'history' | 'soundcloud' | 'ytPlaylists' | 'ytHistory' | 'apple' | 'appleHistory';
 
 export interface JobResults {
   youtube: YoutubeImport;
   /** The match preview itself lives in importStore. */
   spotify: null;
   history: SpotifyHistoryImport;
+  soundcloud: YoutubeImport;
+  /** One playlist per Takeout CSV. */
+  ytPlaylists: YoutubeImport[];
+  ytHistory: SpotifyHistoryImport;
+  /** Like spotify: the preview lives in importStore. */
+  apple: null;
+  appleHistory: SpotifyHistoryImport;
 }
+
+/** Jobs that upload history files and report a SpotifyHistoryImport. */
+export type HistoryJobKind = 'history' | 'ytHistory' | 'appleHistory';
 
 export type Job<R> =
   | { status: 'idle' }
@@ -19,7 +29,16 @@ export type Job<R> =
 
 export type Jobs = { [K in JobKind]: Job<JobResults[K]> };
 
-export const idleJobs: Jobs = { youtube: { status: 'idle' }, spotify: { status: 'idle' }, history: { status: 'idle' } };
+export const idleJobs: Jobs = {
+  youtube: { status: 'idle' },
+  spotify: { status: 'idle' },
+  history: { status: 'idle' },
+  soundcloud: { status: 'idle' },
+  ytPlaylists: { status: 'idle' },
+  ytHistory: { status: 'idle' },
+  apple: { status: 'idle' },
+  appleHistory: { status: 'idle' },
+};
 
 export type JobAction =
   | { type: 'start'; kind: JobKind; label: string; now: number }
@@ -29,6 +48,11 @@ export type JobAction =
   | { type: 'dismiss'; kind: JobKind }
   /** After loading persisted state: a job that was running can never finish. */
   | { type: 'interruptRunning' };
+
+/** Jobs loaded from storage: kinds missing from an older save start idle, running ones are interrupted. */
+export function restoreJobs(saved: Partial<Jobs>): Jobs {
+  return jobReduce({ ...idleJobs, ...saved }, { type: 'interruptRunning' });
+}
 
 function set<K extends JobKind>(s: Jobs, kind: K, job: Job<JobResults[K]>): Jobs {
   return { ...s, [kind]: job };

@@ -134,6 +134,8 @@ export interface ArtistPage {
   unreleased: Track[];
   /** albums users named in Edit Details and linked to this artist (`custom:` ids) */
   customAlbums?: AlbumSummary[];
+  /** "Fans might also like" (YT Music artists only; missing on older cached pages) */
+  related?: ArtistSummary[];
   /** served from the server's stored copy while it rebuilds the page: ask again shortly */
   stale?: boolean;
 }
@@ -400,6 +402,8 @@ export interface Share {
   message?: string | null;
   createdAt: string;
   seen: boolean;
+  /** Recipient: set on sent shares (`/api/shares/sent`), null on inbox rows. */
+  to?: User | null;
 }
 
 export interface ApiError {

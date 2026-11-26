@@ -17,6 +17,7 @@ import { PlayerSlot } from './PlayerSlot';
 import { RightPanel } from './RightPanel';
 import type { RightPanelProps } from './RightPanel';
 import { Sidebar } from './Sidebar';
+import type { SidebarProps } from './Sidebar';
 import { TabBar } from './TabBar';
 import { panelVisible, useUiStore } from './uiStore';
 import { useIsDesktop } from './useMediaQuery';
@@ -24,6 +25,8 @@ import { useIsDesktop } from './useMediaQuery';
 export interface AppShellProps {
   /** Desktop sidebar playlists list (rendered as given; no fetching here). */
   sidebarPlaylists?: ReactNode;
+  /** Desktop sidebar unread counts by nav item path (e.g. `{'/shares': 2}`); passed in, not fetched here. */
+  sidebarBadges?: SidebarProps['badges'];
   onCreatePlaylist?: () => void;
   rightPanelContent?: RightPanelProps['content'];
 }
@@ -86,7 +89,7 @@ function DesktopBack() {
  * The shell is a fixed full-viewport box; <main id="page-scroll"> is the only scroller
  * (see pageScroll.ts), so the fixed chrome is never moved by document scrolling.
  */
-export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent }: AppShellProps) {
+export function AppShell({ sidebarPlaylists, sidebarBadges, onCreatePlaylist, rightPanelContent }: AppShellProps) {
   const desktop = useIsDesktop();
   const offline = useIsOffline();
   const playerVisible = useUiStore((s) => s.playerVisible);
@@ -115,7 +118,7 @@ export function AppShell({ sidebarPlaylists, onCreatePlaylist, rightPanelContent
       {desktop && <AmbientWash />}
       <FpsHud />
       {desktop ? (
-        <Sidebar playlists={sidebarPlaylists} onCreatePlaylist={onCreatePlaylist} />
+        <Sidebar playlists={sidebarPlaylists} badges={sidebarBadges} onCreatePlaylist={onCreatePlaylist} />
       ) : (
         <div aria-hidden="true" data-vt="safe-top" className="glass fixed inset-x-0 top-0 z-nav h-[var(--safe-top)]" />
       )}

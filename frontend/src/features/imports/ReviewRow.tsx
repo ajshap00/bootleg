@@ -61,6 +61,8 @@ function ConfidenceMeter({ value }: { value: number }) {
 
 export interface ReviewRowProps {
   match: SpotifyMatch;
+  /** Where the original row came from: "Spotify" (default) or "Apple Music". */
+  sourceLabel?: string;
   decision: Decision;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -68,7 +70,7 @@ export interface ReviewRowProps {
   onPick: (t: Track) => void;
 }
 
-export function ReviewRow({ match, decision, expanded, onToggleExpand, onStatus, onPick }: ReviewRowProps) {
+export function ReviewRow({ match, sourceLabel = 'Spotify', decision, expanded, onToggleExpand, onStatus, onPick }: ReviewRowProps) {
   const track = effectiveTrack(match, decision);
   const flagged = (match.needsReview || !match.match) && decision.status === 'pending';
   const options = [match.match, ...match.alternatives].filter(
@@ -92,7 +94,7 @@ export function ReviewRow({ match, decision, expanded, onToggleExpand, onStatus,
             </span>
           )}
           <span className="truncate">
-            Spotify: <span className="text-fg-2">{match.query.title}</span> · {match.query.artist}
+            {sourceLabel}: <span className="text-fg-2">{match.query.title}</span> · {match.query.artist}
           </span>
         </p>
         <div className="flex items-center gap-1">

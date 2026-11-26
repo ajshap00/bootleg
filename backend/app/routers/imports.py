@@ -1,4 +1,5 @@
-"""Playlist imports: YouTube / YT Music URLs and Spotify (Exportify) CSV."""
+"""Playlist and history imports: YouTube / YT Music URLs, SoundCloud sets, Spotify (Exportify) CSV,
+Google Takeout (YouTube playlists, watch history), Apple Music (playlist exports, play activity)."""
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +17,7 @@ from pydantic import Field
 from sqlmodel import Session
 
 from .. import catalog_merge as cm
+from .. import external_imports as xi
 from .. import itunes
 from .. import schemas as s
 from .. import soundcloud_service as sc
@@ -236,6 +238,47 @@ async def resolve_item(item: yt.ImportItem) -> tuple[str, s.Track | None]:
     return "missing", None
 
 
+async def _resolve_items(
+    items: list[yt.ImportItem | str], gate: asyncio.Semaphore,
+) -> tuple[list[s.Track], s.YoutubeImportReport]:
+    """Tracks to import and the report for YouTube playlist entries. A bare string is a video id
+    whose lookup is still to do (Takeout playlists); one that cannot be found is reported by id."""
+
+    async def one(item: yt.ImportItem | str) -> tuple[yt.ImportItem | str, str, s.Track | None]:
+        if isinstance(item, str):
+            async with gate:
+                try:
+                    found = await yt.video_item(item)
+                except Exception as exc:  # noqa: BLE001 - a failed lookup reports the video missing
+                    log.info("takeout lookup failed for %s: %s", item, exc)
+                    found = None
+            if found is None:
+                return item, "missing", None
+            item = found
+        if item.official_song:
+            return item, "kept", item.track
+        async with gate:
+            outcome, track = await resolve_item(item)
+        return item, outcome, track
+
+    outcomes = await asyncio.gather(*(one(i) for i in items))
+    report = s.YoutubeImportReport()
+    tracks: list[s.Track] = []
+    for item, outcome, track in outcomes:
+        setattr(report, outcome, getattr(report, outcome) + 1)
+        if track:
+            tracks.append(track)
+        if isinstance(item, str):
+            report.missing_titles.append(item)
+        elif outcome == "upgraded" and track:
+            report.upgrades.append(s.ImportChange(original_title=item.title, original=item.track, replacement=track))
+        elif outcome == "replaced" and track:
+            report.replacements.append(s.ImportChange(original_title=item.title, replacement=track))
+        elif outcome == "missing":
+            report.missing_titles.append(f"{item.artist} - {item.title}" if item.artist and not item.loose_artist else item.title)
+    return tracks, report
+
+
 @router.post("/youtube", response_model=s.YoutubeImport)
 async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -> s.YoutubeImport:
     user_id = user.id
@@ -245,30 +288,83 @@ async def import_youtube(body: UrlBody, user: CurrentUser, session: DbSession) -
     title, items = await yt.playlist_items(pid)
     if not items:
         raise ApiError(404, "playlist is empty or private")
-    gate = asyncio.Semaphore(CONCURRENCY)
-
-    async def one(item: yt.ImportItem) -> tuple[str, s.Track | None]:
-        if item.official_song:
-            return "kept", item.track
-        async with gate:
-            return await resolve_item(item)
-
-    outcomes = await asyncio.gather(*(one(i) for i in items))
-    report = s.YoutubeImportReport()
-    tracks: list[s.Track] = []
-    for item, (outcome, track) in zip(items, outcomes):
-        setattr(report, outcome, getattr(report, outcome) + 1)
-        if track:
-            tracks.append(track)
-        if outcome == "upgraded" and track:
-            report.upgrades.append(s.ImportChange(original_title=item.title, original=item.track, replacement=track))
-        elif outcome == "replaced" and track:
-            report.replacements.append(s.ImportChange(original_title=item.title, replacement=track))
-        elif outcome == "missing":
-            report.missing_titles.append(f"{item.artist} - {item.title}" if item.artist and not item.loose_artist else item.title)
+    tracks, report = await _resolve_items(list(items), asyncio.Semaphore(CONCURRENCY))
     if not tracks:
         raise ApiError(404, "none of the playlist's videos are available")
     playlist = await run_db(_create, session, user_id, title, tracks)
+    return s.YoutubeImport(**playlist.model_dump(), report=report)
+
+
+MAX_TAKEOUT_FILES = 50
+
+
+@router.post("/youtube-playlists", response_model=list[s.YoutubeImport])
+async def import_youtube_takeout(
+    user: CurrentUser, session: DbSession, files: list[UploadFile] = File(...),
+) -> list[s.YoutubeImport]:
+    """Google Takeout playlist CSVs: one playlist per file that lists videos, named after the file.
+    Files without a "Video ID" column (the playlists index) and files with no available video are
+    left out; an error is raised only when no playlist could be made."""
+    user_id = user.id
+    if len(files) > MAX_TAKEOUT_FILES:
+        raise ApiError(400, f"too many files (max {MAX_TAKEOUT_FILES})")
+    parsed: list[tuple[str, list[str]]] = []
+    for f in files:
+        raw = await f.read(MAX_CSV + 1)
+        if len(raw) > MAX_CSV:
+            raise ApiError(413, f"{f.filename or 'a file'} is too large: each CSV must be 5 MB or smaller")
+        ids = xi.parse_takeout_playlist(raw)
+        if not ids:
+            continue
+        if len(ids) > MAX_ROWS:
+            raise ApiError(400, f"{f.filename or 'a file'} has too many videos (max {MAX_ROWS})")
+        parsed.append((xi.takeout_playlist_name(f.filename), ids))
+    if not parsed:
+        raise ApiError(400, "no videos found: upload the playlist .csv files from Takeout's "
+                            "'YouTube and YouTube Music/playlists' folder")
+    gate = asyncio.Semaphore(CONCURRENCY)
+    results = await asyncio.gather(*(_resolve_items(list(ids), gate) for _, ids in parsed))
+    out: list[s.YoutubeImport] = []
+    for (name, _), (tracks, report) in zip(parsed, results):
+        if tracks:
+            playlist = await run_db(_create, session, user_id, name, tracks)
+            out.append(s.YoutubeImport(**playlist.model_dump(), report=report))
+    if not out:
+        raise ApiError(404, "none of the playlists' videos are available")
+    return out
+
+
+# ---------------------------------------------------------------- SoundCloud
+
+
+def soundcloud_set_url(url: str) -> str | None:
+    """The canonical set URL of a soundcloud.com playlist / album link, else None."""
+    url = url.strip()
+    parsed = urlparse(url if re.match(r"^https?://", url, re.IGNORECASE) else f"https://{url}")
+    host = (parsed.hostname or "").lower()
+    if host not in ("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com") or "/sets/" not in parsed.path:
+        return None
+    return f"https://soundcloud.com{parsed.path.rstrip('/')}"
+
+
+@router.post("/soundcloud", response_model=s.YoutubeImport)
+async def import_soundcloud(body: UrlBody, user: CurrentUser, session: DbSession) -> s.YoutubeImport:
+    """A SoundCloud set (playlist or album) URL into a playlist of its SoundCloud tracks. Tracks that
+    cannot play here (preview-only, blocked) are reported missing; nothing is searched."""
+    user_id = user.id
+    url = soundcloud_set_url(body.url)
+    if not url:
+        raise ApiError(400, "that does not look like a SoundCloud playlist link (soundcloud.com/<user>/sets/<name>)")
+    try:
+        title, tracks, missing = await sc.resolve_set(url)
+    except sc.SoundCloudError as exc:
+        if "not found" in str(exc) or "not a SoundCloud playlist" in str(exc):
+            raise ApiError(404, "SoundCloud playlist not found, or it is private") from exc
+        raise ApiError(502, "SoundCloud is unavailable, try again later") from exc
+    if not tracks:
+        raise ApiError(404, "none of the playlist's tracks can be played here")
+    report = s.YoutubeImportReport(kept=len(tracks), missing=len(missing), missing_titles=missing)
+    playlist = await run_db(_create, session, user_id, title or "SoundCloud playlist", tracks)
     return s.YoutubeImport(**playlist.model_dump(), report=report)
 
 
@@ -301,6 +397,35 @@ async def import_spotify(user: CurrentUser, file: UploadFile = File(...)) -> s.S
     return s.SpotifyImportPreview(name=name, matches=list(matches))
 
 
+@router.post("/apple", response_model=s.SpotifyImportPreview)
+async def import_apple(user: CurrentUser, file: UploadFile = File(...)) -> s.SpotifyImportPreview:
+    """A Music app playlist export (.txt or .xml): the same match preview as `/spotify`; commit the
+    reviewed tracks with `/spotify/commit`."""
+    raw = await file.read(MAX_CSV + 1)
+    if len(raw) > MAX_CSV:
+        raise ApiError(413, "file must be 5 MB or smaller")
+    listed, rows = xi.parse_apple_playlist(raw)
+    if not rows:
+        raise ApiError(400, "no songs found: export the playlist from the Music app "
+                            "(File > Library > Export Playlist) as a text or XML file")
+    if len(rows) > MAX_ROWS:
+        raise ApiError(400, f"too many rows (max {MAX_ROWS})")
+    gate = asyncio.Semaphore(CONCURRENCY)
+
+    async def match(i: int, row: sm.CsvRow) -> s.SpotifyMatch:
+        query = s.SpotifyQuery(title=row.title, artist=row.artist, album=row.album, duration=row.duration)
+        async with gate:
+            found = await match_row(row)
+        return s.SpotifyMatch(
+            row=i, query=query, match=found.match, alternatives=found.alternatives,
+            confidence=found.confidence, needs_review=found.match is None or found.confidence < sm.REVIEW_THRESHOLD,
+        )
+
+    matches = await asyncio.gather(*(match(i, r) for i, r in enumerate(rows)))
+    name = listed or PurePath(file.filename or "Apple Music import").stem or "Apple Music import"
+    return s.SpotifyImportPreview(name=name[:200], matches=list(matches))
+
+
 @router.post("/spotify/commit", response_model=s.Playlist)
 def commit_spotify(body: CommitBody, user: CurrentUser, session: DbSession) -> s.Playlist:
     return _create(session, user.id, body.name, body.tracks)
@@ -324,6 +449,42 @@ async def import_spotify_history(user: CurrentUser, files: list[UploadFile] = Fi
 @router.delete("/spotify-history")
 async def undo_spotify_history(user: CurrentUser) -> dict[str, int]:
     return {"removed": await run_db(sh.undo, user.id)}
+
+
+# ---------------------------------------------------------------- YouTube / Apple Music listening history
+
+
+def _uploads(files: list[UploadFile]) -> list[tuple[str, object]]:
+    if sum(f.size or 0 for f in files) > sh.MAX_UPLOAD:
+        raise ApiError(413, f"upload must be {sh.MAX_UPLOAD // (1024 * 1024)} MB or smaller")
+    return [(f.filename or "upload", f.file) for f in files]
+
+
+@router.post("/youtube-history", response_model=s.SpotifyHistoryImport)
+async def import_youtube_history(user: CurrentUser, files: list[UploadFile] = File(...)) -> s.SpotifyHistoryImport:
+    """Google Takeout `watch-history.json` (or the Takeout zip): YouTube Music plays into play history.
+    Plays keep their video id; nothing is searched."""
+    return await run_db(xi.import_watch_history, user.id, _uploads(files))
+
+
+@router.delete("/youtube-history")
+async def undo_youtube_history(user: CurrentUser) -> dict[str, int]:
+    return {"removed": await run_db(sh.undo, user.id, (xi.YOUTUBE_MARKER,))}
+
+
+@router.post("/apple-history", response_model=s.SpotifyHistoryImport)
+async def import_apple_history(user: CurrentUser, files: list[UploadFile] = File(...)) -> s.SpotifyHistoryImport:
+    """Apple privacy export `Apple Music Play Activity.csv` (or the zip holding it) into play history."""
+    report = await run_db(xi.import_apple_history, user.id, _uploads(files))
+    if report.plays_imported:
+        sh.schedule_credits()
+        spotify_enrich.schedule_enrich()
+    return report
+
+
+@router.delete("/apple-history")
+async def undo_apple_history(user: CurrentUser) -> dict[str, int]:
+    return {"removed": await run_db(sh.undo, user.id, (xi.APPLE_MARKER,))}
 
 
 RESOLVE_PREFIXES = ("spotify:", "itunes:")

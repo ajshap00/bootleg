@@ -1,0 +1,8 @@
+Album Name,Container Album Name,Container Artist Name,Song Name,Event Start Timestamp,Event End Timestamp,Event Type,End Reason Type,Media Type,Play Duration Milliseconds,Media Duration In Milliseconds
+OK Computer,OK Computer,Radiohead,Paranoid Android,2023-02-01T08:00:00.000Z,2023-02-01T08:06:23.000Z,PLAY_END,NATURAL_END_OF_TRACK,AUDIO,383000,383000
+OK Computer,OK Computer,Radiohead,Paranoid Android,2023-02-01T08:00:00.000Z,,PLAY_START,,AUDIO,,383000
+OK Computer,OK Computer,Radiohead,Karma Police,2023-02-01T08:07:00.000Z,2023-02-01T08:07:05.000Z,PLAY_END,TRACK_SKIPPED_FORWARDS,AUDIO,5000,264000
+OK Computer,OK Computer,Radiohead,Lucky,2023-02-01T08:08:00.000Z,2023-02-01T08:08:20.000Z,PLAY_END,PLAYBACK_MANUALLY_PAUSED,AUDIO,20000,259000
+,,Radiohead,No Surprises,2023-02-01T08:10:00.000Z,,PLAY_END,NATURAL_END_OF_TRACK,VIDEO,229000,229000
+,,,,2023-02-01T08:12:00.000Z,,PLAY_END,,AUDIO,100000,
+OK Computer,OK Computer,Radiohead,Paranoid Android,2023-02-01T08:00:00.000Z,2023-02-01T08:06:23.000Z,PLAY_END,NATURAL_END_OF_TRACK,AUDIO,383000,383000

@@ -746,6 +746,13 @@ Per user, never part of the shared `/api/search` cache. All three endpoints requ
 | POST | /api/import/spotify/commit | `{name, tracks: Track[]}` | `Playlist` |
 | POST | /api/import/spotify-history | multipart `files` (one or more history JSON files, or the export `.zip`) | `SpotifyHistoryImport` |
 | DELETE | /api/import/spotify-history | – | `{removed: number}` (deletes this user's imported plays only) |
+| POST | /api/import/soundcloud | `{url}` (SoundCloud set URL: `soundcloud.com/<user>/sets/<name>`) | `YoutubeImport` |
+| POST | /api/import/youtube-playlists | multipart `files` (Google Takeout playlist CSVs, ≤ 50) | `YoutubeImport[]` (one per file with videos) |
+| POST | /api/import/youtube-history | multipart `files` (Takeout `watch-history.json`, or the Takeout `.zip`) | `SpotifyHistoryImport` |
+| DELETE | /api/import/youtube-history | – | `{removed: number}` (YouTube Music imported plays only) |
+| POST | /api/import/apple | multipart `file` (Music app playlist export, `.txt` or `.xml`) | `SpotifyImportPreview` (commit with `/api/import/spotify/commit`) |
+| POST | /api/import/apple-history | multipart `files` (`Apple Music Play Activity.csv`, or the Apple data `.zip`) | `SpotifyHistoryImport` |
+| DELETE | /api/import/apple-history | – | `{removed: number}` (Apple Music imported plays only) |
 | GET | /api/resolve/{id} | – | `Track` (playable) or 404 `no playable match found` / `unknown track` (`spotify:` and `itunes:` ids, see "Official catalog") |
 | GET | /api/spotify-track/{id}/resolve | – | same as `/api/resolve/{id}` for `spotify:` ids |
 
@@ -837,12 +844,61 @@ YouTube imports fetch the whole playlist (no length cap) and keep its order:
 replacements: ImportChange[], missingTitles: string[]}`, where
 `ImportChange = {originalTitle, original: Track | null, replacement: Track}`.
 
+#### Other services (`backend/app/external_imports.py`, `routers/imports.py`)
+- **SoundCloud set** (`/soundcloud`): the URL is resolved with api-v2 `/resolve` (`sc.resolve_set`);
+  the set's tracks are hydrated and kept in order as `sc:` tracks (album = set title for album/EP/single
+  sets). Nothing is searched: every playable track is `kept`, the rest (preview-only, blocked) are
+  `missing` with their titles. Not a set → 400 before any request; unknown/private set → 404;
+  SoundCloud failure → 502. Profile likes are not supported.
+- **Takeout playlists** (`/youtube-playlists`): each CSV's rows start after the header row containing
+  `Video ID` (older exports put a playlist metadata block above it); ids must be 11-character video
+  ids. A file without that column (the `playlists.csv` index) or without valid ids is skipped. Each
+  id is looked up (`yt.video_item`: YT Music watch entry, else yt-dlp video info), then runs the same
+  `resolve_item` rules as the YouTube URL import (4 at once across all files); an id that cannot be
+  found is `missing` with the id as its title. Playlist name = file name without `.csv` and a
+  trailing `-videos`. ≤ 5 MB and ≤ 1000 videos per file; files with no available video make no
+  playlist; no playlist at all → 404 (400 when no file listed videos).
+- **YouTube Music history** (`/youtube-history`): `watch-history.json` (JSON format; an HTML export →
+  400), uploaded alone or inside the Takeout zip (also a zip inside the zip). Only entries with
+  `header: "YouTube Music"`, a `titleUrl` with `v=<id>`, a channel in `subtitles[0].name` and no
+  `details` (ads) count; the rest are `skippedOther`. Title = `title` without "Watched ", split with
+  `clean_title` against the channel (" - Topic" / VEVO removed). Plays keep the video id as track id
+  (a new Track row is `source: "youtube"`, duration 0, YouTube thumbnail; an existing row is kept, and
+  the first live play's client copy replaces the stub). `seconds` is NULL (counts as a stream at the
+  track's length), `played_at` = `time` (start of the watch), history `source = "youtube_import"`.
+  No credits or enrich jobs.
+- **Apple Music playlist** (`/apple`): a Music app export. Text: tab-separated, UTF-16 (BOM, or NUL
+  bytes) or UTF-8, header row with `Name`, `Artist` (else `Album Artist`), `Album`, `Time` (seconds
+  or m:ss). XML: a plist; the first playlist with items gives the order and the preview `name`
+  (else the file name). Rows are matched like Exportify rows (`match_row`, review below 0.7), ≤ 5 MB,
+  ≤ 1000 rows; the client commits the reviewed tracks with `/spotify/commit`.
+- **Apple Music history** (`/apple-history`): `Apple Music Play Activity.csv` (headers matched
+  case-insensitively), uploaded alone or in the Apple zip (two levels of nested zips are searched).
+  A row counts when `Event Type` (if present) is `PLAY_END`, `Media Type` is not `VIDEO`, it has
+  `Song Name` and `Artist Name` (else `Container Artist Name`), a timestamp (`Event Start Timestamp`,
+  else `Event End Timestamp`) and `Play Duration Milliseconds` ≥ 30000; shorter plays are
+  `playsSkippedShort` except early skips (< 10 s with `End Reason Type` TRACK_SKIPPED_* or
+  MANUALLY_SELECTED_PLAYBACK_OF_A_DIFF_ITEM), which are kept as skips like Spotify history. Album =
+  `Album Name` else `Container Album Name`. Songs get the Account-data hash ids (`spotify:h:<hash of
+  artist|title>`, `source: "spotify"` Track), so they resolve on play, get artist credits and
+  Spotify-catalog enrich, and merge with the same song from Spotify Account data. History
+  `source = "apple_import"`.
+- Both history imports use `spotify_history.store` (same limits, dedupe on `(user, track,
+  played_at)`, one import at a time → 409) and report `SpotifyHistoryImport`; their DELETE removes only
+  that source's rows. Spotify Extended history never drops Apple or YouTube plays in its span (only
+  Account-data plays).
+
 ### Sharing
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | /api/shares | `{toUserId, kind: "track" \| "playlist", track?: Track, playlistId?: number, message?}` | `Share` |
 | GET | /api/shares | – | `Share[]` (inbox, newest first) |
+| GET | /api/shares/sent | – | `Share[]` (shares you sent, newest first; each has `to: User` and `seen`) |
 | POST | /api/shares/{id}/seen | – | `{ok}` |
+
+`Share.to` (the recipient) is filled only on `/api/shares/sent`; inbox rows return `to: null`.
+The web client polls the inbox (`GET /api/shares`) about every 60 s while open and on window focus
+to notify about new shares; there is no push channel.
 
 A shared playlist is copied into the recipient's playlists when they open it via
 `POST /api/shares/{id}/accept` → `Playlist`.

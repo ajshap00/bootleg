@@ -1,0 +1,15 @@
+[
+  {"header": "YouTube Music", "title": "Watched Creep", "titleUrl": "https://music.youtube.com/watch?v=creep000001",
+   "subtitles": [{"name": "Radiohead - Topic", "url": "https://www.youtube.com/channel/UCx"}],
+   "time": "2024-05-01T10:00:00.123Z", "products": ["YouTube"], "activityControls": ["YouTube watch history"]},
+  {"header": "YouTube Music", "title": "Watched Talking Heads - Psycho Killer (Official Video)",
+   "titleUrl": "https://music.youtube.com/watch?v=video000001",
+   "subtitles": [{"name": "TalkingHeadsVEVO"}], "time": "2024-05-01T10:05:00Z"},
+  {"header": "YouTube Music", "title": "Watched Creep", "titleUrl": "https://music.youtube.com/watch?v=creep000001",
+   "subtitles": [{"name": "Radiohead - Topic"}], "time": "2024-05-02T09:00:00Z"},
+  {"header": "YouTube", "title": "Watched How to cook rice", "titleUrl": "https://www.youtube.com/watch?v=rice0000001",
+   "subtitles": [{"name": "Cooking"}], "time": "2024-05-01T11:00:00Z"},
+  {"header": "YouTube Music", "title": "Watched a video that has been removed", "time": "2024-05-01T12:00:00Z"},
+  {"header": "YouTube Music", "title": "Watched Some Ad", "titleUrl": "https://www.youtube.com/watch?v=adad0000001",
+   "subtitles": [{"name": "Brand"}], "details": [{"name": "From Google Ads"}], "time": "2024-05-01T12:30:00Z"}
+]

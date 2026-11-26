@@ -357,6 +357,26 @@ async def set_tracks(set_id: str) -> tuple[dict[str, Any], list[s.Track]]:
     return raw, await tracks_from(full, album=title)
 
 
+async def resolve_set(url: str) -> tuple[str, list[s.Track], list[str]]:
+    """A set (playlist or album) page URL: (title, its playable tracks in order, titles of the rest).
+    Raises SoundCloudError when the URL is not a set."""
+    raw = await _api("/resolve", url=url)
+    if not isinstance(raw, dict) or raw.get("kind") != "playlist":
+        raise SoundCloudError("not a SoundCloud playlist")
+    listed = [t for t in raw.get("tracks") or [] if isinstance(t, dict) and t.get("id")]
+    title = (raw.get("title") or "").strip()
+    album = title if str(raw.get("set_type") or "") in _SET_KIND else None
+    full = await hydrate(listed)
+    tracks = await tracks_from(full, album=album)
+    got = {t.video_id for t in tracks}
+    by_id = {t["id"]: t for t in full}
+    missing = [
+        (by_id.get(t["id"]) or t).get("title") or f"SoundCloud track {t['id']}"
+        for t in listed if f"sc:{t['id']}" not in got
+    ]
+    return title, tracks, missing
+
+
 _SET_KIND = {"album": "album", "ep": "ep", "single": "single"}
 
 

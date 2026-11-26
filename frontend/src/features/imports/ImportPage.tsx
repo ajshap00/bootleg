@@ -2,9 +2,12 @@ import { PageHeader } from '../../ui/PageHeader';
 import { toast } from '../../ui/toast';
 import { useImportStore } from './importStore';
 import { ReviewScreen } from './ReviewScreen';
+import { AppleMusicCard } from './AppleMusicCard';
+import { SoundcloudImportCard } from './SoundcloudImportCard';
 import { SpotifyHistoryCard } from './SpotifyHistoryCard';
 import { SpotifyImportCard } from './SpotifyImportCard';
 import { YoutubeImportCard } from './YoutubeImportCard';
+import { YoutubeTakeoutCard } from './YoutubeTakeoutCard';
 import { useDocumentTitle } from '../../ui/useDocumentTitle';
 
 /** /import */
@@ -14,8 +17,8 @@ export function ImportPage() {
 
   if (preview) {
     const onBack = () => {
-      const { decisions, name, clear, restore } = useImportStore.getState();
-      const snapshot = { preview, decisions, name };
+      const { decisions, name, source, clear, restore } = useImportStore.getState();
+      const snapshot = { preview, decisions, name, source };
       clear();
       if (Object.keys(decisions).length > 0) {
         toast('Review discarded', { action: { label: 'Undo', onClick: () => restore(snapshot) } });
@@ -33,6 +36,9 @@ export function ImportPage() {
         <YoutubeImportCard />
         <SpotifyImportCard />
         <SpotifyHistoryCard />
+        <SoundcloudImportCard />
+        <YoutubeTakeoutCard />
+        <AppleMusicCard />
       </div>
     </div>
   );

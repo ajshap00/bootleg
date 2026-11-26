@@ -146,11 +146,11 @@ def test_failed_extended_import_keeps_the_short_plays(login, client, monkeypatch
     real_count = sh._count
     calls = []
 
-    def failing_count(session, user_id, stream):
+    def failing_count(session, user_id, stream, *markers):
         calls.append(1)
         if len(calls) == 3:  # after the delete and inserts (two counts before them), before the commit
             raise RuntimeError("disk full")
-        return real_count(session, user_id, stream)
+        return real_count(session, user_id, stream, *markers)
 
     monkeypatch.setattr(sh, "_count", failing_count)
     ext = dataclasses.replace(short, track_id="spotify:track:1234567890abcdefABCDEF", marker=sh.EXTENDED,

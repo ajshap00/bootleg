@@ -972,8 +972,24 @@ async def artist_with_status(
         top_songs=top_songs,
         albums=albums,
         singles=singles,
+        related=related_artists(raw),
     )
     return page, albums_failed or singles_failed, songs_failed
+
+
+def related_artists(raw: dict[str, Any], limit: int = 20) -> list[s.ArtistSummary]:
+    """The artist page's "Fans might also like" shelf (`get_artist`'s `related` block)."""
+    items = ((raw.get("related") or {}).get("results")) or []
+    out: list[s.ArtistSummary] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        summary = _artist_summary(item)
+        if summary and summary.browse_id not in seen and summary.browse_id != raw.get("channelId"):
+            seen.add(summary.browse_id)
+            out.append(summary)
+    return out[:limit]
 
 
 async def artist_from_youtube(browse_id: str, name: str, top_ids: set[str]) -> tuple[list[s.Track], bool]:
@@ -1540,6 +1556,30 @@ async def playlist_items(playlist_id: str) -> tuple[str, list[ImportItem]]:
     thumbs = raw.get("thumbnails")
     items = [_import_item(i, thumbs) for i in raw.get("tracks") or [] if i.get("videoId") or i.get("title")]
     return raw.get("title") or "", items
+
+
+async def video_item(video_id: str) -> ImportItem | None:
+    """One video as a playlist import entry (Google Takeout playlists list only video ids).
+    None when the video is gone or cannot be looked up."""
+    try:
+        raw = await _call("Track lookup failed", _watch_blocking, video_id, 1)
+    except ExtractionError:
+        raw = {}
+    first = (raw.get("tracks") or [None])[0]
+    if first and first.get("videoId") == video_id:
+        return _import_item(first, None)
+    try:
+        info = await video_info(video_id)
+    except ExtractionError:
+        return None
+    title, artist = clean_title(info.title, info.channel)
+    loose = attribution.norm(artist) == attribution.norm(clean_channel(info.channel))
+    track = s.Track(
+        id=video_id, video_id=video_id, source="youtube", title=title, original_title=info.title,
+        artist=artist or info.channel, duration=info.duration, artwork_url=s.proxy_url(info.thumbnail),
+        labels=detect_labels(info.title, info.channel, info.description, info.duration, False),
+    )
+    return ImportItem(track, title, artist or info.channel, info.duration or None, False, loose)
 
 
 # ---------------------------------------------------------------- unofficial releases

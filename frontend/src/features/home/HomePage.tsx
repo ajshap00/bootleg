@@ -79,9 +79,9 @@ function isRecentShare(s: Share): boolean {
 }
 
 /** Shared playlists only: home shows no single songs, so shared songs stay in the inbox. */
-function SharedPlaylists({ shown }: { shown: Share[] }) {
+function SharedPlaylists({ shown, unseen }: { shown: Share[]; unseen: number }) {
   return (
-    <Shelf title="Shared with you" gutter={GUTTER} seeAll={<SeeAll to="/shares">Open inbox</SeeAll>}>
+    <Shelf title="Shared with you" badge={unseen} gutter={GUTTER} seeAll={<SeeAll to="/shares">Open inbox</SeeAll>}>
       {shown.map((s) => (
         <PressableLink key={s.id} to="/shares" className="flex w-full min-w-0 flex-col gap-3 rounded-md text-left">
           <PlaylistArt playlist={s.playlist!} className="w-full" />
@@ -406,7 +406,7 @@ export function HomePage() {
                 ))}
               </Shelf>,
             )}
-          {shared.length > 0 && section(<SharedPlaylists shown={shared} />)}
+          {shared.length > 0 && section(<SharedPlaylists shown={shared} unseen={(shares ?? []).filter((s) => !s.seen).length} />)}
         </>
       )}
     </div>

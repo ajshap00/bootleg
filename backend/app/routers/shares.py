@@ -26,8 +26,9 @@ class ShareBody(s.Camel):
     message: str | None = Field(default=None, max_length=1000)
 
 
-def _out(session: Session, row: ShareRow) -> s.Share:
+def _out(session: Session, row: ShareRow, *, with_recipient: bool = False) -> s.Share:
     sender = session.get(User, row.from_user_id)
+    recipient = session.get(User, row.to_user_id) if with_recipient else None
     track = None
     if row.track_id:
         track = load_tracks(session, [row.track_id]).get(row.track_id)
@@ -44,6 +45,7 @@ def _out(session: Session, row: ShareRow) -> s.Share:
         message=row.message,
         created_at=iso(row.created_at),
         seen=row.seen,
+        to=to_user(recipient) if recipient else None,
     )
 
 
@@ -84,6 +86,15 @@ def inbox(user: CurrentUser, session: DbSession) -> list[s.Share]:
         select(ShareRow).where(ShareRow.to_user_id == user.id).order_by(ShareRow.created_at.desc(), ShareRow.id.desc())  # type: ignore[attr-defined]
     ).all()
     return [_out(session, r) for r in rows]
+
+
+@router.get("/sent", response_model=list[s.Share], response_model_by_alias=True)
+def sent(user: CurrentUser, session: DbSession) -> list[s.Share]:
+    """Shares this user sent, newest first, with the recipient and whether they have seen it."""
+    rows = session.exec(
+        select(ShareRow).where(ShareRow.from_user_id == user.id).order_by(ShareRow.created_at.desc(), ShareRow.id.desc())  # type: ignore[attr-defined]
+    ).all()
+    return [_out(session, r, with_recipient=True) for r in rows]
 
 
 @router.post("/{share_id}/seen")

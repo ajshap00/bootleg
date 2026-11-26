@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { cn } from '../../ui/cn';
-import { runSpotifyImport, useJobs } from './jobs';
+import { otherMatchRunning, runSpotifyImport, useJobs } from './jobs';
 import { ProgressBar } from './ProgressBar';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -17,6 +17,7 @@ export function SpotifyImportCard() {
 
   const take = async (file: File | undefined) => {
     if (!file || running) return;
+    if (otherMatchRunning('spotify')) return setProblem('Wait for the Apple Music playlist to finish matching.');
     if (!/\.csv$/i.test(file.name) && file.type !== 'text/csv') return setProblem('Choose a .csv file exported from Exportify.');
     if (file.size > MAX_BYTES) return setProblem('That file is too large (5 MB max).');
     const lines = (await file.text()).split(/\r?\n/).filter((l) => l.trim()).length;

@@ -21,6 +21,8 @@ function Chevron({ dir }: { dir: 'left' | 'right' }) {
 
 export interface ShelfProps {
   title: string;
+  /** Unread count shown as an accent pill after the title (hidden at 0). */
+  badge?: number;
   /** Optional "See all" slot, e.g. a link. */
   seeAll?: ReactNode;
   children: ReactNode;
@@ -34,7 +36,7 @@ export interface ShelfProps {
 }
 
 /** Titled horizontal scroller: snap, momentum, hover arrows on desktop. */
-export function Shelf({ title, seeAll, children, className, gutter = 'px-4', expanded = false, itemWidth = ITEM_WIDTH }: ShelfProps) {
+export function Shelf({ title, badge = 0, seeAll, children, className, gutter = 'px-4', expanded = false, itemWidth = ITEM_WIDTH }: ShelfProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const reduce = useIsReducedMotion();
@@ -80,7 +82,16 @@ export function Shelf({ title, seeAll, children, className, gutter = 'px-4', exp
   return (
     <section className={cn('group/shelf flex flex-col gap-3', className)}>
       <div className={cn('flex min-h-11 items-center justify-between gap-3', gutter)}>
-        <h2 className="truncate text-heading font-bold text-fg">{title}</h2>
+        <h2 className="flex min-w-0 items-center gap-2 text-heading font-bold text-fg">
+          <span className="truncate">{title}</span>
+          {badge > 0 && (
+            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-micro font-bold text-on-accent tabular">
+              <span className="sr-only">, </span>
+              {badge}
+              <span className="sr-only"> new</span>
+            </span>
+          )}
+        </h2>
         {seeAll && <div className="flex shrink-0 items-center gap-2 text-caption font-semibold text-fg-2">{seeAll}</div>}
       </div>
       {expanded ? (

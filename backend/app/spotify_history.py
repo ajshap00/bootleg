@@ -71,15 +71,17 @@ class Play:
     title: str
     artist: str
     album: str | None
-    seconds: float
+    seconds: float | None  # None: unknown (YouTube watch history), counts as a stream
     marker: str
     end_reason: EndReason | None = None
+    source: str = "spotify"  # the Track source of a new track row
+    artwork_url: str | None = None  # a new track row's artwork (YouTube thumbnails)
 
     @property
     def stream(self) -> bool:
         """Spotify's own rule, 30 s. Imports never use the half-of-a-short-track rule: a song only
         ever skipped has its length estimated from those skips, which would make every skip a stream."""
-        return self.seconds * 1000 >= MIN_MS
+        return self.seconds is None or self.seconds * 1000 >= MIN_MS
 
 
 @dataclass
@@ -107,8 +109,50 @@ def _read_capped(f: IO[bytes], budget: list[int], name: str) -> bytes:
     return data
 
 
-def history_blobs(files: Iterable[tuple[str, IO[bytes]]]) -> Iterator[tuple[str, bytes]]:
-    """(name, JSON bytes) for each uploaded JSON file and each history JSON inside an uploaded zip.
+def _zip_blobs(name: str, f: IO[bytes], budget: list[int], wanted: re.Pattern[str],
+               nested: int) -> Iterator[tuple[str, bytes]]:
+    """History files inside one zip; with `nested`, zips inside it are searched too (that many levels)."""
+    try:
+        zf = zipfile.ZipFile(f)
+    except zipfile.BadZipFile as exc:
+        raise ApiError(400, f"{name} is not a readable zip file") from exc
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_ENTRIES:
+            raise ApiError(400, f"{name} has too many files")
+        for info in infos:
+            base = PurePosixPath(info.filename).name
+            if info.is_dir():
+                continue
+            if nested and base.lower().endswith(".zip"):
+                # Its bytes are not counted against `budget` (only what is read out of it is), so its
+                # declared size is capped too.
+                if info.file_size > MAX_JSON:
+                    raise ApiError(413, f"{base} is too large")
+                try:
+                    with zf.open(info) as member:
+                        yield from _zip_blobs(base, member, budget, wanted, nested - 1)
+                except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, NotImplementedError) as exc:
+                    raise ApiError(400, f"{name}: cannot read {base} (damaged or encrypted zip)") from exc
+                continue
+            if not wanted.match(base):
+                continue
+            if info.file_size > MAX_FILE:
+                raise _too_big(base)
+            if info.file_size > budget[0]:
+                raise ApiError(413, f"history files must total {MAX_JSON // (1024 * 1024)} MB or less")
+            try:
+                with zf.open(info) as member:
+                    data = _read_capped(member, budget, base)
+            except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, NotImplementedError) as exc:
+                raise ApiError(400, f"{name}: cannot read {base} (damaged or encrypted zip)") from exc
+            yield base, data
+
+
+def history_blobs(files: Iterable[tuple[str, IO[bytes]]], wanted: re.Pattern[str] = _HISTORY_NAME,
+                  nested: int = 0) -> Iterator[tuple[str, bytes]]:
+    """(name, bytes) for each uploaded file and each history file (`wanted` base names) inside an
+    uploaded zip.
 
     Zips are read in memory with an entry cap and a byte budget on what is actually decompressed
     (declared sizes can lie), so a zip bomb stops at the budget.
@@ -118,28 +162,7 @@ def history_blobs(files: Iterable[tuple[str, IO[bytes]]]) -> Iterator[tuple[str,
         head = f.read(4)
         f.seek(0)
         if head.startswith(b"PK"):
-            try:
-                zf = zipfile.ZipFile(f)
-            except zipfile.BadZipFile as exc:
-                raise ApiError(400, f"{name} is not a readable zip file") from exc
-            with zf:
-                infos = zf.infolist()
-                if len(infos) > MAX_ZIP_ENTRIES:
-                    raise ApiError(400, f"{name} has too many files")
-                for info in infos:
-                    base = PurePosixPath(info.filename).name
-                    if info.is_dir() or not _HISTORY_NAME.match(base):
-                        continue
-                    if info.file_size > MAX_FILE:
-                        raise _too_big(base)
-                    if info.file_size > budget[0]:
-                        raise ApiError(413, f"history files must total {MAX_JSON // (1024 * 1024)} MB or less")
-                    try:
-                        with zf.open(info) as member:
-                            data = _read_capped(member, budget, base)
-                    except (zipfile.BadZipFile, RuntimeError, OSError, EOFError, NotImplementedError) as exc:
-                        raise ApiError(400, f"{name}: cannot read {base} (damaged or encrypted zip)") from exc
-                    yield base, data
+            yield from _zip_blobs(name, f, budget, wanted, nested)
         else:
             yield name, _read_capped(f, budget, name)
 
@@ -247,11 +270,11 @@ def _extended_span(session: Session, user_id: int) -> tuple[datetime, datetime] 
     return (lo, hi) if lo is not None else None
 
 
-def _count(session: Session, user_id: int, stream: bool) -> int:
+def _count(session: Session, user_id: int, stream: bool, markers: tuple[str, ...] = MARKERS) -> int:
     """Imported streams (or, with stream False, imported skips) of the user."""
     return session.execute(
         select(func.count()).select_from(HistoryRow)
-        .where(HistoryRow.user_id == user_id, HistoryRow.source.in_(MARKERS),  # type: ignore[union-attr]
+        .where(HistoryRow.user_id == user_id, HistoryRow.source.in_(markers),  # type: ignore[union-attr]
                func.coalesce(HistoryRow.stream, True) == stream)
     ).scalar_one()
 
@@ -284,12 +307,13 @@ def _fill_reasons(session: Session, user_id: int, plays: list[Play]) -> int:
     return filled
 
 
-def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
+def store(user_id: int, parsed: Parsed, markers: tuple[str, ...] = MARKERS) -> s.SpotifyHistoryImport:
     """Insert tracks and plays (blocking; run through `run_db`). Idempotent per (user, track, time).
 
     Extended history is the complete record: Account-data plays inside its time span are dropped
     (and already-imported ones deleted), since the same play would otherwise count twice under a
-    different track id.
+    different track id. Plays of other sources (Apple Music, YouTube) are never dropped by it;
+    `markers` are the sources this import's report counts.
     """
     plays = parsed.plays
     seen: set[tuple[str, datetime]] = set()
@@ -307,7 +331,7 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
             lo, hi = min(ext), max(ext)
             span = (min(lo, span[0]), max(hi, span[1])) if span else (lo, hi)
         if span:
-            keep = [p for p in unique if p.marker == EXTENDED or not span[0] <= p.played_at <= span[1]]
+            keep = [p for p in unique if p.marker != SHORT or not span[0] <= p.played_at <= span[1]]
             duplicates += len(unique) - len(keep)
             unique = keep
 
@@ -318,28 +342,28 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
         for p in unique:
             info.setdefault(p.track_id, p)
             lengths.setdefault(p.track_id, [])
-            if p.stream:  # a skip says nothing about the song's length
+            if p.stream and p.seconds is not None:  # a skip says nothing about the song's length
                 lengths[p.track_id].append(p.seconds)
         skip_lengths: dict[str, float] = {}
         for p in unique:
-            if not p.stream:
+            if not p.stream and p.seconds is not None:
                 skip_lengths[p.track_id] = max(p.seconds, skip_lengths.get(p.track_id, 0.0))
-        estimates = {tid: estimate_duration(v) if v else skip_lengths[tid] for tid, v in lengths.items()}
+        estimates = {tid: estimate_duration(v) if v else skip_lengths.get(tid, 0.0) for tid, v in lengths.items()}
         known = attribution.resolve_names([p.artist for p in info.values()])
         now = utcnow()
         track_rows = []
         for tid, p in info.items():
             match = known.get(norm(p.artist)) if len(norm(p.artist)) >= 2 else None  # "¥$" is not "S"
             track = s.Track(
-                id=tid, video_id=tid, source="spotify", title=p.title, original_title=p.title, artist=p.artist,
-                artist_id=match[1] if match else None, album=p.album, duration=estimates[tid],
+                id=tid, video_id=tid, source=p.source, title=p.title, original_title=p.title, artist=p.artist,
+                artist_id=match[1] if match else None, album=p.album, duration=estimates[tid], artwork_url=p.artwork_url,
             )
             track_rows.append({"id": tid, "data": track.model_dump_json(by_alias=True), "updated_at": now})
         for i in range(0, len(track_rows), CHUNK):
             session.execute(insert(TrackRow).prefix_with("OR IGNORE"), track_rows[i:i + CHUNK])
             session.commit()
 
-        before = (_count(session, user_id, True), _count(session, user_id, False))
+        before = (_count(session, user_id, True, markers), _count(session, user_id, False, markers))
         rows = [
             {"user_id": user_id, "track_id": p.track_id, "played_at": p.played_at, "position": None,
              "source": p.marker, "seconds": p.seconds, "stream": p.stream, "end_reason": p.end_reason}
@@ -361,8 +385,8 @@ def store(user_id: int, parsed: Parsed) -> s.SpotifyHistoryImport:
         new = [p for p in unique if p.stream and (p.track_id, p.played_at.replace(tzinfo=None)) not in stored]
         for i in range(0, len(rows), CHUNK):
             session.execute(insert(HistoryRow).prefix_with("OR IGNORE"), rows[i:i + CHUNK])
-        imported = _count(session, user_id, True) - before[0] + deleted[0]
-        skips_added = _count(session, user_id, False) - before[1] + deleted[1]
+        imported = _count(session, user_id, True, markers) - before[0] + deleted[0]
+        skips_added = _count(session, user_id, False, markers) - before[1] + deleted[1]
         # Plays imported before end reasons were kept get theirs from the re-upload.
         _fill_reasons(session, user_id, unique)
         session.commit()
@@ -390,10 +414,10 @@ def import_files(user_id: int, files: list[tuple[str, IO[bytes]]]) -> s.SpotifyH
         _import_lock.release()
 
 
-def undo(user_id: int) -> int:
+def undo(user_id: int, markers: tuple[str, ...] = MARKERS) -> int:
     with Session(get_engine()) as session:
         result = session.execute(
-            delete(HistoryRow).where(HistoryRow.user_id == user_id, HistoryRow.source.in_(MARKERS))  # type: ignore[union-attr]
+            delete(HistoryRow).where(HistoryRow.user_id == user_id, HistoryRow.source.in_(markers))  # type: ignore[union-attr]
         )
         session.commit()
         return result.rowcount or 0

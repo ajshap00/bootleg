@@ -66,6 +66,7 @@ export const qk = {
   history: (limit: number) => ['history', limit] as const,
   users: ['users'] as const,
   shares: ['shares'] as const,
+  sharesSent: ['shares', 'sent'] as const,
 };
 
 const enc = encodeURIComponent;
@@ -525,10 +526,28 @@ export function useUsers() {
   });
 }
 
-export function useShares() {
+/** Polling knobs for the app-wide share watcher; plain readers pass nothing. */
+export interface SharesPollOptions {
+  refetchInterval?: number | false;
+  refetchIntervalInBackground?: boolean;
+  refetchOnWindowFocus?: boolean;
+}
+
+/** Received shares (inbox), newest first. */
+export function useShares(poll?: SharesPollOptions) {
   return useQuery({
     queryKey: qk.shares,
     queryFn: () => api.get<Share[]>('/api/shares'),
+    staleTime: 30_000,
+    ...poll,
+  });
+}
+
+/** Shares this user sent, newest first, each with its recipient (`to`) and `seen`. */
+export function useSentShares() {
+  return useQuery({
+    queryKey: qk.sharesSent,
+    queryFn: () => api.get<Share[]>('/api/shares/sent'),
     staleTime: 30_000,
   });
 }

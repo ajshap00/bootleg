@@ -5,10 +5,10 @@ import { queryClient } from '../../api/queryClient';
 import { qk } from '../../api/queries';
 import type { SpotifyHistoryImport, SpotifyImportPreview, YoutubeImport } from '../../api/types';
 import { toast } from '../../ui/toast';
-import { jobReduce, idleJobs } from './jobState';
-import type { JobAction, JobKind, JobResults, Jobs } from './jobState';
+import { jobReduce, idleJobs, restoreJobs } from './jobState';
+import type { HistoryJobKind, JobAction, JobKind, JobResults, Jobs } from './jobState';
 import { useImportStore } from './importStore';
-import { uploadHistory } from './upload';
+import { uploadFiles, uploadHistory } from './upload';
 import { youtubeImportSummary } from './utils';
 import { plural } from '../album/format';
 
@@ -53,7 +53,7 @@ export const useJobs = create<JobsState>()(
       partialize: (s) => ({ jobs: s.jobs }),
       merge: (persisted, current) => {
         const jobs = (persisted as { jobs?: Jobs } | undefined)?.jobs;
-        return { ...current, jobs: jobs ? jobReduce(jobs, { type: 'interruptRunning' }) : current.jobs };
+        return { ...current, jobs: jobs ? restoreJobs(jobs) : current.jobs };
       },
     },
   ),
@@ -109,8 +109,13 @@ export function runYoutubeImport(url: string): void {
     });
 }
 
+/** Spotify and Apple Music matches share the one review: only one may run at a time. */
+export function otherMatchRunning(kind: 'spotify' | 'apple'): boolean {
+  return useJobs.getState().jobs[kind === 'spotify' ? 'apple' : 'spotify'].status === 'running';
+}
+
 export function runSpotifyImport(file: File): void {
-  if (!start('spotify', file.name)) return;
+  if (otherMatchRunning('spotify') || !start('spotify', file.name)) return;
   const body = new FormData();
   body.append('file', file);
   api
@@ -128,16 +133,87 @@ export function runSpotifyImport(file: File): void {
 }
 
 export function runHistoryImport(files: File[]): void {
-  if (!start('history', files.length === 1 && files[0] ? files[0].name : `${files.length} files`)) return;
-  uploadHistory(files, (f) => useJobs.getState().apply({ type: 'progress', kind: 'history', progress: f }))
+  runHistoryUpload('history', files);
+}
+
+const HISTORY_UPLOADS: Record<HistoryJobKind, { path: string; source: string }> = {
+  history: { path: '/api/import/spotify-history', source: 'Spotify' },
+  ytHistory: { path: '/api/import/youtube-history', source: 'YouTube Music' },
+  appleHistory: { path: '/api/import/apple-history', source: 'Apple Music' },
+};
+
+/** Upload listening-history files for one source (Spotify, YouTube Music, Apple Music). */
+export function runHistoryUpload(kind: HistoryJobKind, files: File[]): void {
+  const { path, source } = HISTORY_UPLOADS[kind];
+  if (!start(kind, files.length === 1 && files[0] ? files[0].name : `${files.length} files`)) return;
+  const onProgress = (f: number) => useJobs.getState().apply({ type: 'progress', kind, progress: f });
+  const upload = kind === 'history' ? uploadHistory(files, onProgress) : uploadFiles<SpotifyHistoryImport>(path, files, onProgress);
+  upload
     .then((r: SpotifyHistoryImport) => {
       void queryClient.invalidateQueries({ queryKey: ['stats'] });
       void queryClient.invalidateQueries({ queryKey: ['history'] });
-      finish('history', r);
-      if (!onImportPage()) toast('Spotify history imported', { duration: 8000, action: { label: 'View', onClick: () => navigator?.('/import') } });
+      finish(kind, r);
+      if (!onImportPage()) toast(`${source} history imported`, { duration: 8000, action: { label: 'View', onClick: () => navigator?.('/import') } });
     })
     .catch((e: unknown) => {
-      fail('history', e);
-      if (!onImportPage()) toast("Couldn't import Spotify history", { action: { label: 'See why', onClick: () => navigator?.('/import') } });
+      fail(kind, e);
+      if (!onImportPage()) toast(`Couldn't import ${source} history`, { action: { label: 'See why', onClick: () => navigator?.('/import') } });
+    });
+}
+
+export function runSoundcloudImport(url: string): void {
+  if (!start('soundcloud', url)) return;
+  api
+    .post<YoutubeImport>('/api/import/soundcloud', { url })
+    .then((p) => {
+      void queryClient.invalidateQueries({ queryKey: qk.playlists });
+      finish('soundcloud', p);
+      announce(youtubeImportSummary(p.name, p.trackCount, p.report), `/playlist/${p.id}`, 'Open', p.report.missing ? { duration: 8000 } : {});
+    })
+    .catch((e: unknown) => {
+      fail('soundcloud', e);
+      if (!onImportPage()) toast("Couldn't import the SoundCloud playlist", { action: { label: 'See why', onClick: () => navigator?.('/import') } });
+    });
+}
+
+/** Google Takeout playlist CSVs: one playlist per file. */
+export function runYoutubeTakeoutImport(files: File[]): void {
+  if (!start('ytPlaylists', files.length === 1 && files[0] ? files[0].name : `${files.length} files`)) return;
+  const body = new FormData();
+  for (const f of files) body.append('files', f);
+  api
+    .post<YoutubeImport[]>('/api/import/youtube-playlists', body)
+    .then((list) => {
+      void queryClient.invalidateQueries({ queryKey: qk.playlists });
+      finish('ytPlaylists', list);
+      const [first] = list;
+      if (list.length === 1 && first) {
+        announce(youtubeImportSummary(first.name, first.trackCount, first.report), `/playlist/${first.id}`, 'Open', first.report.missing ? { duration: 8000 } : {});
+      } else if (!onImportPage()) {
+        toast(`Imported ${plural(list.length, 'playlist')}`, { duration: 8000, action: { label: 'View', onClick: () => navigator?.('/import') } });
+      }
+    })
+    .catch((e: unknown) => {
+      fail('ytPlaylists', e);
+      if (!onImportPage()) toast("Couldn't import the YouTube playlists", { action: { label: 'See why', onClick: () => navigator?.('/import') } });
+    });
+}
+
+/** A Music app playlist export: matched like a Spotify CSV, then reviewed. */
+export function runAppleImport(file: File): void {
+  if (otherMatchRunning('apple') || !start('apple', file.name)) return;
+  const body = new FormData();
+  body.append('file', file);
+  api
+    .post<SpotifyImportPreview>('/api/import/apple', body)
+    .then((preview) => {
+      useImportStore.getState().setPreview(preview, 'apple');
+      finish('apple', null);
+      dismissJob('apple'); // the preview in importStore is the result now
+      if (!onImportPage()) toast(`Matched ${plural(preview.matches.length, 'song')}. Ready to review`, { duration: 8000, action: { label: 'Review', onClick: () => navigator?.('/import') } });
+    })
+    .catch((e: unknown) => {
+      fail('apple', e);
+      if (!onImportPage()) toast("Couldn't match the Apple Music playlist", { action: { label: 'See why', onClick: () => navigator?.('/import') } });
     });
 }

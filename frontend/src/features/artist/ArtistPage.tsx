@@ -7,7 +7,7 @@ import { SkeletonTrackRow, Skeleton } from "../../ui/Skeleton";
 import { playOrToggle } from "../../player/playSource";
 import type { PlaybackContext } from "../../player/store";
 import { ErrorState } from "../../ui/ErrorState";
-import { AlbumCard, ReleaseShelf, ShelfSkeleton } from "../cards";
+import { AlbumCard, ArtistCard, ReleaseShelf, Shelf, ShelfSkeleton } from "../cards";
 import { ArtistHero } from "./ArtistHero";
 import { ArtistSkeleton } from "./ArtistSkeleton";
 import { About, FromYouTube, TopSongs, UnofficialShelf } from "./ArtistSections";
@@ -147,6 +147,13 @@ export function ArtistPage() {
           artistName={artist.name}
           route={route}
         />
+      )}
+      {artist.related && artist.related.length > 0 && (
+        <Shelf title="Similar artists" gutter="px-4 lg:px-8">
+          {artist.related.map((a) => (
+            <ArtistCard key={a.browseId} artist={a} />
+          ))}
+        </Shelf>
       )}
       {artist.description && (
         <About text={artist.description} name={artist.name} />

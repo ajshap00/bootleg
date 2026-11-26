@@ -15,6 +15,7 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
   const name = useImportStore((s) => s.name);
   const setName = useImportStore((s) => s.setName);
   const dispatch = useImportStore((s) => s.dispatch);
+  const sourceLabel = useImportStore((s) => (s.source === 'apple' ? 'Apple Music' : 'Spotify'));
   const [expanded, setExpanded] = useState<number | null>(null);
 
   const rows = useMemo(() => sortForReview(preview.matches), [preview.matches]);
@@ -95,6 +96,7 @@ export function ReviewScreen({ preview, onBack }: { preview: SpotifyImportPrevie
         renderItem={(m) => (
           <ReviewRow
             match={m}
+            sourceLabel={sourceLabel}
             decision={decisionOf(decisions, m.row)}
             expanded={expanded === m.row}
             onToggleExpand={() => setExpanded((cur) => (cur === m.row ? null : m.row))}

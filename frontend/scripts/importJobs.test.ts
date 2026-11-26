@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SpotifyHistoryImport } from '../src/api/types.ts';
-import { idleJobs, jobReduce } from '../src/features/imports/jobState.ts';
+import { idleJobs, jobReduce, restoreJobs } from '../src/features/imports/jobState.ts';
 
 const hist = { playsImported: 3 } as SpotifyHistoryImport;
 
@@ -43,4 +43,13 @@ test('reload turns running jobs into interrupted and keeps finished ones', () =>
   const r = jobReduce(s, { type: 'interruptRunning' });
   assert.deepEqual(r.youtube, { status: 'interrupted', label: 'u' });
   assert.equal(r.history.status, 'done');
+});
+
+test('jobs saved before newer import kinds load with those kinds idle', () => {
+  const old = { youtube: { status: 'running', label: 'u', progress: 0, startedAt: 1 }, spotify: { status: 'idle' }, history: { status: 'idle' } } as const;
+  const r = restoreJobs(old);
+  assert.deepEqual(r.youtube, { status: 'interrupted', label: 'u' });
+  assert.equal(r.soundcloud.status, 'idle');
+  assert.equal(r.ytHistory.status, 'idle');
+  assert.equal(r.appleHistory.status, 'idle');
 });

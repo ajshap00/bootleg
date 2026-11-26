@@ -19,6 +19,8 @@ const PLAYLIST_ROW = /^\/playlist\/\d+\/?$/;
 export interface SidebarProps {
   /** Rendered in the scrollable playlists area. The shell does not fetch data. */
   playlists?: ReactNode;
+  /** Unread counts by nav item path; a count above 0 draws a pill (a dot in the icon rail). */
+  badges?: Readonly<Record<string, number>>;
   onCreatePlaylist?: () => void;
 }
 
@@ -45,7 +47,7 @@ function Brand({ collapsed }: { collapsed: boolean }) {
  * Desktop left rail: navigation plus a playlists area filled by the caller. Its right edge drags
  * to resize; below the snap width it collapses to icons only (no labels, no playlists).
  */
-export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
+export function Sidebar({ playlists, badges, onCreatePlaylist }: SidebarProps) {
   const { pathname } = useLocation();
   // Most specific match, else the tab the user came from; a playlist route or Settings lights only its own row.
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
@@ -68,6 +70,8 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
         <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
           {[...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((item) => {
             const active = item.to === activeTo;
+            const badge = badges?.[item.to] ?? 0;
+            const label = badge > 0 ? `${item.label}, ${badge} new` : item.label;
             return (
               <li key={item.to} className="relative">
                 {active && (
@@ -81,8 +85,8 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
                   to={item.to}
                   onPointerEnter={() => preloadRoute(item.to)}
                   aria-current={active ? 'page' : undefined}
-                  aria-label={collapsed ? item.label : undefined}
-                  title={collapsed ? item.label : undefined}
+                  aria-label={collapsed || badge > 0 ? label : undefined}
+                  title={collapsed ? label : undefined}
                   pressScale={0.97}
                   className={cn(
                     'relative flex min-h-11 items-center gap-3 rounded-sm text-body font-semibold transition-colors duration-150',
@@ -90,8 +94,18 @@ export function Sidebar({ playlists, onCreatePlaylist }: SidebarProps) {
                     active ? 'text-fg' : 'text-fg-2 hover:text-fg',
                   )}
                 >
-                  <Icon name={item.icon} size={22} strokeWidth={active ? 2.1 : 1.75} />
+                  <span className="relative inline-flex">
+                    <Icon name={item.icon} size={22} strokeWidth={active ? 2.1 : 1.75} />
+                    {collapsed && badge > 0 && (
+                      <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-accent" />
+                    )}
+                  </span>
                   {!collapsed && item.label}
+                  {!collapsed && badge > 0 && (
+                    <span aria-hidden="true" className="ml-auto rounded-full bg-accent px-2 py-0.5 text-micro font-bold text-on-accent tabular">
+                      {badge}
+                    </span>
+                  )}
                 </PressableLink>
               </li>
             );

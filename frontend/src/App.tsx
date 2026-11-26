@@ -5,7 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createBrowserRouter } from 'react-router';
 import { setUnauthorizedHandler } from './api/client';
 import { queryClient } from './api/queryClient';
-import { prefetchTaste } from './api/queries';
+import { prefetchTaste, useShares } from './api/queries';
 import { setImportNavigator } from './features/imports/jobs';
 import { useConnectivity } from './api/connectivity';
 import { resetUserState } from './features/auth/resetUserState';
@@ -18,7 +18,7 @@ import { HomePage, MixPage } from './features/home';
 import { LibraryPage } from './features/library';
 import { PlaylistPickerHost, SidebarPlaylists } from './features/playlists';
 import { EditDetailsHost } from './features/tracks/EditDetailsSheet';
-import { ShareHost } from './features/shares';
+import { ShareHost, ShareWatcher } from './features/shares';
 import { PaletteHost } from './features/palette';
 import { LyricsPrefetcher } from './features/lyrics';
 import { DownloadsHost } from './features/downloads';
@@ -87,9 +87,11 @@ function lazyRoute(Page: ComponentType) {
 function ShellWithPlaylists() {
   // Signed in from here on: load the taste profile now, so the first search ranks with it.
   useEffect(() => prefetchTaste(queryClient), []);
+  const unseenShares = useShares().data?.filter((s) => !s.seen).length ?? 0;
   return (
     <>
-      <AppShell sidebarPlaylists={<SidebarPlaylists />} />
+      <AppShell sidebarPlaylists={<SidebarPlaylists />} sidebarBadges={{ '/shares': unseenShares }} />
+      <ShareWatcher />
       <PlaylistPickerHost />
       <PaletteHost />
       <ShareHost />

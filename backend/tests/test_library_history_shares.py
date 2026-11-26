@@ -68,6 +68,29 @@ def test_sharing_flow(login, client, make_user):
     assert client.post(f"/api/shares/{inbox[0]['id']}/seen").status_code == 404  # not the recipient
 
 
+def test_sent_shares_list_recipient_and_seen(login, client, make_user):
+    login("alice")
+    make_user("bob")
+    pid = client.post("/api/playlists", json={"name": "Mix", "tracks": [track("a1111111111")]}).json()["id"]
+    client.post("/api/shares", json={"toUserId": 2, "kind": "playlist", "playlistId": pid})
+    client.post("/api/shares", json={"toUserId": 2, "kind": "track", "track": track("c3333333333")})
+    sent = client.get("/api/shares/sent").json()
+    assert [x["kind"] for x in sent] == ["track", "playlist"]  # newest first
+    assert all(x["to"]["username"] == "bob" and x["from"]["username"] == "alice" and x["seen"] is False for x in sent)
+    assert sent[0]["track"]["id"] == "c3333333333" and sent[1]["playlist"]["name"] == "Mix"
+
+    client.post("/api/auth/login", json={"username": "bob", "password": "pw-12345"})
+    assert client.get("/api/shares/sent").json() == []  # bob sent nothing
+    inbox = client.get("/api/shares").json()
+    assert all(i["to"] is None for i in inbox)
+    client.post(f"/api/shares/{inbox[0]['id']}/seen")
+
+    client.post("/api/auth/login", json={"username": "alice", "password": "pw-12345"})
+    assert [x["seen"] for x in client.get("/api/shares/sent").json()] == [True, False]
+    client.post("/api/auth/logout")
+    assert client.get("/api/shares/sent").status_code == 401
+
+
 def test_accepting_a_playlist_share_twice_returns_the_same_copy(login, client, make_user):
     login("alice")
     make_user("bob")
