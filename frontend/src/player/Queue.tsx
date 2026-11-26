@@ -8,6 +8,7 @@ import { ContextMenuTrigger } from '../ui/ContextMenu';
 import { TrackMenu } from '../features/tracks/TrackMenu';
 import { VirtualList } from '../ui/VirtualList';
 import { SwipeRow } from '../ui/SwipeRow';
+import { addToQueueWithUndo } from '../features/tracks/trackMenuItems';
 import { cn } from '../ui/cn';
 import { trackDuration } from '../features/tracks/duration';
 import { ContextLink } from './TrackLinks';
@@ -17,6 +18,8 @@ import { PlayingIndicator } from './PlayingIndicator';
 import { queueActions, useConnect, useDisplayContext, useDisplayPlaying, usePassive } from './connect';
 import { usePlayerStore } from './store';
 import { useQueueView } from './queueView';
+import { queueRowSwipes } from './queueRowSwipes';
+import { useInNextUp } from './useInNextUp';
 import type { QueueItem } from './store';
 
 /** Above this many upcoming tracks the context list is virtualized and loses drag-reorder. */
@@ -27,6 +30,8 @@ interface RowProps {
   item: QueueItem;
   bg: string;
   current?: boolean;
+  /** Next Up or the rest of the context; picks the row's swipes (see queueRowSwipes). */
+  section?: Section;
   /** Another device's queue that cannot be edited from here (it publishes no entry ids). */
   readOnly?: boolean;
   /** Starts a reorder drag, from the handle at once or from the row after a hold; omit for a fixed row. */
@@ -37,11 +42,13 @@ interface RowProps {
 
 /**
  * Queue entry with the song menu. Removable rows (not the playing one, not a read-only remote
- * queue) also remove on a right swipe, the same action as the menu's "Remove from Queue".
+ * queue) also remove on a left swipe, the same action as the menu's "Remove from Queue"; rows from
+ * the rest of the context also add to Next Up on a right swipe, unless the song is already there.
  */
-function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps) {
+function QueueRow({ item, bg, current, section = 'rest', readOnly, onDragStart, narrow }: RowProps) {
   const playing = useDisplayPlaying();
   const { track } = item;
+  const inNextUp = useInNextUp(track.id);
   const duration = narrow ? null : trackDuration(track.duration);
   const body = (
     <div className={cn('group/qrow flex h-[60px] items-center gap-1 rounded-sm pr-1 pl-2', bg)}>
@@ -100,24 +107,37 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
     </TrackMenu>
   );
   if (!removable) return menu;
+  const swipes = queueRowSwipes(section, true, inNextUp);
   // The opaque bg on the swipe layer too, so SwipeRow treats the row as solid; a see-through row
   // (no bg) gets SwipeRow's own opaque bg only while displaced.
   return (
     <SwipeRow
-      direction="right"
-      tone="danger"
-      actionLabel="Remove"
-      actionIcon="close"
       className={bg || undefined}
-      commitOnLand
-      onCommit={() => queueActions.remove(item.uid)}
+      right={swipes.add ? { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(track) } : undefined}
+      left={
+        swipes.remove
+          ? { label: 'Remove', icon: 'close', tone: 'danger', commitOnLand: true, onCommit: () => queueActions.remove(item.uid) }
+          : undefined
+      }
     >
       {menu}
     </SwipeRow>
   );
 }
 
-function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: string; narrow?: boolean; onDragEnd: () => void }) {
+function ReorderRow({
+  item,
+  bg,
+  section,
+  narrow,
+  onDragEnd,
+}: {
+  item: QueueItem;
+  bg: string;
+  section: Section;
+  narrow?: boolean;
+  onDragEnd: () => void;
+}) {
   const controls = useDragControls();
   // See-through rows (no bg) turn opaque only while dragged, so the lifted row hides the rows under it.
   const [dragging, setDragging] = useState(false);
@@ -135,7 +155,7 @@ function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: stri
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
       className={cn('relative rounded-sm', dragging && !bg && 'bg-elevated')}
     >
-      <QueueRow item={item} bg={bg} narrow={narrow} onDragStart={(e) => controls.start(e)} />
+      <QueueRow item={item} bg={bg} section={section} narrow={narrow} onDragStart={(e) => controls.start(e)} />
     </Reorder.Item>
   );
 }
@@ -203,11 +223,11 @@ export function Queue({ rowBg = 'bg-elevated', className, narrow }: QueueProps) 
     editable ? (
       <Reorder.Group as="div" axis="y" values={items} onReorder={(next) => reorder(section, next)}>
         {items.map((item) => (
-          <ReorderRow key={item.uid} item={item} bg={rowBg} narrow={narrow} onDragEnd={() => dropped(item.uid)} />
+          <ReorderRow key={item.uid} item={item} bg={rowBg} section={section} narrow={narrow} onDragEnd={() => dropped(item.uid)} />
         ))}
       </Reorder.Group>
     ) : (
-      items.map((item) => <QueueRow key={item.uid} item={item} bg={rowBg} narrow={narrow} readOnly />)
+      items.map((item) => <QueueRow key={item.uid} item={item} bg={rowBg} section={section} narrow={narrow} readOnly />)
     );
 
   if (!current) {

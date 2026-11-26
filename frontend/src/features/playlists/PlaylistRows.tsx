@@ -17,6 +17,7 @@ import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
 import { VirtualList } from '../../ui/VirtualList';
 import { SwipeRow } from '../../ui/SwipeRow';
+import { useInNextUp } from '../../player/useInNextUp';
 import { cn } from '../../ui/cn';
 import { useHoldDrag } from '../../ui/useHoldDrag';
 import { LIST_PAD } from '../../ui/collectionLayout';
@@ -60,6 +61,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   const active = usePlayerStore((s) => s.current?.track.id === track.id);
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
   const liked = useIsLiked(track.id);
+  const queued = useInNextUp(track.id);
   const confirmed = entry.entryId > 0;
   const hoverTimer = useRef<number | undefined>(undefined);
   const duration = trackDuration(track.duration);
@@ -77,7 +79,7 @@ function PlaylistTrackRowImpl({ entry, onPlay, onRemove, columns, number = 1 }: 
   };
 
   return (
-    <SwipeRow actionLabel="Queue" actionIcon="queue" onCommit={() => addToQueueWithUndo(track)}>
+    <SwipeRow right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(track) }}>
       <TrackMenu track={track} onRemoveFromPlaylist={confirmed ? onRemove : undefined}>
         {columns ? (
           <TrackTableRow

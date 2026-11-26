@@ -53,7 +53,7 @@ export function RecentSearches({ onPick }: { onPick: (q: string) => void }) {
       <ul className="-mx-4">
         {items.map((q) => (
           <li key={q}>
-            <SwipeRow actionLabel="Remove" actionIcon="close" direction="left" tone="danger" commitOnLand onCommit={() => remove(q)}>
+            <SwipeRow left={{ label: 'Remove', icon: 'close', tone: 'danger', commitOnLand: true, onCommit: () => remove(q) }}>
               <div className="flex items-center">
                 {entities[q.toLowerCase()] ? (
                   <EntityRow entity={entities[q.toLowerCase()]!} />                ) : (

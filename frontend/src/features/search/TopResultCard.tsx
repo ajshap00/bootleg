@@ -15,6 +15,7 @@ import { SourceIcon } from './SourceIcon';
 import { TrackMenu } from '../tracks/TrackMenu';
 import { addToQueueWithUndo } from '../tracks/trackMenuItems';
 import { SwipeRow } from '../../ui/SwipeRow';
+import { useInNextUp } from '../../player/useInNextUp';
 
 
 
@@ -27,6 +28,7 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
   const navigate = useNavigate();
   const { top, source: rowSource } = unpack(pick);
   const v = describe(top);
+  const queued = useInNextUp(top.type === 'track' ? top.track.id : '');
   const source = rowSource ?? v.source;
   const activate = () => {
     onInteract(entityOf(top));
@@ -73,7 +75,10 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
       <h2 className="mb-3 flex min-h-11 items-end text-heading font-bold text-fg">Top result</h2>
       {/* A song gets the song menu on right-click / long-press (add to playlist, queue, ...). */}
       {top.type === 'track' ? (
-        <SwipeRow actionLabel="Queue" actionIcon="queue" rounded="rounded-lg" onCommit={() => addToQueueWithUndo(top.track)}>
+        <SwipeRow
+          rounded="rounded-lg"
+          right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(top.track) }}
+        >
           <TrackMenu track={top.track}>{card}</TrackMenu>
         </SwipeRow>
       ) : (

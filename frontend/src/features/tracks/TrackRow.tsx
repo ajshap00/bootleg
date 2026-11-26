@@ -18,6 +18,7 @@ import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { DownloadedMark } from '../downloads/DownloadedMark';
 import { Pressable } from '../../ui/Pressable';
 import { SwipeRow } from '../../ui/SwipeRow';
+import { useInNextUp } from '../../player/useInNextUp';
 import { cn } from '../../ui/cn';
 import { TrackTableRow } from './TrackTable';
 import type { TrackColumns } from './useTrackColumns';
@@ -75,6 +76,7 @@ function TrackRowImpl({
   const playing = usePlayerStore((s) => s.current?.track.id === track.id && s.playing);
 
   const likedNow = useIsLiked(track.id);
+  const queued = useInNextUp(track.id);
   const isLiked = liked ?? likedNow;
 
   const press = {
@@ -96,7 +98,10 @@ function TrackRowImpl({
   const playsFull = fullPlays(plays);
 
   return (
-    <SwipeRow actionLabel="Queue" actionIcon="queue" className={className} onCommit={() => addToQueueWithUndo(track)}>
+    <SwipeRow
+      className={className}
+      right={queued ? undefined : { label: 'Queue', icon: 'queue', onCommit: () => addToQueueWithUndo(track) }}
+    >
       <TrackMenu track={track} onLike={onLike} liked={liked} onAddToPlaylist={onAddToPlaylist} onShare={onShare}>
         {columns ? (
           <TrackTableRow
