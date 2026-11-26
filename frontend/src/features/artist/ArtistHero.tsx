@@ -46,7 +46,8 @@ export function ArtistHero({
   const following = useIsArtistSaved(artist.browseId);
 
   return (
-    <header className="relative h-[min(44vh,420px)] min-h-72 overflow-hidden">
+    // data-hero: full-bleed under the desktop back bar (AppShell skips the bar's top offset for it).
+    <header data-hero="" className="relative h-[min(44vh,420px)] min-h-72 overflow-hidden">
       <motion.div className="absolute inset-0 origin-top" style={{ y, scale }}>
         <Artwork
           src={artist.headerUrl ?? artist.artworkUrl}

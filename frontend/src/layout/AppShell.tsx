@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router';
+import { motion, useScroll, useTransform } from 'motion/react';
 import { IconButton } from '../ui/IconButton';
 import { NAV_ITEMS, SECONDARY_NAV_ITEMS } from './nav';
 import { AmbientWash } from '../player/ArtworkBackdrop';
@@ -11,7 +12,7 @@ import { ToastHost } from '../ui/ToastHost';
 import { cn } from '../ui/cn';
 import { PageTransition } from './PageTransition';
 import { useNavTransitionAttr } from './navTransition';
-import { PAGE_SCROLL_ID } from './pageScroll';
+import { PAGE_SCROLL_ID, pageScrollRef } from './pageScroll';
 import { watchSizes } from './panelSizes';
 import { PlayerSlot } from './PlayerSlot';
 import { RightPanel } from './RightPanel';
@@ -65,23 +66,40 @@ function useDocumentPinned() {
 const ROOTS = new Set([...NAV_ITEMS, ...SECONDARY_NAV_ITEMS].map((i) => i.to));
 
 /**
- * Desktop back arrow, pinned to the top-left of the page column on every pushed page (phone
- * headers carry their own). With no in-app history (a deep link) it goes home.
+ * Desktop back bar on every pushed page (phone headers carry their own): a sticky, full-width strip
+ * of the page scroller whose glass fades in as the page scrolls under it, with the back arrow lined
+ * up with the content column's left edge at any window width. With no in-app history (a deep
+ * link) it goes home. Pages start below it (the shell's top offset), except full-bleed heroes.
  */
 function DesktopBack() {
-  const { pathname } = useLocation();
   const navigate = useNavigate();
-  if (ROOTS.has(pathname)) return null;
+  const { scrollY } = useScroll({ container: pageScrollRef });
+  const glass = useTransform(scrollY, [0, 48], [0, 1]);
   const back = () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
     void (idx > 0 ? navigate(-1) : navigate('/'));
   };
   return (
     <div className="sticky top-0 z-sticky h-0">
-      <IconButton icon="chevron-left" label="Back" variant="filled" className="absolute top-3 left-3 bg-black/35" onClick={back} />
+      <motion.div
+        aria-hidden="true"
+        className="glass pointer-events-none absolute inset-x-0 top-0 border-b border-[var(--glass-edge)]"
+        style={{ height: BACK_BAR_H, opacity: glass }}
+      />
+      <IconButton
+        icon="chevron-left"
+        label="Back"
+        variant="filled"
+        className="absolute bg-black/35"
+        style={{ top: (BACK_BAR_H - 44) / 2, left: 'max(16px, calc((100% - 1280px) / 2 + 16px))' }}
+        onClick={back}
+      />
     </div>
   );
 }
+
+/** Height (px) of the desktop back bar; pushed pages start this far down, less their own top padding. */
+const BACK_BAR_H = 56;
 
 /**
  * Responsive frame. Mobile: content, mini-player slot, bottom tab bar.
@@ -94,6 +112,7 @@ export function AppShell({ sidebarPlaylists, sidebarBadges, onCreatePlaylist, ri
   const offline = useIsOffline();
   const playerVisible = useUiStore((s) => s.playerVisible);
   const panelOpen = useUiStore(panelVisible);
+  const pushed = desktop && !ROOTS.has(useLocation().pathname);
   useDocumentPinned();
   useNavTransitionAttr();
   useEffect(() => (desktop ? watchSizes() : undefined), [desktop]);
@@ -134,17 +153,20 @@ export function AppShell({ sidebarPlaylists, sidebarBadges, onCreatePlaylist, ri
       >
         {/* Fixed, so it stays put at rest; inside the scroller so a page slide carries it and each page is opaque. */}
         <AmbientWash />
+        {/* Full width of the scroller, outside the page slide, so it stays put across navigation. */}
+        {pushed && <DesktopBack />}
         {/* 1px taller than the scroller, so short pages still scroll here and never chain to the document. */}
         {/* Desktop: a size container, so pages scale with the main column as the side panels are dragged. */}
         <div
-          className={cn('mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]', desktop && '@container/main')}
+          // Pushed desktop pages start below the back bar (their own lg:pt-8 plus this = the bar's 56px);
+          // a full-bleed hero runs under it instead.
+          className={cn('mx-auto min-h-[calc(100%+1px)] w-full max-w-[1280px]', desktop && '@container/main', pushed && 'pt-6 has-[[data-hero]]:pt-0')}
           style={{
             paddingBottom: 'var(--chrome-bottom)',
             paddingLeft: desktop ? 0 : 'var(--safe-left)',
             paddingRight: desktop ? 0 : 'var(--safe-right)',
           }}
         >
-          {desktop && <DesktopBack />}
           <PageTransition>
             <Outlet />
           </PageTransition>
