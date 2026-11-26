@@ -78,7 +78,12 @@ function ActionLayer({ side, action, confirmed, x, origin, arm, armPx, pop }: La
   const add = action.kind === 'add';
   const travel = useTransform(() => (side === 'right' ? x.get() : -x.get()));
   const progress = useTransform(() => clamp01(travel.get() / armPx.get()));
-  const visible = useTransform(() => (origin.get() === side ? clamp01(travel.get() / FADE_PX) : 0));
+  // Read every motion value on every run: a function transform subscribes only to the values its
+  // first run reads, so a short-circuited travel.get() (origin still null) left the layer stuck hidden.
+  const visible = useTransform(() => {
+    const t = travel.get();
+    return origin.get() === side ? clamp01(t / FADE_PX) : 0;
+  });
   const bg = useTransform(() => {
     const a = arm.get();
     const ramp = (add ? 0.28 : 0.35) * progress.get();
