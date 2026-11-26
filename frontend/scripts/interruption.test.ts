@@ -1,7 +1,7 @@
 // Unit tests for the interruption rules in src/player/interruption.ts. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AUTO_RESUME_WINDOW_MS, isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume } from '../src/player/interruption.ts';
+import { AUTO_RESUME_WINDOW_MS, isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, stallAction } from '../src/player/interruption.ts';
 
 test('a pause the engine caused (user, headset, lock screen) is never an interruption', () => {
   assert.equal(isInterruption({ expected: true, audioSessionState: 'interrupted', hidden: true }), false);
@@ -12,9 +12,18 @@ test('with the audio session API, only its interrupted state counts', () => {
   assert.equal(isInterruption({ expected: false, audioSessionState: 'active', hidden: true }), false);
 });
 
-test('without the API, only a pause while hidden counts', () => {
-  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: true }), true);
+test('without the API, an outside pause never counts (a lost route, e.g. CarPlay unplugged while locked)', () => {
+  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: true }), false);
   assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: false }), false);
+  assert.equal(isInterruption({ expected: false, audioSessionState: 'inactive', hidden: true }), false);
+});
+
+test('stall watchdog: reload once in place, then give up', () => {
+  assert.equal(stallAction(true, false, true), 'ok');
+  assert.equal(stallAction(true, true, false), 'ok');
+  assert.equal(stallAction(false, false, true), 'reload');
+  assert.equal(stallAction(false, false, false), 'wait');
+  assert.equal(stallAction(false, true, true), 'fail');
 });
 
 test('auto-resume only within the window after an interruption', () => {

@@ -24,14 +24,31 @@ export interface PauseSignals {
 /**
  * Whether a pause is an interruption that may be undone by itself. User pauses (app, headset,
  * lock screen, CarPlay) go through the store, so the engine expects them and they never count.
- * Where the audio session API exists it says exactly when the OS interrupted us. Without it, only
- * a pause while the page was hidden counts: a visible pause from outside is more likely the user
- * (headphones unplugged), and resuming that would play out loud.
+ * Only the audio session API's `interrupted` state counts (a call, Siri). Without the API a pause
+ * from outside is never resumed: it may be a lost output route (CarPlay unplugged, headphones
+ * pulled out, often while the phone is locked), and resuming that would play out loud.
+ * `hidden` is kept in the signals for callers but no longer decides anything.
  */
-export function isInterruption({ expected, audioSessionState, hidden }: PauseSignals): boolean {
+export function isInterruption({ expected, audioSessionState }: PauseSignals): boolean {
   if (expected) return false;
-  if (audioSessionState !== undefined) return audioSessionState === 'interrupted';
-  return hidden;
+  return audioSessionState === 'interrupted';
+}
+
+/** No progress this long after play (or a `waiting`): reload the source in place once. */
+export const STALL_RELOAD_MS = 10_000;
+
+export type StallAction = 'ok' | 'reload' | 'wait' | 'fail';
+
+/**
+ * What the stall watchdog does when its timer fires. `final`: this is the last check (after a
+ * reload, or after a reload was not allowed) and a stall there gives the track up. Otherwise a
+ * stall reloads the source at the same spot when that spot has not been retried yet, else waits
+ * out the rest of the stall time.
+ */
+export function stallAction(progressed: boolean, final: boolean, canRetry: boolean): StallAction {
+  if (progressed) return 'ok';
+  if (final) return 'fail';
+  return canRetry ? 'reload' : 'wait';
 }
 
 /** Whether to try playing again now, `now - interruptedAt` ms after an interruption (null: none pending). */

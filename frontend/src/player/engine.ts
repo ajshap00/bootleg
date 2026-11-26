@@ -6,7 +6,7 @@ import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
 import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
 import { gaplessLead, gaplessStep, silentWav } from './gapless';
-import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, RESUME_STALL_MS } from './interruption';
+import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThreshold } from './listen';
 import type { EndReason, SavedPlay } from './listen';
@@ -221,23 +221,28 @@ class Engine {
       } catch {
         /* unsupported value */
       }
+      // The only place an interruption (call, Siri) ends: the one signal that may resume by itself.
       session.addEventListener('statechange', () => {
-        if (audioSession()?.state !== 'interrupted') this.onReturn();
+        if (audioSession()?.state !== 'interrupted') this.onReturn(true);
       });
     }
+    // iPhone app: the native shell reports a lost output route (CarPlay unplugged, headphones
+    // pulled out). That is always a pause the user did not undo: stop for good, never resume.
+    window.addEventListener('bootleg-route-lost', () => this.onRouteLost());
     // Save the spot whenever the app may be killed next (swiped away from the app switcher).
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         this.savePosition(true);
         this.checkpointHistory();
-      } else this.onReturn();
+      } else this.onReturn(false);
     });
     window.addEventListener('pagehide', () => {
       this.savePosition(true);
       this.checkpointHistory();
     });
-    window.addEventListener('pageshow', () => this.onReturn());
-    window.addEventListener('focus', () => this.onReturn());
+    // Coming back to the app only repairs a dropped source; it never starts playback.
+    window.addEventListener('pageshow', () => this.onReturn(false));
+    window.addEventListener('focus', () => this.onReturn(false));
     this.applyVolume();
     this.restoreLast();
     startHistoryOutbox();
@@ -474,7 +479,10 @@ class Engine {
       return;
     }
     // The held silence keeps the output alive until the next track's load replaces it.
-    if (usePlayerStore.getState().current?.uid === item.uid) usePlayerStore.getState().next(false);
+    // Paused (a restored or adopted track resolving on its own): stay paused; play retries the resolve.
+    const st = usePlayerStore.getState();
+    if (st.playing && st.current?.uid === item.uid) st.next(false);
+    else if (!st.playing) st.setStatus('paused'); // resolveThenLoad showed 'loading'
     if (!usePlayerStore.getState().playing && this.resolvingToken === null) this.pauseEl(this.el);
   }
 
@@ -500,13 +508,15 @@ class Engine {
     p?.catch((err: unknown) => {
       if (!(err instanceof DOMException)) return;
       if (err.name === 'AbortError') return;
+      // A refusal from an older load (or a crossfade's outgoing element) must not pause the current one.
+      if (token !== this.session.token || el !== this.el) return;
       if (err.name === 'NotAllowedError') {
         // Autoplay policy: wait for a user gesture instead of skipping.
         usePlayerStore.setState({ playing: false, status: 'paused' });
         this.onAutoplayBlocked?.();
         return;
       }
-      if (token === this.session.token) this.fail();
+      this.fail();
     });
   }
 
@@ -699,8 +709,16 @@ class Engine {
   }
 
   private onPause(el: HTMLAudioElement): void {
-    // A pause queued by resolveThenLoad arrives after expectPause is reset; it is not the user's.
-    if (this.expectPause || el.ended || this.resolvingToken !== null) return;
+    // Pause events are queued: one the engine caused (a source swap, a pause before a new play)
+    // can arrive after the element was started again. It is stale; acting on it would pause the new track.
+    if (this.expectPause || el.ended || !el.paused) return;
+    if (this.resolvingToken !== null) {
+      // The silence held while a resolve-on-play track resolves was paused from outside (lost route,
+      // OS): the user's intent is now paused, or the match would start by itself when it arrives.
+      // (A pause resolveThenLoad queued itself finds the store already paused.)
+      if (el === this.el && usePlayerStore.getState().playing) usePlayerStore.setState({ playing: false, status: 'paused' });
+      return;
+    }
     const g = this.gaplessPending;
     if (g) {
       // During a gapless handoff iOS may pause the outgoing element as the next one starts.
@@ -757,12 +775,13 @@ class Engine {
    * browser dropped while suspended (paused, it only re-buffers at the same spot), and resume
    * playback a recent interruption stopped. A user's own pause never resumes (applyPlaying clears it).
    */
-  private onReturn(): void {
+  private onReturn(mayResume: boolean): void {
     const s = this.session;
     if (!s.item || this.resolvingToken !== null || this.fade) return;
     const playing = usePlayerStore.getState().playing;
     if (!playing && !s.failed && isDeadSource(this.health())) this.reloadAt(this.el, this.mediaTime());
-    if (playing || this.interruptedAt === null) return;
+    // Only the audio session leaving `interrupted` resumes: opening the app, focus or pageshow never do.
+    if (!mayResume || playing || this.interruptedAt === null) return;
     const resume = shouldAutoResume(this.interruptedAt, Date.now());
     this.interruptedAt = null;
     if (!resume) return;
@@ -777,6 +796,22 @@ class Engine {
       // Needs a tap (iOS): it stays paused at the same spot, source loaded, so one tap resumes at once.
       () => undefined,
     );
+  }
+
+  /**
+   * The output route went away (native shell event). iOS pauses the element that was sounding, but
+   * one still loading or the held silence may carry on, and an interruption noted for the same
+   * pause must not resume later. Pause everything and make paused the user's intent.
+   */
+  private onRouteLost(): void {
+    this.interruptedAt = null;
+    this.clearResumeCheck();
+    if (usePlayerStore.getState().playing) {
+      usePlayerStore.getState().pause(); // applyPlaying(false) silences every element
+    } else {
+      this.stopSilence();
+      this.silenceAll();
+    }
   }
 
   /**
@@ -882,7 +917,7 @@ class Engine {
     if (usePlayerStore.getState().playing) {
       usePlayerStore.getState().setStatus('buffering');
       this.play(el);
-      this.armStall();
+      this.armStall(true);
     }
   }
 
@@ -1117,7 +1152,10 @@ class Engine {
     const el = this.el;
     if (!usePlayerStore.getState().playing || this.fade || (el.paused && !el.ended)) return;
     const other = this.otherEl();
-    if (this.silent === other) return;
+    // Already holding real silence. (The idle element may instead still be sounding an earlier
+    // track's tail, kept by a skip to the preloaded track: swap that for silence, or a second skip
+    // before the new track starts would play the old song under it.)
+    if (this.silent === other && !this.loadedVideo.has(other)) return;
     this.stopSilence();
     this.silent = other;
     void this.playSilence(other);
@@ -1235,14 +1273,38 @@ class Engine {
 
   // ----- failures -----
 
-  private armStall(): void {
+  /**
+   * Stall watchdog while playing is wanted. No progress for STALL_RELOAD_MS: reload the source at
+   * the same spot once (a stream connection that hangs without an error event never recovers by
+   * itself), then give the track up STALL_MS after that. A spot already retried waits out the rest
+   * of STALL_MS. `final`: this check gives up (armed by a reload, or after a refused retry).
+   */
+  private armStall(final = false, ms = final ? STALL_MS : STALL_RELOAD_MS): void {
     this.clearStall();
     const token = this.session.token;
-    const at = this.el.currentTime;
+    const el = this.el;
+    const at = el.currentTime;
     this.stallTimer = window.setTimeout(() => {
-      if (token !== this.session.token || !usePlayerStore.getState().playing) return;
-      if (this.el.currentTime === at || this.el.readyState < 3) this.fail();
-    }, STALL_MS);
+      this.stallTimer = undefined;
+      if (token !== this.session.token || el !== this.el || this.resolvingToken !== null) return;
+      if (!usePlayerStore.getState().playing) return;
+      const s = this.session;
+      const pos = this.mediaTime();
+      const canRetry = s.retryAt === null || pos > s.retryAt + 5;
+      switch (stallAction(el.currentTime !== at && el.readyState >= 3, final, canRetry)) {
+        case 'reload':
+          s.retryAt = pos;
+          this.reloadAt(el, pos); // re-arms the final check
+          return;
+        case 'wait':
+          this.armStall(true, STALL_MS - STALL_RELOAD_MS);
+          return;
+        case 'fail':
+          this.fail();
+          return;
+        default:
+      }
+    }, ms);
   }
 
   private clearStall(): void {

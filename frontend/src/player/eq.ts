@@ -189,6 +189,8 @@ interface Graph {
   filters: BiquadFilterNode[];
   preamp: GainNode;
   limiter: DynamicsCompressorNode;
+  /** Last node before the speakers: held at 0 while nothing plays (see `muteIfIdle`). */
+  out: GainNode;
 }
 
 let graph: Graph | null = null;
@@ -215,6 +217,24 @@ const anyPlaying = () => [...elements].some((el) => !el.paused);
 
 function resume(): void {
   if (graph && graph.ctx.state !== 'running') graph.ctx.resume().catch(() => undefined);
+}
+
+/**
+ * While no element plays, hold the graph's output at silence. WebKit can keep a stalled graph's
+ * last buffer and render it again when the context runs (after a pause, or when the context is
+ * resumed on leaving the app): heard as a second of the paused song. Sound returns on the next play.
+ */
+function muteIfIdle(g: Graph): void {
+  if (anyPlaying()) return;
+  const now = g.ctx.currentTime;
+  g.out.gain.cancelScheduledValues(now);
+  g.out.gain.setValueAtTime(0, now);
+}
+
+function unmute(g: Graph): void {
+  const now = g.ctx.currentTime;
+  g.out.gain.cancelScheduledValues(now);
+  g.out.gain.setValueAtTime(LIMITER_TRIM, now);
 }
 
 function applyGains(): void {
@@ -251,15 +271,19 @@ function buildGraph(): Graph | null {
   trim.gain.value = LIMITER_TRIM;
   filters.reduce<AudioNode>((prev, f) => prev.connect(f), input).connect(preamp);
   preamp.connect(limiter).connect(trim).connect(ctx.destination);
-  const g: Graph = { ctx, input, filters, preamp, limiter };
+  const g: Graph = { ctx, input, filters, preamp, limiter, out: trim };
   // iOS and Chrome suspend or interrupt the context (backgrounding, calls, autoplay policy).
   ctx.addEventListener('statechange', () => {
     if (ctx.state !== 'running' && anyPlaying()) resume();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && anyPlaying()) resume();
-    // Leaving the app while paused: undo eqAfterPause's suspend, so a lock-screen play has a running context.
-    if (document.visibilityState === 'hidden') resume();
+    // Leaving the app while paused: undo eqAfterPause's suspend, so a lock-screen play has a running
+    // context, but silent: a resumed context would otherwise replay the paused song's last buffer.
+    if (document.visibilityState === 'hidden') {
+      muteIfIdle(g);
+      resume();
+    }
   });
   graph = g;
   for (const el of elements) capture(g, el);
@@ -272,6 +296,10 @@ function buildGraph(): Graph | null {
 export function registerEqElement(el: HTMLAudioElement): void {
   elements.add(el);
   if (graph) capture(graph, el);
+  // Any start, including one the OS makes itself after an interruption, brings the sound back.
+  el.addEventListener('playing', () => {
+    if (graph) unmute(graph);
+  });
 }
 
 /** Engine hook: run `fn` whenever elements get captured into the graph. */
@@ -303,6 +331,7 @@ export function setElementLevel(el: HTMLAudioElement, gainDb: number, ramp: bool
 export function eqBeforePlay(): void {
   if (!graph && useEq.getState().enabled) buildGraph();
   resume();
+  if (graph) unmute(graph);
 }
 
 /**
@@ -314,10 +343,13 @@ export function eqBeforePlay(): void {
  */
 export function eqAfterPause(): void {
   const g = graph;
-  if (!g || document.visibilityState !== 'visible') return;
+  if (!g) return;
+  const visible = document.visibilityState === 'visible';
   // A beat later, so the element's pause lands first and a quick pause/play does not churn.
   window.setTimeout(() => {
-    if (graph === g && g.ctx.state === 'running' && !anyPlaying()) g.ctx.suspend().catch(() => undefined);
+    if (graph !== g || anyPlaying()) return;
+    muteIfIdle(g); // also a lock-screen pause, where the context keeps running
+    if (visible && g.ctx.state === 'running') g.ctx.suspend().catch(() => undefined);
   }, 150);
 }
 

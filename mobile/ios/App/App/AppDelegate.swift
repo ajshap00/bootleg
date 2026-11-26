@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import WebKit
 import Capacitor
 
 @UIApplicationMain
@@ -17,7 +18,27 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         } catch {
             print("Bootleg: could not configure the audio session: \(error)")
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChanged(_:)),
+                                               name: AVAudioSession.routeChangeNotification, object: nil)
         return true
+    }
+
+    /// CarPlay unplugged, headphones pulled out, Bluetooth gone: iOS pauses the sounding <audio>
+    /// element, but the web player cannot tell that pause from a call. Tell it, so it stays paused
+    /// (and pauses anything still loading) instead of resuming later out of the phone speaker.
+    @objc func audioRouteChanged(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                for window in windowScene.windows {
+                    guard let vc = window.rootViewController as? CAPBridgeViewController else { continue }
+                    vc.webView?.evaluateJavaScript(
+                        "window.dispatchEvent(new Event('bootleg-route-lost'))", completionHandler: nil)
+                }
+            }
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
