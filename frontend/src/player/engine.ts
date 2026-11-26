@@ -5,7 +5,7 @@ import { isOffline } from '../api/connectivity';
 import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
 import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
-import { gaplessLead, gaplessStep, silentWav } from './gapless';
+import { gaplessLead, gaplessStep, keepMuted, silentWav } from './gapless';
 import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThreshold } from './listen';
@@ -203,6 +203,30 @@ class Engine {
     return el === this.el && this.resolvingToken === null;
   }
 
+  /** For the Media Session: `target` is the element playing the current track. */
+  isCurrentElement(target: EventTarget | null): boolean {
+    return target instanceof HTMLAudioElement && this.isCurrent(target);
+  }
+
+  /**
+   * The only way an element starts: unmuted first, so nothing ever plays muted (see `syncMuted`).
+   * Callers run eqBeforePlay themselves.
+   */
+  private startEl(el: HTMLAudioElement): Promise<void> {
+    el.muted = false;
+    return el.play();
+  }
+
+  /**
+   * Mute every element that is idle and not the current one, unmute the rest (keepMuted). Keeps a
+   * paused leftover or preloaded track from taking over Now Playing on iOS and CarPlay.
+   */
+  private syncMuted(): void {
+    for (const el of [this.primary, this.secondary]) {
+      if (el) el.muted = keepMuted({ current: el === this.el, paused: el.paused, ended: el.ended });
+    }
+  }
+
   start(): void {
     if (this.started) return;
     this.started = true;
@@ -398,6 +422,7 @@ class Engine {
     this.restorePosition = null;
     if (restore?.uid === item.uid) this.applySeek(restore.position);
     if (playing) this.armStall();
+    this.syncMuted(); // a skip to the preloaded track can leave the old one paused on its source
     this.startResume(track);
     this.prepareUpcoming(track);
     if (this.raf === 0 && playing) this.startFrameLoop();
@@ -511,7 +536,7 @@ class Engine {
     el.preload = 'auto';
     eqBeforePlay();
     this.unlock();
-    const p = el.play();
+    const p = this.startEl(el);
     p?.catch((err: unknown) => {
       if (!(err instanceof DOMException)) return;
       if (err.name === 'AbortError') return;
@@ -531,6 +556,7 @@ class Engine {
     this.expectPause = true;
     el.pause();
     this.expectPause = false;
+    this.syncMuted();
   }
 
   private applyPlaying(playing: boolean): void {
@@ -795,7 +821,7 @@ class Engine {
     const el = this.el;
     const token = s.token;
     eqBeforePlay();
-    el.play().then(
+    this.startEl(el).then(
       () => {
         if (token !== this.session.token || el !== this.el || el.paused) return;
         if (!usePlayerStore.getState().playing) usePlayerStore.setState({ playing: true });
@@ -1130,7 +1156,8 @@ class Engine {
     this.pendingSeek.delete(el);
     el.loop = true;
     el.src = silentWav();
-    return el.play().then(
+    // Unmuted: silence keeps the iOS audio session alive, and is too short to win Now Playing.
+    return this.startEl(el).then(
       () => true,
       () => false,
     );
@@ -1217,6 +1244,7 @@ class Engine {
       this.setSource(other, track.videoId, downloadedIdFor(track));
       this.applyVolume();
       this.preload = { el: other, uid: next.uid, videoId: track.videoId };
+      this.syncMuted(); // only preloading: muted until its handoff starts it
     }
     if (step.kind === 'schedule' && this.gaplessTimer === undefined) {
       const token = s.token;
@@ -1238,7 +1266,7 @@ class Engine {
     const pending = { to };
     this.gaplessPending = pending;
     eqBeforePlay();
-    to.play().then(
+    this.startEl(to).then(
       () => {
         if (this.gaplessPending !== pending) {
           if (to === this.el) return;

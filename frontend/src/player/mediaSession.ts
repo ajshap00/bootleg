@@ -1,3 +1,4 @@
+import { getEngine } from './engine';
 import { useProgress } from './progress';
 import { usePlayerStore } from './store';
 
@@ -38,8 +39,9 @@ export function startMediaSession(): void {
   };
   registerHandlers();
 
-  const updatePosition = () => {
-    const { duration, position } = useProgress.getState();
+  const updatePosition = (live?: number) => {
+    const { duration } = useProgress.getState();
+    const position = live ?? useProgress.getState().position;
     if (!(duration > 0) || !Number.isFinite(duration)) return;
     try {
       ms.setPositionState({
@@ -68,10 +70,15 @@ export function startMediaSession(): void {
     });
   };
 
+  const updatePlaybackState = () => {
+    const s = store.getState();
+    ms.playbackState = !s.current ? 'none' : s.playing ? 'playing' : 'paused';
+  };
+
   // A track restored from the last launch shows on the lock screen at its saved spot, paused.
   updateMetadata();
   updatePosition();
-  if (store.getState().current) ms.playbackState = store.getState().playing ? 'playing' : 'paused';
+  if (store.getState().current) updatePlaybackState();
   store.subscribe((s, p) => {
     if (s.current?.uid !== p.current?.uid) {
       updateMetadata();
@@ -79,10 +86,10 @@ export function startMediaSession(): void {
       registerHandlers();
     }
     if (s.playing !== p.playing || s.status !== p.status) {
-      ms.playbackState = !s.current ? 'none' : s.playing ? 'playing' : 'paused';
+      updatePlaybackState();
       updatePosition();
     }
-    if (s.seekRequest !== p.seekRequest) queueMicrotask(updatePosition);
+    if (s.seekRequest !== p.seekRequest) queueMicrotask(() => updatePosition());
   });
   // Duration arrives after metadata loads; position jumps are covered by seek above.
   let lastDuration = 0;
@@ -104,4 +111,17 @@ export function startMediaSession(): void {
     }
   };
   for (const type of ['play', 'playing', 'loadedmetadata']) document.addEventListener(type, onMediaEvent, true);
+
+  // The current track's element started, paused or changed rate: re-send the state and the exact
+  // position at once, so the lock screen and CarPlay never wait for the next periodic update.
+  // A beat later: this capture listener runs before the engine's own handler updates the store.
+  const onCurrentChange = (e: Event) => {
+    if (!getEngine().isCurrentElement(e.target)) return;
+    window.setTimeout(() => {
+      if (!getEngine().isCurrentElement(e.target)) return;
+      updatePlaybackState();
+      updatePosition(getEngine().livePosition());
+    }, 0);
+  };
+  for (const type of ['playing', 'pause', 'ratechange']) document.addEventListener(type, onCurrentChange, true);
 }

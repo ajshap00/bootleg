@@ -75,3 +75,15 @@ export function silentWav(seconds = 0.5): string {
   silentUrl = `data:audio/wav;base64,${btoa(bin)}`;
   return silentUrl;
 }
+
+/**
+ * Whether an audio element is kept muted. iOS picks the Now Playing element (lock screen, CarPlay)
+ * among unmuted ones with a source and a past play, and does not prefer a playing one over a
+ * paused one: the other element, left paused on the previous track (gapless, crossfade, a skip to
+ * the preloaded track) or holding the next one, can win and show "paused" while music plays.
+ * Muting makes it ineligible. Never the current element, and never one still sounding (a crossfade's
+ * outgoing track, a gapless handoff's last moment): every play unmutes its element first.
+ */
+export function keepMuted(el: { current: boolean; paused: boolean; ended: boolean }): boolean {
+  return !el.current && (el.paused || el.ended);
+}

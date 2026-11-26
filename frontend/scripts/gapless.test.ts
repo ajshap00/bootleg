@@ -1,7 +1,7 @@
 // Unit tests for the gapless handoff timing (src/player/gapless.ts). Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DESKTOP_GAPLESS_LEAD_S, GAPLESS_LEAD_S, gaplessLead, gaplessStep, silentWav } from '../src/player/gapless.ts';
+import { DESKTOP_GAPLESS_LEAD_S, GAPLESS_LEAD_S, gaplessLead, gaplessStep, keepMuted, silentWav } from '../src/player/gapless.ts';
 
 test('nothing happens far from the end', () => {
   assert.deepEqual(gaplessStep(120), { kind: 'none' });
@@ -50,4 +50,13 @@ test('the silent source is a valid 8-bit PCM WAV of midpoint samples', () => {
   assert.equal(bin.readUInt16LE(22), 2);
   assert.equal(bin.readUInt32LE(24), 44100);
   assert.ok(bin.subarray(44).every((b) => b === 0x80));
+});
+
+test('only an idle element other than the current one is kept muted', () => {
+  assert.equal(keepMuted({ current: true, paused: false, ended: false }), false);
+  assert.equal(keepMuted({ current: true, paused: true, ended: false }), false); // paused by the user: shows paused
+  assert.equal(keepMuted({ current: true, paused: true, ended: true }), false);
+  assert.equal(keepMuted({ current: false, paused: false, ended: false }), false); // crossfade or gapless tail still sounding
+  assert.equal(keepMuted({ current: false, paused: true, ended: false }), true); // old track left paused, or preloaded next
+  assert.equal(keepMuted({ current: false, paused: true, ended: true }), true);
 });
