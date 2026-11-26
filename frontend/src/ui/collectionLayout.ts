@@ -4,9 +4,13 @@
  * header and list instead of jumping at viewport breakpoints.
  */
 
-/** Header row: cover beside title, actions. */
+/**
+ * Header row: cover beside title, actions. Pulled up over the shell's top offset (-mt-6, see
+ * AppShell) so its tinted gradient runs to the top edge under the back bar, then padded to start
+ * below the bar (--page-top) plus a gap that follows the column.
+ */
 export const COLLECTION_HEADER =
-  'flex items-end gap-[clamp(16px,3.5cqw,32px)] px-[clamp(16px,3.5cqw,32px)] pt-[clamp(24px,5cqw,48px)] pb-[clamp(20px,3.5cqw,32px)]';
+  'flex items-end gap-[clamp(16px,3.5cqw,32px)] px-[clamp(16px,3.5cqw,32px)] -mt-6 pt-[calc(var(--page-top,0px)+clamp(8px,2cqw,24px))] pb-[clamp(20px,3.5cqw,32px)]';
 
 /** Cover art: about 128 px in a narrow main column, up to 232 px in a wide one. */
 export const COLLECTION_COVER = 'w-[clamp(128px,24cqw,232px)] shrink-0 rounded-lg shadow-[0_24px_60px_rgb(0_0_0/0.5)]';
