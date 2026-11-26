@@ -175,6 +175,14 @@ export function useTouchDismiss(
     const onMove = (e: TouchEvent) => {
       const t = e.touches[0];
       if (!start || !t) return;
+      // Something inside claimed the gesture (a held row lifting into a reorder drag, whose own
+      // listener runs first): leave it the touch, and settle the sheet if a jitter had pulled it.
+      if (e.defaultPrevented) {
+        if (dragging) handlers.current.release(y.get(), 0);
+        start = null;
+        dragging = false;
+        return;
+      }
       if (!dragging) {
         const dx = t.clientX - start.x;
         const dy = t.clientY - start.y;

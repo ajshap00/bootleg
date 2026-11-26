@@ -100,14 +100,15 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
     </TrackMenu>
   );
   if (!removable) return menu;
-  // The opaque bg on the swipe layer too, so SwipeRow treats the row as solid.
+  // The opaque bg on the swipe layer too, so SwipeRow treats the row as solid; a see-through row
+  // (no bg) gets SwipeRow's own opaque bg only while displaced.
   return (
     <SwipeRow
       direction="right"
       tone="danger"
       actionLabel="Remove"
       actionIcon="close"
-      className={bg}
+      className={bg || undefined}
       onCommit={() => queueActions.remove(item.uid)}
     >
       {menu}
@@ -117,15 +118,21 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
 
 function ReorderRow({ item, bg, narrow, onDragEnd }: { item: QueueItem; bg: string; narrow?: boolean; onDragEnd: () => void }) {
   const controls = useDragControls();
+  // See-through rows (no bg) turn opaque only while dragged, so the lifted row hides the rows under it.
+  const [dragging, setDragging] = useState(false);
   return (
     <Reorder.Item
       as="div"
       value={item}
       dragListener={false}
       dragControls={controls}
-      onDragEnd={onDragEnd}
+      onDragStart={() => setDragging(true)}
+      onDragEnd={() => {
+        setDragging(false);
+        onDragEnd();
+      }}
       whileDrag={{ scale: 1.02, boxShadow: '0 12px 32px rgb(0 0 0 / 0.5)', zIndex: 2 }}
-      className="relative rounded-sm"
+      className={cn('relative rounded-sm', dragging && !bg && 'bg-elevated')}
     >
       <QueueRow item={item} bg={bg} narrow={narrow} onDragStart={(e) => controls.start(e)} />
     </Reorder.Item>
@@ -145,7 +152,10 @@ function SectionHeader({ children, action, label }: { children: React.ReactNode;
 }
 
 export interface QueueProps {
-  /** Tailwind background class for rows; opaque so a dragged row hides the rows under it. */
+  /**
+   * Tailwind background class for rows; opaque so a dragged row hides the rows under it. An empty
+   * string leaves rows see-through (a glass sheet): they turn opaque only while dragged or swiped.
+   */
   rowBg?: string;
   className?: string;
   /** The desktop side panel: see RowProps.narrow. */

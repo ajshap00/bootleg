@@ -83,10 +83,25 @@ function Overlay() {
   // The finger drives this value (drag, art touch); releases, the entrance and the close slide run as
   // compositor animations (WAAPI) on the root, so a busy main thread cannot stall them.
   const y = useMotionValue(0);
-  const view = useNowPlayingUi((s) => s.view);
+  // Phones show the queue in a glass sheet over the page (the artwork stays); desktop swaps the
+  // artwork for the queue panel instead.
+  const desktop = useIsDesktop();
+  const storeView = useNowPlayingUi((s) => s.view);
+  // Anything that opens (or switches) a phone's overlay to the queue view gets the sheet instead:
+  // the page keeps the artwork, and the store's view goes back to it before paint.
+  const phoneQueueView = !desktop && storeView === 'queue';
+  const view = phoneQueueView ? 'art' : storeView;
   const toggleView = useNowPlayingUi((s) => s.toggleView);
   const [moreOpen, setMoreOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
+  const overlayOpen = useNowPlayingUi((s) => s.open);
+  const [queueOpen, setQueueOpen] = useState(false);
+  if (phoneQueueView && !queueOpen) setQueueOpen(true);
+  useLayoutEffect(() => {
+    if (phoneQueueView) useNowPlayingUi.getState().toggleView('queue');
+  }, [phoneQueueView]);
+  const queueSheet = queueOpen && overlayOpen && !desktop;
+  const toggleQueue = () => (desktop ? toggleView('queue') : setQueueOpen((o) => !o));
 
   const root = useRef<HTMLDivElement>(null);
   const sheet = useSheetSlide(root, y, {
@@ -300,7 +315,7 @@ function Overlay() {
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
               <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
-              <PlayerToggle icon="queue" label="Queue" active={view === 'queue'} onClick={() => toggleView('queue')} />
+              <PlayerToggle icon="queue" label="Queue" active={desktop ? view === 'queue' : queueSheet} onClick={toggleQueue} />
             </div>
           </div>
         </motion.div>
@@ -332,6 +347,10 @@ function Overlay() {
             />
           </li>
         </ul>
+      </Sheet>
+      {/* Closes with the overlay too (a ContextLink in it navigates away), so both slide off together. */}
+      <Sheet open={queueSheet} onClose={() => setQueueOpen(false)} title="Queue" className="h-[78dvh]" ownScroll>
+        <Queue rowBg="" />
       </Sheet>
       <Sheet open={sleepOpen} onClose={() => setSleepOpen(false)} title="Sleep timer">
         <SleepTimerPicker onDone={() => setSleepOpen(false)} />

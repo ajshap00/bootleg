@@ -19,6 +19,11 @@ export interface SheetProps {
   title?: string;
   children: ReactNode;
   className?: string;
+  /**
+   * The body owns its scrolling (a list with its own scroller): the sheet's content area stops
+   * scrolling and padding, and only clears the home indicator. Give the panel a height via className.
+   */
+  ownScroll?: boolean;
 }
 
 /**
@@ -30,7 +35,7 @@ export function Sheet(props: SheetProps) {
   return createPortal(<AnimatePresence>{props.open && <SheetPanel {...props} />}</AnimatePresence>, document.body);
 }
 
-function SheetPanel({ onClose, title, children, className }: SheetProps) {
+function SheetPanel({ onClose, title, children, className, ownScroll }: SheetProps) {
   const controls = useDragControls();
   const reduce = useIsReducedMotion();
   // The finger drives this value; the entrance and releases run as compositor animations (WAAPI)
@@ -119,7 +124,14 @@ function SheetPanel({ onClose, title, children, className }: SheetProps) {
           {title && <h2 className="px-5 pt-3 pb-2 text-sub font-bold text-fg">{title}</h2>}
           {!title && <div className="h-3" />}
         </div>
-        <div ref={setContent} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(16px,var(--safe-bottom))]">
+        <div
+          ref={setContent}
+          className={
+            ownScroll
+              ? 'min-h-0 flex-1 overflow-hidden pb-[var(--safe-bottom)]'
+              : 'min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(16px,var(--safe-bottom))]'
+          }
+        >
           {children}
         </div>
       </motion.div>
