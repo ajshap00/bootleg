@@ -13,6 +13,8 @@ import type { RecentEntity } from './recentStore';
 import type { TopPick } from './rank';
 import { SourceIcon } from './SourceIcon';
 import { TrackMenu } from '../tracks/TrackMenu';
+import { addToQueueWithUndo } from '../tracks/trackMenuItems';
+import { SwipeRow } from '../../ui/SwipeRow';
 
 
 
@@ -70,7 +72,13 @@ export function TopResultCard({ pick, queue, context, onInteract }: { pick: TopP
     <section aria-label="Top result">
       <h2 className="mb-3 flex min-h-11 items-end text-heading font-bold text-fg">Top result</h2>
       {/* A song gets the song menu on right-click / long-press (add to playlist, queue, ...). */}
-      {top.type === 'track' ? <TrackMenu track={top.track}>{card}</TrackMenu> : card}
+      {top.type === 'track' ? (
+        <SwipeRow actionLabel="Queue" actionIcon="queue" rounded="rounded-lg" onCommit={() => addToQueueWithUndo(top.track)}>
+          <TrackMenu track={top.track}>{card}</TrackMenu>
+        </SwipeRow>
+      ) : (
+        card
+      )}
     </section>
   );
 }

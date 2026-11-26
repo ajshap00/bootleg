@@ -7,6 +7,7 @@ import { Pressable } from '../ui/Pressable';
 import { ContextMenuTrigger } from '../ui/ContextMenu';
 import { TrackMenu } from '../features/tracks/TrackMenu';
 import { VirtualList } from '../ui/VirtualList';
+import { SwipeRow } from '../ui/SwipeRow';
 import { cn } from '../ui/cn';
 import { trackDuration } from '../features/tracks/duration';
 import { ContextLink } from './TrackLinks';
@@ -34,7 +35,10 @@ interface RowProps {
   narrow?: boolean;
 }
 
-/** Queue entry with the song menu ("Remove from Queue" lives there, not behind a swipe). */
+/**
+ * Queue entry with the song menu. Removable rows (not the playing one, not a read-only remote
+ * queue) also remove on a right swipe, the same action as the menu's "Remove from Queue".
+ */
 function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps) {
   const playing = useDisplayPlaying();
   const { track } = item;
@@ -89,10 +93,25 @@ function QueueRow({ item, bg, current, readOnly, onDragStart, narrow }: RowProps
       )}
     </div>
   );
-  return (
-    <TrackMenu track={track} queueUid={current || readOnly ? undefined : item.uid} onHoldDrag={onDragStart}>
+  const removable = !current && !readOnly;
+  const menu = (
+    <TrackMenu track={track} queueUid={removable ? item.uid : undefined} onHoldDrag={onDragStart}>
       {body}
     </TrackMenu>
+  );
+  if (!removable) return menu;
+  // The opaque bg on the swipe layer too, so SwipeRow treats the row as solid.
+  return (
+    <SwipeRow
+      direction="right"
+      tone="danger"
+      actionLabel="Remove"
+      actionIcon="close"
+      className={bg}
+      onCommit={() => queueActions.remove(item.uid)}
+    >
+      {menu}
+    </SwipeRow>
   );
 }
 

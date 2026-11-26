@@ -18,18 +18,29 @@ export interface SwipeRowProps {
   /** Extra foreground classes. Without a bg class the row is see-through at rest and opaque (--bg) while displaced. */
   className?: string;
   disabled?: boolean;
+  /** Corner rounding of the clipping frame; match the row's own (default 'rounded-sm'). */
+  rounded?: string;
 }
 
 /** Released moving outward faster than this (px/ms), any travel commits. */
 const FLICK_VELOCITY = 0.7;
+/** Release-to-rest glide, slower than the browser's own snap. */
+const RETURN_MS = 340;
+/** Landing bounce: overshoot (px) past rest, only after at least BOUNCE_MIN_TRAVEL px of travel. */
+const BOUNCE_PX = 7;
+const BOUNCE_MS = 360;
+const BOUNCE_MIN_TRAVEL = 12;
+
+const easeOutCubic = (p: number) => 1 - (1 - p) ** 3;
 
 /**
  * Swipe to reveal an action. Past the threshold it arms, ticks, and commits on release.
  *
- * The row sits in a natively scrolling strip next to an empty slot of its own width, snapping back
- * to the row: the browser moves it (on iOS on the compositor, with native rubber-banding and
+ * The row sits in a natively scrolling strip next to an empty slot of its own width: while the
+ * finger is down the browser moves it (on iOS on the compositor, with native rubber-banding and
  * direction locking against the list's vertical scroll), and a passive scroll listener only fades
- * the action in. Touch only: a mouse or trackpad never swipes (desktop rows have their menus).
+ * the action in. On release the row eases back to rest itself and lands with a small bounce.
+ * Touch only: a mouse or trackpad never swipes (desktop rows have their menus).
  */
 export function SwipeRow({
   children,
@@ -41,6 +52,7 @@ export function SwipeRow({
   threshold = 0.3,
   className,
   disabled,
+  rounded = 'rounded-sm',
 }: SwipeRowProps) {
   const strip = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLDivElement>(null);
@@ -79,7 +91,67 @@ export function SwipeRow({
       if (icon.current) icon.current.style.transform = `scale(${armed ? 1.12 : 0.5 + 0.5 * reveal})`;
       if (!solid) row.current?.classList.toggle('bg-bg', t > 0.5);
     };
+    // Release takeover: native snapping returns the row too briskly, so on release the strip stops
+    // scrolling natively (no snap, overflow hidden kills momentum) and eases scrollLeft back to 0
+    // itself. Programmatic scrolls still fire `scroll`, so the fade and arm logic above keep working.
+    let frame = 0;
+    let bounce: Animation | undefined;
+    const freeze = () => {
+      el.style.scrollSnapType = 'none';
+      el.style.overflowX = 'hidden';
+    };
+    const release = () => {
+      el.style.scrollSnapType = '';
+      el.style.overflowX = '';
+    };
+    const stopReturn = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      bounce?.cancel();
+      bounce = undefined;
+      release();
+    };
+    const settle = (from: number) => {
+      const distance = Math.abs(from);
+      if (distance < 0.5) return;
+      freeze();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        el.scrollLeft = 0;
+        release();
+        return;
+      }
+      const start = performance.now();
+      const step = (now: number) => {
+        const p = Math.min(1, (now - start) / RETURN_MS);
+        el.scrollLeft = from * (1 - easeOutCubic(p));
+        if (p < 1) {
+          frame = requestAnimationFrame(step);
+          return;
+        }
+        frame = 0;
+        release();
+        // Overshoot past rest in the direction of travel (away from the reveal side), then settle.
+        if (distance > BOUNCE_MIN_TRAVEL && row.current?.animate) {
+          const o = BOUNCE_PX * sign;
+          bounce = row.current.animate(
+            [
+              { transform: 'translateX(0)' },
+              { transform: `translateX(${o}px)` },
+              { transform: `translateX(${-o * 0.3}px)` },
+              { transform: 'translateX(0)' },
+            ],
+            { duration: BOUNCE_MS, easing: 'ease-out' },
+          );
+          bounce.onfinish = () => {
+            bounce = undefined;
+          };
+        }
+      };
+      frame = requestAnimationFrame(step);
+    };
     const onTouchStart = () => {
+      // A new touch catches the row wherever the return animation has it and scrolls natively again.
+      stopReturn();
       touching = true;
       velocity = 0;
       last = { t: performance.now(), travel: travel() };
@@ -92,12 +164,14 @@ export function SwipeRow({
         commit.current();
         navigator.vibrate?.(14);
       }
+      settle(el.scrollLeft);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
+      stopReturn();
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchend', onTouchEnd);
@@ -108,7 +182,7 @@ export function SwipeRow({
   if (disabled) return <div className={className}>{children}</div>;
 
   return (
-    <div className="relative overflow-hidden rounded-sm">
+    <div className={cn('relative overflow-hidden', rounded)}>
       <div
         ref={action}
         aria-hidden="true"
