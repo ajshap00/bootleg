@@ -7,6 +7,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import PurePath
@@ -142,15 +143,87 @@ async def _run(name: str, fn: Callable[[], Awaitable[list[s.Track]]]) -> list[s.
     return []
 
 
+# Interactive play path only (`resolve_track`): start the leading YT Music searches at once
+# instead of one after another. A context variable, so bulk imports and background matching,
+# which never set it, stay sequential (thousands of rows must not triple the YouTube calls).
+parallel_cascade: ContextVar[bool] = ContextVar("parallel_cascade", default=False)
+PARALLEL_NAMES = frozenset({"isrc", "songs", "songs_alt", "videos"})  # SoundCloud / plain YouTube stay sequential
+PARALLEL_MAX = 4
+
+
+class _SlotsBusy(Exception):
+    """A pre-started search found every YouTube slot taken. Not an ExtractionError, so `_run`
+    passes it straight up instead of retrying; the cascade runs the strategy again in turn."""
+
+
+def _no_slot_retry(fn: Callable[[], Awaitable[list[s.Track]]]) -> Callable[[], Awaitable[list[s.Track]]]:
+    async def call() -> list[s.Track]:
+        try:
+            return await fn()
+        except yt.SlotsFullError as exc:
+            raise _SlotsBusy from exc
+    return call
+
+
+def _prestart(plan: list[Strategy]) -> dict[int, asyncio.Task]:
+    """Tasks for the leading run of YT Music strategies (at most PARALLEL_MAX), by plan index."""
+    lead = 0
+    while lead < min(len(plan), PARALLEL_MAX) and plan[lead][0] in PARALLEL_NAMES:
+        lead += 1
+    if lead < 2:
+        return {}
+    return {i: asyncio.ensure_future(_run(name, _no_slot_retry(fn))) for i, (name, fn) in enumerate(plan[:lead])}
+
+
+async def _outcome(name: str, fn: Callable[[], Awaitable[list[s.Track]]], task: asyncio.Task | None) -> list[s.Track]:
+    """A strategy's result: its pre-started task's, else run now. A pre-started call refused because
+    every YouTube slot was taken runs again here, in turn, as the sequential cascade would."""
+    if task is None:
+        return await _run(name, fn)
+    try:
+        return await task
+    except _SlotsBusy:
+        return await _run(name, fn)
+
+
 async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
-    """Try strategies until one yields a confident match; rank every candidate seen. Returns (result, any_failed)."""
+    """Try strategies until one yields a confident match; rank every candidate seen. Returns (result, any_failed).
+
+    With `parallel_cascade` set, the leading YT Music searches start together, but results are
+    still taken strictly in strategy order: a strategy counts only after every earlier one has
+    finished and missed the threshold, so the answer is the sequential one, sooner. Searches not
+    reached are cancelled."""
+    plan = strategies(row, mode)
+    started = _prestart(plan) if parallel_cascade.get() else {}
+    try:
+        return _finish(row, *await _consume(row, plan, started))
+    finally:
+        left = [t for t in started.values() if not t.done()]
+        for task in left:
+            task.cancel()
+        if left:
+            await asyncio.gather(*left, return_exceptions=True)
+        for task in started.values():  # retrieve exceptions of tasks never awaited
+            if task.done() and not task.cancelled():
+                task.exception()
+
+
+def _finish(row: sm.CsvRow, pool: list[s.Track], failed: bool) -> tuple[MatchResult, bool]:
+    ranked = sm.rank(row, pool)
+    if not ranked:
+        return MatchResult(), failed
+    (best, conf), rest = ranked[0], ranked[1:5]
+    return MatchResult(best, conf, [t for t, _ in rest]), failed
+
+
+async def _consume(row: sm.CsvRow, plan: list[Strategy], started: dict[int, asyncio.Task]) -> tuple[list[s.Track], bool]:
     pool: list[s.Track] = []
     failed = False
     errors = ran = 0
-    for name, fn in strategies(row, mode):
+    for i, (name, fn) in enumerate(plan):
         ran += 1
         try:
-            found = await _run(name, fn)
+            found = await _outcome(name, fn, started.get(i))
         except Exception as exc:  # noqa: BLE001 - one failed strategy must not sink the row
             log.info("import search %s failed for %r: %s", name, row.title, exc)
             errors += 1
@@ -164,12 +237,7 @@ async def cascade(row: sm.CsvRow, mode: str) -> tuple[MatchResult, bool]:
         ranked = sm.rank(row, pool)
         if ranked and ranked[0][1] >= sm.STOP_THRESHOLD:
             break
-    failed = failed or (ran > 0 and errors == ran)
-    ranked = sm.rank(row, pool)
-    if not ranked:
-        return MatchResult(), failed
-    (best, conf), rest = ranked[0], ranked[1:5]
-    return MatchResult(best, conf, [t for t, _ in rest]), failed
+    return pool, failed or (ran > 0 and errors == ran)
 
 
 async def match_row(row: sm.CsvRow, mode: str = "full") -> MatchResult:
@@ -542,7 +610,12 @@ async def resolve_track(track_id: str) -> s.Track:
     row = await resolve_source(track_id)
     if row is None:
         raise ApiError(404, "unknown track")
-    best = pick_match(row, await match_row(row))
+    token = parallel_cascade.set(True)  # someone is waiting to hear it: search in parallel
+    try:
+        result = await match_row(row)
+    finally:
+        parallel_cascade.reset(token)
+    best = pick_match(row, result)
     if best is None:
         raise ApiError(404, "no playable match found")
     return best

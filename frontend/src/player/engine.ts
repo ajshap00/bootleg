@@ -12,6 +12,7 @@ import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThre
 import type { EndReason, SavedPlay } from './listen';
 import { levelGainDb, sliderGain, volumeFactor } from './leveling';
 import { setProgress, useProgress } from './progress';
+import { createLimiter } from './limit';
 import { isResolveOnPlay, isResolveOnPlayId, resolveTrack } from './resolveOnPlay';
 import { withResolvedAudio } from './resolvedTrack';
 import { usePlayerStore } from './store';
@@ -22,6 +23,8 @@ const STALL_MS = 30_000;
 const RESUME_MIN_DURATION = 600;
 const RESUME_INTERVAL_MS = 10_000;
 const PREPARE_TTL_MS = 20 * 60_000;
+/** Upcoming queue entries whose streams are prepared ahead of time. */
+const PREPARE_UPCOMING = 5;
 const MAX_CONSECUTIVE_FAILURES = 5;
 /** Position publish rate. A bar moves about 2 px/s, so 4 Hz is indistinguishable from per-frame. */
 const PUBLISH_MS = 250;
@@ -74,7 +77,7 @@ interface Session {
   maxTime: number;
   /** performance.now() when currentTime last moved forward (or the user seeked). */
   progressAt: number;
-  /** The track has started playing: upcoming tracks may now be prepared (they would compete with its start). */
+  /** The track has started playing. */
   started: boolean;
   /** Media time of the last in-place reload after a mid-track network error (one retry per spot). */
   retryAt: number | null;
@@ -151,6 +154,10 @@ class Engine {
   private restoredPlay: SavedPlay | null = null;
   private failures = 0;
   private started = false;
+  /** Upcoming prepares run two at a time, apart from on-screen list prefetch, so the next track never waits behind a list. */
+  private prepareLimit = createLimiter(2);
+  /** Queue uids with a prepare waiting or running. */
+  private preparing = new Set<string>();
   /** Date.now() of a pause the OS forced (call, Siri, other audio); cleared by any user play or pause. */
   private interruptedAt: number | null = null;
   private resumeCheckTimer: number | undefined;
@@ -1449,16 +1456,27 @@ class Engine {
     api.put(`/api/resume/${encodeURIComponent(track.id)}`, { position: 0 }).catch(() => undefined);
   }
 
-  /** Resolve the next tracks' streams ahead of time, once the current track has started. */
+  /**
+   * Resolve the next tracks' streams ahead of time, next entry first, two at a time. Runs on load
+   * and whenever the queue or Next Up changes; entries already waiting for a slot are not queued twice.
+   */
   private prepareUpcoming(current: Track): void {
-    if (!this.session.started) return;
-    for (const item of usePlayerStore.getState().getUpcoming(2)) {
-      if (isResolveOnPlay(item.track)) {
-        // Fold the match's audio into the queue now, so the stream gets prepared.
-        resolveTrack(item.track.videoId)
-          .then((match) => match && usePlayerStore.getState().replaceTrack(item.uid, withResolvedAudio(item.track, match)))
-          .catch(() => undefined);
-      } else if (item.track.videoId !== current.videoId) prepareStream(item.track.videoId);
+    for (const item of usePlayerStore.getState().getUpcoming(PREPARE_UPCOMING)) {
+      if (this.preparing.has(item.uid)) continue;
+      if (!isResolveOnPlay(item.track) && item.track.videoId === current.videoId) continue;
+      this.preparing.add(item.uid);
+      this.prepareLimit.run(() => {
+        const done = isResolveOnPlay(item.track)
+          ? // Fold the match's audio into the queue now and warm its stream here: the queue change
+            // this causes skips the entry, which is still marked as preparing.
+            resolveTrack(item.track.videoId).then((match) => {
+              if (!match) return;
+              usePlayerStore.getState().replaceTrack(item.uid, withResolvedAudio(item.track, match));
+              return prepareStream(match.videoId);
+            })
+          : prepareStream(item.track.videoId);
+        return done.catch(() => undefined).finally(() => this.preparing.delete(item.uid));
+      });
     }
   }
 
@@ -1485,28 +1503,27 @@ let onLoudness: ((videoId: string) => void) | null = null;
 
 /**
  * Ask the server to resolve a stream URL ahead of playback; deduped per video for PREPARE_TTL_MS.
- * The answer's loudness is kept for volume leveling.
+ * The answer's loudness is kept for volume leveling. Settles (never rejects) when done or skipped.
  */
-export function prepareStream(videoId: string): void {
+export function prepareStream(videoId: string): Promise<void> {
   if (isResolveOnPlayId(videoId)) {
     // Pre-resolve the track (the engine swaps it in when it plays), then warm the match's stream.
-    resolveTrack(videoId)
-      .then((match) => match && prepareStream(match.videoId))
+    return resolveTrack(videoId)
+      .then((match) => (match ? prepareStream(match.videoId) : undefined))
       .catch(() => undefined);
-    return;
   }
   const now = Date.now();
   const at = prepared.get(videoId);
-  if (at !== undefined && now - at < PREPARE_TTL_MS) return;
+  if (at !== undefined && now - at < PREPARE_TTL_MS) return Promise.resolve();
   prepared.set(videoId, now);
-  api
+  return api
     .post<{ loudnessDb?: number | null }>(`/api/stream/${encodeURIComponent(videoId)}/prepare`)
     .then((r) => {
       const known = loudness.has(videoId);
       loudness.set(videoId, typeof r.loudnessDb === 'number' ? r.loudnessDb : null);
       if (!known) onLoudness?.(videoId);
     })
-    .catch(() => prepared.delete(videoId));
+    .catch(() => void prepared.delete(videoId));
 }
 
 let instance: Engine | null = null;

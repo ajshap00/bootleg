@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { Label, Track } from '../../api/types';
 import { usePlayerStore } from '../../player/store';
+import { usePrepareFirst } from '../../player/usePrepareFirst';
 import type { PlaybackContext } from '../../player/store';
 import { VirtualList } from '../../ui/VirtualList';
 import { TrackRow } from './TrackRow';
@@ -42,6 +43,7 @@ export function TrackList({
   rowClassName,
   columns,
 }: TrackListProps) {
+  usePrepareFirst(tracks.map((t) => t.videoId));
   const latest = useRef({ tracks, playTracks, context });
   useEffect(() => {
     latest.current = { tracks, playTracks, context };

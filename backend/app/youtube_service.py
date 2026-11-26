@@ -75,6 +75,10 @@ class ExtractionError(Exception):
         super().__init__(self.message)
 
 
+class SlotsFullError(ExtractionError):
+    """Every upstream slot is taken: the call never started (`_call` fails fast)."""
+
+
 def is_not_found(exc: BaseException) -> bool:
     """The id names nothing on YouTube (not a failed call): ytmusicapi rejects it (user error, or HTTP 400
     "Request contains an invalid argument."), the browse answer has no `contents` at all, or yt-dlp
@@ -481,7 +485,7 @@ async def _call(what: str, fn, *args, _pool: threading.BoundedSemaphore = _slots
     """
     if not _pool.acquire(blocking=False):
         log.warning("%s: too many YouTube calls in flight", what)
-        raise ExtractionError(what, "too many YouTube calls in flight")
+        raise SlotsFullError(what, "too many YouTube calls in flight")
     slot = _Slot(_pool)
     try:
         return await anyio.to_thread.run_sync(

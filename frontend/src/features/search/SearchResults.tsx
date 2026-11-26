@@ -5,6 +5,7 @@ import { TrackRow } from '../tracks/TrackRow';
 import { entityOf } from './topResultView';
 import type { RecentEntity } from './recentStore';
 import { usePlayerStore } from '../../player/store';
+import { usePrepareFirst } from '../../player/usePrepareFirst';
 import type { PlaybackContext } from '../../player/store';
 import { IconButton } from '../../ui/IconButton';
 import { Pressable } from '../../ui/Pressable';
@@ -147,6 +148,15 @@ export function SearchResultsView({
 }) {
   const context: PlaybackContext = { kind: 'search', label: `Search: ${r.query}`, route: `/search?q=${encodeURIComponent(r.query)}` };
   const songTracks = r.songs.map((h) => h.track);
+  // Warm the songs this view shows, top result first.
+  const topTrack = r.top?.kind === 'song' ? r.top.hit.track : r.top?.top.type === 'track' ? r.top.top.track : null;
+  const shownSongs =
+    chip === 'all' ? [...(topTrack ? [topTrack] : []), ...songTracks]
+    : chip === 'songs' ? songTracks
+    : chip === 'soundcloud' ? r.scTracks.map((h) => h.track)
+    : chip === 'youtube' ? r.youtube.map((h) => h.track)
+    : [];
+  usePrepareFirst(shownSongs.map((t) => t.videoId));
 
   switch (chip) {
     case 'songs':

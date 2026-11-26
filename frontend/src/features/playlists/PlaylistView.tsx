@@ -12,6 +12,7 @@ import {
 import type { Playlist } from '../../api/types';
 import { useIsDesktop } from '../../layout/useMediaQuery';
 import { usePlayerStore } from '../../player/store';
+import { usePrepareFirst } from '../../player/usePrepareFirst';
 import { playOrToggle, useIsPlayingNow } from '../../player/playSource';
 import type { PlaybackContext } from '../../player/store';
 import { Button } from '../../ui/Button';
@@ -120,6 +121,7 @@ export function PlaylistView({ playlist, onShare }: PlaylistViewProps) {
     () => (filtering ? entries.flatMap((entry, i) => (matchesTrack(entry.track, words) ? [{ entry, i }] : [])) : null),
     [entries, words, filtering],
   );
+  usePrepareFirst(shownRows ? shownRows.map((r) => r.entry.track.videoId) : tracks.map((t) => t.videoId));
   const empty = entries.length === 0;
   const syncing = entries.some((e) => e.entryId < 0);
   const seconds = tracks.reduce((sum, t) => sum + t.duration, 0);

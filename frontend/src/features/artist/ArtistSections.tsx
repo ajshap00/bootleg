@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Track, UnofficialRelease } from "../../api/types";
 import type { PlaybackContext } from "../../player/store";
 import { usePlayerStore } from "../../player/store";
+import { usePrepareFirst } from "../../player/usePrepareFirst";
 import { useNavigate } from "react-router";
 import { IconButton } from "../../ui/IconButton";
 import { Pressable } from "../../ui/Pressable";
@@ -39,6 +40,7 @@ export function TopSongs({
 }) {
   const [all, setAll] = useState(false);
   const shown = all ? tracks : tracks.slice(0, TOP_SONGS_COLLAPSED);
+  usePrepareFirst(shown.map((t) => t.videoId));
   return (
     <section className="flex flex-col gap-1">
       <SectionTitle>{title}</SectionTitle>
