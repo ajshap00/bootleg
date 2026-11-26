@@ -349,7 +349,7 @@ function Overlay() {
         </ul>
       </Sheet>
       {/* Closes with the overlay too (a ContextLink in it navigates away), so both slide off together. */}
-      <Sheet open={queueSheet} onClose={() => setQueueOpen(false)} title="Queue" className="h-[78dvh]" ownScroll>
+      <Sheet open={queueSheet} onClose={() => setQueueOpen(false)} title="Queue" className="h-[78dvh] w-[calc(100%-24px)]" ownScroll clear>
         <Queue rowBg="" />
       </Sheet>
       <Sheet open={sleepOpen} onClose={() => setSleepOpen(false)} title="Sleep timer">

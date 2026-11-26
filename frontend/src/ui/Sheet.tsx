@@ -24,7 +24,12 @@ export interface SheetProps {
    * scrolling and padding, and only clears the home indicator. Give the panel a height via className.
    */
   ownScroll?: boolean;
+  /** See-through variant: a lighter glass and a lighter dim, so the page behind shows more. */
+  clear?: boolean;
 }
+
+/** `clear` panel fill: the float glass at about half its opacity. */
+const CLEAR_BG = 'linear-gradient(var(--glass-tint), var(--glass-tint)), rgb(26 26 32 / 0.42)';
 
 /**
  * Bottom sheet. Drag the handle or header down to dismiss, or the content once it is scrolled to
@@ -35,7 +40,7 @@ export function Sheet(props: SheetProps) {
   return createPortal(<AnimatePresence>{props.open && <SheetPanel {...props} />}</AnimatePresence>, document.body);
 }
 
-function SheetPanel({ onClose, title, children, className, ownScroll }: SheetProps) {
+function SheetPanel({ onClose, title, children, className, ownScroll, clear }: SheetProps) {
   const controls = useDragControls();
   const reduce = useIsReducedMotion();
   // The finger drives this value; the entrance and releases run as compositor animations (WAAPI)
@@ -81,7 +86,7 @@ function SheetPanel({ onClose, title, children, className, ownScroll }: SheetPro
     <div className="fixed inset-0 z-sheet flex items-end justify-center" role="presentation">
       <motion.div
         ref={backdrop}
-        className="absolute inset-0 bg-black/50"
+        className={cn('absolute inset-0', clear ? 'bg-black/25' : 'bg-black/50')}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -101,7 +106,7 @@ function SheetPanel({ onClose, title, children, className, ownScroll }: SheetPro
         animate={reduce ? { opacity: 1, transition: fade } : undefined}
         exit={reduce ? { opacity: 0, transition: fade } : { y: '100%', transition: springs.sheet }}
         // Its own compositing layer: drag and slides move it without repainting what is under it.
-        style={{ y, willChange: 'transform' }}
+        style={{ y, willChange: 'transform', ...(clear && { background: CLEAR_BG }) }}
         drag={reduce ? false : 'y'}
         dragControls={controls}
         dragListener={false}
