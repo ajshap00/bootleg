@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { useAddToPlaylist, useCreatePlaylist } from '../../api/mutations';
+import { useAddToPlaylist, useCreatePlaylist, useRemoveFromPlaylist } from '../../api/mutations';
 import { qk, usePlaylists } from '../../api/queries';
-import type { Playlist, PlaylistSummary, Track } from '../../api/types';
+import type { Playlist, PlaylistEntry, PlaylistSummary, Track } from '../../api/types';
 import { Icon } from '../../ui/Icons';
 import { Pressable } from '../../ui/Pressable';
 import { Skeleton } from '../../ui/Skeleton';
@@ -35,6 +35,7 @@ function PickerBody({ tracks, close }: { tracks: Track[]; close: () => void }) {
   const [creating, setCreating] = useState(false);
   const { data: playlists, isPending } = usePlaylists();
   const add = useAddToPlaylist();
+  const remove = useRemoveFromPlaylist();
   const create = useCreatePlaylist();
 
   const single = tracks.length === 1 ? tracks[0] : undefined;
@@ -46,15 +47,19 @@ function PickerBody({ tracks, close }: { tracks: Track[]; close: () => void }) {
       staleTime: 30_000,
     })),
   });
-  const contains = (i: number) => !!single && !!details[i]?.data?.entries.some((e) => e.track.id === single.id);
+  /** The single track's entry in playlist i, when it is already there. */
+  const entryIn = (i: number) => (single ? details[i]?.data?.entries.find((e) => e.track.id === single.id) : undefined);
 
-  const addTo = (p: PlaylistSummary, already: boolean) => {
+  // A playlist that already has the song toggles it off (the removal toast offers Undo).
+  const toggle = (p: PlaylistSummary, entry: PlaylistEntry | undefined) => {
     close();
-    if (already) {
-      toast(`Already in ${p.name}`);
+    if (!entry) {
+      add.mutate({ playlistId: p.id, tracks });
       return;
     }
-    add.mutate({ playlistId: p.id, tracks });
+    // A just-added entry has a temporary negative id until the server confirms it.
+    if (entry.entryId > 0) remove.mutate(p.id, entry.entryId);
+    else toast(`Already in ${p.name}`);
   };
 
   if (creating) {
@@ -91,15 +96,21 @@ function PickerBody({ tracks, close }: { tracks: Track[]; close: () => void }) {
           </div>
         ))}
       {playlists?.map((p, i) => {
-        const already = contains(i);
+        const entry = entryIn(i);
         return (
-          <Pressable key={p.id} pressScale={0.98} className={ROW} onClick={() => addTo(p, already)}>
+          <Pressable
+            key={p.id}
+            pressScale={0.98}
+            className={ROW}
+            onClick={() => toggle(p, entry)}
+            aria-label={entry ? `Remove from ${p.name}` : `Add to ${p.name}`}
+          >
             <Mosaic urls={p.coverUrl ? [p.coverUrl] : p.mosaic} size={48} shape="sm" iconSize={20} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body font-semibold text-fg">{p.name}</span>
               <span className="block truncate text-caption text-fg-2">{pluralSongs(p.trackCount)}</span>
             </span>
-            {already && <Icon name="check" size={20} className="shrink-0 text-accent" aria-label="Already added" />}
+            {entry && <Icon name="check" size={20} className="shrink-0 text-accent" aria-label="Already added" />}
           </Pressable>
         );
       })}
