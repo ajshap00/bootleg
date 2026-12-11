@@ -129,6 +129,10 @@ To keep the setting for automatic builds too, add a repository variable named
 `IOS_APP_BOUND_DOMAINS` with the same value (**Settings > Secrets and variables > Actions >
 Variables**).
 
+With downloads on, the app also opens without a connection (or with the PC off): when the server
+does not answer, it opens the copy saved on the phone, where downloaded songs play. Open the app
+once while connected after installing, so that copy is saved.
+
 When domains are set, the app can only open those domains. Change the list (and rebuild) if you
 move the server to a new name. Leave it empty and everything except offline downloads still works.
 

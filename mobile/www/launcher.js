@@ -1,4 +1,4 @@
-import { STORAGE_KEY, candidates, isHealthy } from './core.js';
+import { OPENED_KEY, STORAGE_KEY, canOpenOffline, candidates, isHealthy } from './core.js';
 
 const TIMEOUT_MS = 6000;
 // If the app lands back here this soon after opening the server, that page failed to load
@@ -65,7 +65,8 @@ function show(view) {
   for (const v of ['connecting', 'failed', 'setup']) $(v).hidden = v !== view;
 }
 
-function open(origin) {
+function open(origin, answered = true) {
+  if (answered) store.set(OPENED_KEY, origin);
   store.set(LAUNCHED_AT, String(Date.now()), sessionStorage);
   window.location.replace(`${origin}/`);
 }
@@ -94,6 +95,8 @@ async function connectSaved() {
   const [ok] = await Promise.all([checkHealth(origin), new Promise((r) => setTimeout(r, MIN_CONNECT_MS))]);
   if (!$('connecting').hidden) {
     if (ok) open(origin);
+    // Offline (or the PC is off): the cached app still plays downloads.
+    else if (canOpenOffline(origin, store.get(OPENED_KEY))) open(origin, false);
     else showFailed(origin, 'The server did not answer. Check that the PC is on, Bootleg is running and Tailscale is connected on both devices.');
   }
 }

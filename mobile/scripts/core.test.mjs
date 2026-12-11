@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { candidates, isHealthy } from '../www/core.js';
+import { canOpenOffline, candidates, isHealthy } from '../www/core.js';
 
 test('bare host tries port 8000 first, then plain http and https', () => {
   assert.deepEqual(candidates('my-pc'), ['http://my-pc:8000', 'http://my-pc', 'https://my-pc']);
@@ -27,4 +27,12 @@ test('health must be 200 with ok === true', () => {
   assert.equal(isHealthy(200, '<html>'), false);
   assert.equal(isHealthy(500, { ok: true }), false);
   assert.equal(isHealthy(undefined, null), false);
+});
+
+test('offline open only for the https origin opened before', () => {
+  assert.equal(canOpenOffline('https://pc.tail1.ts.net', 'https://pc.tail1.ts.net'), true);
+  assert.equal(canOpenOffline('https://pc.tail1.ts.net', null), false);
+  assert.equal(canOpenOffline('https://pc.tail1.ts.net', 'https://other.ts.net'), false);
+  assert.equal(canOpenOffline('http://pc:8000', 'http://pc:8000'), false);
+  assert.equal(canOpenOffline(null, null), false);
 });

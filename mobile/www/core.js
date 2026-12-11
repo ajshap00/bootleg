@@ -2,6 +2,8 @@
 
 export const STORAGE_KEY = 'bootleg.server';
 export const DEFAULT_PORT = '8000';
+/** The server origin the app last opened while it answered (its pages may be cached on the phone). */
+export const OPENED_KEY = 'bootleg.openedOrigin';
 
 /**
  * Turn what the user typed into the server addresses worth trying, best guess first.
@@ -50,4 +52,14 @@ export function isHealthy(status, data) {
     }
   }
   return !!body && typeof body === 'object' && body.ok === true;
+}
+
+/**
+ * The server did not answer: open it anyway when its app may be cached on the phone, so downloaded
+ * songs play offline. Only an https origin the app opened before can have a service worker (it
+ * needs a secure context). If nothing is cached the page fails to load and Capacitor sends it
+ * back to the launcher, which then shows "could not open this server".
+ */
+export function canOpenOffline(origin, openedBefore) {
+  return !!origin && origin === openedBefore && /^https:\/\//i.test(origin);
 }
