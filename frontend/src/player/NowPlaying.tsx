@@ -8,8 +8,6 @@ import { durations, easings } from '../design/tokens';
 import { Artwork } from '../ui/Artwork';
 import { IconButton } from '../ui/IconButton';
 import { LabelChip } from '../ui/LabelChip';
-import { Icon } from '../ui/Icons';
-import { Pressable } from '../ui/Pressable';
 import { Sheet } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { useModalLayer } from '../ui/useModalLayer';
@@ -18,7 +16,6 @@ import { useSheetSlide, useTouchDismiss } from '../ui/useSheetSlide';
 import { LikeButton } from '../features/tracks/LikeButton';
 import { LyricsView } from '../features/lyrics';
 import { lyricsParams } from '../features/lyrics/params';
-import { pickerStore } from '../features/playlists/pickerStore';
 import type { Track } from '../api/types';
 import { ArtworkCrossfade } from './ArtworkBackdrop';
 import type { ArtworkColors } from './color';
@@ -30,7 +27,11 @@ import { Queue } from './Queue';
 import { Scrubber } from './Scrubber';
 import { ContextLink, TrackArtistLink, TrackTitleLink } from './TrackLinks';
 import { ExplicitBadge } from '../ui/ExplicitBadge';
-import { SleepIndicator, SleepRow, SleepTimerPicker } from './SleepTimerControls';
+import { SleepIndicator, SleepTimerPicker } from './SleepTimerControls';
+import { useContextPlaylistRemoval } from './useContextPlaylistRemoval';
+import { TrackMenu } from '../features/tracks/TrackMenu';
+import { ContextMenuTrigger } from '../ui/ContextMenu';
+import type { ContextMenuItem } from '../ui/ContextMenu';
 import { useDisplayTrack } from './connect';
 import { useSkipCarousel } from './skipCarousel';
 import { ConnectStatus, DevicesButton } from './ConnectUi';
@@ -92,8 +93,9 @@ function Overlay() {
   const phoneQueueView = !desktop && storeView === 'queue';
   const view = phoneQueueView ? 'art' : storeView;
   const toggleView = useNowPlayingUi((s) => s.toggleView);
-  const [moreOpen, setMoreOpen] = useState(false);
   const [sleepOpen, setSleepOpen] = useState(false);
+  const onRemoveFromPlaylist = useContextPlaylistRemoval(track);
+  const sleepItem: ContextMenuItem[] = [{ label: 'Sleep Timer…', icon: 'clock', onSelect: () => setSleepOpen(true) }];
   const overlayOpen = useNowPlayingUi((s) => s.open);
   const [queueOpen, setQueueOpen] = useState(false);
   if (phoneQueueView && !queueOpen) setQueueOpen(true);
@@ -314,7 +316,10 @@ function Overlay() {
             </div>
             <div className="flex items-center">
               {view !== 'art' && <LikeButton track={track} />}
-              <IconButton icon="more" label="More" onClick={() => setMoreOpen(true)} />
+              {/* The same song menu as the rows and the player bar, plus the sleep timer. */}
+              <TrackMenu track={track} onRemoveFromPlaylist={onRemoveFromPlaylist} extraItems={sleepItem}>
+                <ContextMenuTrigger label="More" />
+              </TrackMenu>
               <PlayerToggle icon="queue" label="Queue" active={desktop ? view === 'queue' : queueSheet} onClick={toggleQueue} />
             </div>
           </div>
@@ -323,31 +328,6 @@ function Overlay() {
         {view === 'art' && <NowPlayingCards track={track} onOpenLyrics={openLyrics} inOverlay className="pb-6" />}
         </div>
       </div>
-      <Sheet open={moreOpen} onClose={() => setMoreOpen(false)} title={track.title}>
-        <ul className="px-2 pb-4">
-          <li>
-            <Pressable
-              pressScale={0.98}
-              onClick={() => {
-                setMoreOpen(false);
-                pickerStore.getState().open([track]);
-              }}
-              className="flex min-h-12 w-full items-center gap-4 rounded-md px-4 text-left text-body font-medium text-fg hover:bg-white/5"
-            >
-              <Icon name="plus" size={20} />
-              Add to playlist…
-            </Pressable>
-          </li>
-          <li>
-            <SleepRow
-              onClick={() => {
-                setMoreOpen(false);
-                setSleepOpen(true);
-              }}
-            />
-          </li>
-        </ul>
-      </Sheet>
       {/* Closes with the overlay too (a ContextLink in it navigates away), so both slide off together. */}
       <Sheet open={queueSheet} onClose={() => setQueueOpen(false)} title="Queue" className="h-[78dvh] w-[calc(100%-24px)]" ownScroll clear>
         <Queue rowBg="" />

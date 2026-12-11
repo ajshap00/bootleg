@@ -1,4 +1,3 @@
-import { Icon } from '../ui/Icons';
 import { Pressable } from '../ui/Pressable';
 import { cn } from '../ui/cn';
 import { SLEEP_MINUTES, useSleepLabel, useSleepTimer } from './sleepTimer';
@@ -68,22 +67,5 @@ export function SleepTimerPicker({ onDone }: { onDone?: () => void }) {
         </Pressable>
       </div>
     </div>
-  );
-}
-
-/** Row used inside sheets: opens the picker. */
-export function SleepRow({ onClick }: { onClick: () => void }) {
-  const label = useSleepLabel();
-  return (
-    <Pressable
-      pressScale={0.98}
-      onClick={onClick}
-      className="flex min-h-12 w-full items-center gap-4 rounded-md px-4 text-left text-body font-medium text-fg hover:bg-white/5"
-    >
-      <MoonIcon size={20} />
-      <span className="flex-1">Sleep timer</span>
-      {label && <span className="text-caption tabular-nums text-fg-2">{label}</span>}
-      <Icon name="chevron-left" size={16} className="rotate-180 text-fg-3" />
-    </Pressable>
   );
 }

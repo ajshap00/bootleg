@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { Track } from '../../api/types';
 import { Artwork } from '../../ui/Artwork';
 import { ContextMenu } from '../../ui/ContextMenu';
-import type { ContextMenuProps } from '../../ui/ContextMenu';
+import type { ContextMenuItem, ContextMenuProps } from '../../ui/ContextMenu';
 import { ExplicitBadge } from '../../ui/ExplicitBadge';
 import { useTrackMenuItems } from './trackMenuItems';
 import type { TrackMenuOptions } from './trackMenuItems';
@@ -32,11 +32,19 @@ export function TrackMenu({
   children,
   className,
   onHoldDrag,
+  extraItems,
   ...opts
-}: TrackMenuOptions & { track: Track; children: ReactNode; className?: string; onHoldDrag?: ContextMenuProps['onHoldDrag'] }) {
+}: TrackMenuOptions & {
+  track: Track;
+  children: ReactNode;
+  className?: string;
+  onHoldDrag?: ContextMenuProps['onHoldDrag'];
+  /** Actions specific to where the menu is shown (Now Playing's sleep timer), after the song's own. */
+  extraItems?: ContextMenuItem[];
+}) {
   const items = useTrackMenuItems(track, opts);
   return (
-    <ContextMenu items={items} header={<TrackMenuHeader track={track} />} className={className} onHoldDrag={onHoldDrag}>
+    <ContextMenu items={extraItems ? [...items, ...extraItems] : items} header={<TrackMenuHeader track={track} />} className={className} onHoldDrag={onHoldDrag}>
       {children}
     </ContextMenu>
   );
