@@ -20,7 +20,24 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChanged(_:)),
                                                name: AVAudioSession.routeChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(audioInterrupted(_:)),
+                                               name: AVAudioSession.interruptionNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(mediaServicesReset(_:)),
+                                               name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
         return true
+    }
+
+    /// Run a line of JavaScript in every Capacitor web view (the web player listens on window).
+    func dispatchToWeb(_ script: String) {
+        DispatchQueue.main.async {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                for window in windowScene.windows {
+                    guard let vc = window.rootViewController as? CAPBridgeViewController else { continue }
+                    vc.webView?.evaluateJavaScript(script, completionHandler: nil)
+                }
+            }
+        }
     }
 
     /// CarPlay unplugged, headphones pulled out, Bluetooth gone: iOS pauses the sounding <audio>
@@ -29,16 +46,47 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     @objc func audioRouteChanged(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-        DispatchQueue.main.async {
-            for scene in UIApplication.shared.connectedScenes {
-                guard let windowScene = scene as? UIWindowScene else { continue }
-                for window in windowScene.windows {
-                    guard let vc = window.rootViewController as? CAPBridgeViewController else { continue }
-                    vc.webView?.evaluateJavaScript(
-                        "window.dispatchEvent(new Event('bootleg-route-lost'))", completionHandler: nil)
-                }
+        dispatchToWeb("window.dispatchEvent(new Event('bootleg-route-lost'))")
+    }
+
+    /// A call, Siri or another app took the audio session (began), or gave it back (ended). WKWebView
+    /// does not reliably expose this to the page, so the web player is told here; on ended it decides
+    /// whether to resume from shouldResume (false: another app took the audio, stay paused).
+    @objc func audioInterrupted(_ note: Notification) {
+        guard let info = note.userInfo,
+              let typeRaw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        if type == .began {
+            dispatchToWeb("window.dispatchEvent(new Event('bootleg-interruption-began'))")
+        } else if type == .ended {
+            var shouldResume = false
+            if let optionsRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt {
+                shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
             }
+            do {
+                try AVAudioSession.sharedInstance().setActive(true)
+            } catch {
+                print("Bootleg: could not reactivate the audio session after an interruption: \(error)")
+            }
+            dispatchInterruptionEnded(shouldResume: shouldResume)
         }
+    }
+
+    /// The media server restarted: every audio session setting is gone. Set it up again and let the
+    /// web player repair its source, without resuming by itself.
+    @objc func mediaServicesReset(_ note: Notification) {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            print("Bootleg: could not restore the audio session after a media services reset: \(error)")
+        }
+        dispatchInterruptionEnded(shouldResume: false)
+    }
+
+    func dispatchInterruptionEnded(shouldResume: Bool) {
+        let flag = shouldResume ? "true" : "false"
+        dispatchToWeb("window.dispatchEvent(new CustomEvent('bootleg-interruption-ended', { detail: { shouldResume: \(flag) } }))")
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

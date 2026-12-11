@@ -6,7 +6,7 @@ import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
 import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener, setEqStuckListener } from './eq';
 import { gaplessLead, gaplessStep, keepMuted, silentWav } from './gapless';
-import { isDeadSource, isInterruption, isStalledAfterResume, reconcile, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
+import { isDeadSource, isInterruption, isStalledAfterResume, lateInterruptionAt, reconcile, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThreshold } from './listen';
 import type { EndReason, SavedPlay } from './listen';
@@ -174,6 +174,10 @@ class Engine {
   private resumeCheckTimer: number | undefined;
   /** The output route was lost since the last play: a start the OS makes by itself is stopped again. */
   private holdPaused = false;
+  /** iPhone app: the native shell reported an interruption (call, Siri) that has not ended yet. */
+  private nativeInterrupted = false;
+  /** Date.now() of the last pause from outside, cleared by any play or pause since (see lateInterruptionAt). */
+  private outsidePauseAt: number | null = null;
   /** The pause being applied came from outside (OS, lost route), not from the user. */
   private outsidePause = false;
   /** Token of a load waiting for its resolve-on-play track to resolve; the element is idle meanwhile. */
@@ -273,6 +277,12 @@ class Engine {
     // iPhone app: the native shell reports a lost output route (CarPlay unplugged, headphones
     // pulled out). That is always a pause the user did not undo: stop for good, never resume.
     window.addEventListener('bootleg-route-lost', () => this.onRouteLost());
+    // iPhone app: the native shell reports interruptions (WKWebView may not have navigator.audioSession).
+    window.addEventListener('bootleg-interruption-began', () => this.onNativeInterruptionBegan());
+    window.addEventListener('bootleg-interruption-ended', (e) => {
+      const detail = (e as CustomEvent<{ shouldResume?: boolean } | null>).detail;
+      this.onNativeInterruptionEnded(detail?.shouldResume === true);
+    });
     // Save the spot whenever the app may be killed next (swiped away from the app switcher).
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
@@ -575,8 +585,12 @@ class Engine {
   private applyPlaying(playing: boolean): void {
     // The user (or the app for them) decided: an earlier interruption no longer resumes by itself.
     this.interruptedAt = null;
+    this.outsidePauseAt = null;
     this.clearResumeCheck();
-    if (playing) this.holdPaused = false;
+    if (playing) {
+      this.holdPaused = false;
+      this.nativeInterrupted = false;
+    }
     else {
       this.stopSilence();
       // Pause must always silence, whatever state the engine thinks it is in: every element it owns.
@@ -784,7 +798,12 @@ class Engine {
     // Pause events arrive after the fact: one the engine caused (user pause, sleep timer) finds the store
     // already paused, so it is expected and never counts as an interruption.
     const expected = !usePlayerStore.getState().playing;
-    const interrupted = isInterruption({ expected, audioSessionState: audioSession()?.state, hidden: document.hidden });
+    const interrupted = isInterruption({
+      expected,
+      audioSessionState: audioSession()?.state,
+      hidden: document.hidden,
+      nativeInterrupted: this.nativeInterrupted,
+    });
     if (this.session.item && this.resolvingToken === null) this.publishPosition(el);
     const s = usePlayerStore.getState();
     if (s.playing) {
@@ -794,7 +813,10 @@ class Engine {
     }
     usePlayerStore.getState().setStatus('paused');
     this.reportResume();
-    if (interrupted) this.interruptedAt = Date.now();
+    // A lost route (holdPaused) never resumes, whatever else reported an interruption.
+    if (interrupted && !this.holdPaused) this.interruptedAt = Date.now();
+    // The native `began` may still follow this pause (see onNativeInterruptionBegan).
+    if (!expected) this.outsidePauseAt = Date.now();
   }
 
   /**
@@ -898,12 +920,41 @@ class Engine {
   }
 
   /**
+   * iPhone app: a call or Siri took the audio session. The pause it causes counts as an
+   * interruption (isInterruption); if that pause already arrived, arm the auto-resume for it now.
+   */
+  private onNativeInterruptionBegan(): void {
+    this.nativeInterrupted = true;
+    const at = lateInterruptionAt({
+      outsidePauseAt: this.outsidePauseAt,
+      now: Date.now(),
+      playing: usePlayerStore.getState().playing,
+      pending: this.interruptedAt !== null,
+      holdPaused: this.holdPaused,
+    });
+    if (at !== null) this.interruptedAt = at;
+  }
+
+  /**
+   * iPhone app: the interruption ended. iOS says whether to resume (a call or Siri: yes; another
+   * app that took the audio: no, stay paused like Apple Music). Either way repair the source. Safe
+   * alongside the audio session statechange: whichever runs first uses up interruptedAt.
+   */
+  private onNativeInterruptionEnded(shouldResume: boolean): void {
+    this.nativeInterrupted = false;
+    this.outsidePauseAt = null;
+    if (!shouldResume) this.interruptedAt = null;
+    this.onReturn(shouldResume);
+  }
+
+  /**
    * The output route went away (native shell event). iOS pauses the element that was sounding, but
    * one still loading or the held silence may carry on, and an interruption noted for the same
    * pause must not resume later. Pause everything and make paused the user's intent.
    */
   private onRouteLost(): void {
     this.interruptedAt = null;
+    this.outsidePauseAt = null;
     this.holdPaused = true; // WebKit may still resume after a call that was going on: stop that too
     this.clearResumeCheck();
     this.outsidePause = true; // the next play may come from the lock screen: keep the EQ context running

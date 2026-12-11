@@ -19,19 +19,48 @@ export interface PauseSignals {
   audioSessionState: string | undefined;
   /** The page was hidden when the pause arrived. */
   hidden: boolean;
+  /** iPhone app: the native shell reported an audio session interruption (call, Siri) that has not ended. */
+  nativeInterrupted: boolean;
 }
 
 /**
  * Whether a pause is an interruption that may be undone by itself. User pauses (app, headset,
  * lock screen, CarPlay) go through the store, so the engine expects them and they never count.
- * Only the audio session API's `interrupted` state counts (a call, Siri). Without the API a pause
- * from outside is never resumed: it may be a lost output route (CarPlay unplugged, headphones
- * pulled out, often while the phone is locked), and resuming that would play out loud.
- * `hidden` is kept in the signals for callers but no longer decides anything.
+ * Only an interruption reported by the audio session counts (a call, Siri): the web API's
+ * `interrupted` state, or the iPhone app's native interruption event (WKWebView may lack the API).
+ * Without either, a pause from outside is never resumed: it may be a lost output route (CarPlay
+ * unplugged, headphones pulled out, often while the phone is locked), and resuming that would play
+ * out loud. `hidden` is kept in the signals for callers but no longer decides anything.
  */
-export function isInterruption({ expected, audioSessionState }: PauseSignals): boolean {
+export function isInterruption({ expected, audioSessionState, nativeInterrupted }: PauseSignals): boolean {
   if (expected) return false;
-  return audioSessionState === 'interrupted';
+  return audioSessionState === 'interrupted' || nativeInterrupted;
+}
+
+/** A native interruption that begins this soon after an outside pause caused that pause. */
+export const LATE_BEGIN_MS = 2_000;
+
+export interface LateBegin {
+  /** Date.now() of the last outside pause not followed by any play or pause since, else null. */
+  outsidePauseAt: number | null;
+  now: number;
+  /** The store's `playing`. */
+  playing: boolean;
+  /** An interruption is already pending (interruptedAt set). */
+  pending: boolean;
+  /** The output route was lost since the last play. */
+  holdPaused: boolean;
+}
+
+/**
+ * The native `began` event may arrive after the pause it caused. When an outside pause came at
+ * most LATE_BEGIN_MS before it and nothing happened since, that pause was the interruption: return
+ * its time to arm the auto-resume with, else null. Never after a lost route.
+ */
+export function lateInterruptionAt({ outsidePauseAt, now, playing, pending, holdPaused }: LateBegin): number | null {
+  if (outsidePauseAt === null || playing || pending || holdPaused) return null;
+  const since = now - outsidePauseAt;
+  return since >= 0 && since <= LATE_BEGIN_MS ? outsidePauseAt : null;
 }
 
 /** No progress this long after play (or a `waiting`): reload the source in place once. */

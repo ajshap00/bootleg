@@ -8,24 +8,44 @@ import {
   isDeadSource,
   isInterruption,
   isStalledAfterResume,
+  lateInterruptionAt,
+  LATE_BEGIN_MS,
   reconcile,
   shouldAutoResume,
   stallAction,
 } from '../src/player/interruption.ts';
 
 test('a pause the engine caused (user, headset, lock screen) is never an interruption', () => {
-  assert.equal(isInterruption({ expected: true, audioSessionState: 'interrupted', hidden: true }), false);
+  assert.equal(isInterruption({ expected: true, audioSessionState: 'interrupted', hidden: true, nativeInterrupted: false }), false);
 });
 
 test('with the audio session API, only its interrupted state counts', () => {
-  assert.equal(isInterruption({ expected: false, audioSessionState: 'interrupted', hidden: false }), true);
-  assert.equal(isInterruption({ expected: false, audioSessionState: 'active', hidden: true }), false);
+  assert.equal(isInterruption({ expected: false, audioSessionState: 'interrupted', hidden: false, nativeInterrupted: false }), true);
+  assert.equal(isInterruption({ expected: false, audioSessionState: 'active', hidden: true, nativeInterrupted: false }), false);
 });
 
 test('without the API, an outside pause never counts (a lost route, e.g. CarPlay unplugged while locked)', () => {
-  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: true }), false);
-  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: false }), false);
-  assert.equal(isInterruption({ expected: false, audioSessionState: 'inactive', hidden: true }), false);
+  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: true, nativeInterrupted: false }), false);
+  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: false, nativeInterrupted: false }), false);
+  assert.equal(isInterruption({ expected: false, audioSessionState: 'inactive', hidden: true, nativeInterrupted: false }), false);
+});
+
+test('iPhone app: a native interruption makes an outside pause count, never an expected one', () => {
+  assert.equal(isInterruption({ expected: false, audioSessionState: undefined, hidden: true, nativeInterrupted: true }), true);
+  assert.equal(isInterruption({ expected: false, audioSessionState: 'active', hidden: false, nativeInterrupted: true }), true);
+  assert.equal(isInterruption({ expected: true, audioSessionState: undefined, hidden: false, nativeInterrupted: true }), false);
+});
+
+test('native began after the pause: arms for a recent outside pause only', () => {
+  const base = { outsidePauseAt: 1_000, now: 1_000, playing: false, pending: false, holdPaused: false };
+  assert.equal(lateInterruptionAt(base), 1_000);
+  assert.equal(lateInterruptionAt({ ...base, now: 1_000 + LATE_BEGIN_MS }), 1_000);
+  assert.equal(lateInterruptionAt({ ...base, now: 1_001 + LATE_BEGIN_MS }), null);
+  assert.equal(lateInterruptionAt({ ...base, now: 999 }), null);
+  assert.equal(lateInterruptionAt({ ...base, outsidePauseAt: null }), null);
+  assert.equal(lateInterruptionAt({ ...base, playing: true }), null);
+  assert.equal(lateInterruptionAt({ ...base, pending: true }), null);
+  assert.equal(lateInterruptionAt({ ...base, holdPaused: true }), null);
 });
 
 test('stall watchdog: reload once in place, then give up', () => {
