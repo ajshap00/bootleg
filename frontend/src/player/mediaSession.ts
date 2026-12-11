@@ -25,8 +25,9 @@ export function startMediaSession(): void {
   // and CarPlay. So this runs at start, on every track change and on every play/playing/
   // loadedmetadata of any audio element (crossfade uses two).
   const registerHandlers = () => {
-    set('play', () => store.getState().resume());
-    set('pause', () => store.getState().pause());
+    // Through the engine: it acts even when the store already agrees but the element does not.
+    set('play', () => getEngine().setPlaying(true));
+    set('pause', () => getEngine().setPlaying(false));
     set('previoustrack', () => store.getState().prev());
     set('nexttrack', () => store.getState().next(false));
     set('seekto', (d) => {

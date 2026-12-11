@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { CONTEXT_CHECK_MS, contextAction } from './interruption';
 
 /**
  * 10-band equalizer on Web Audio.
@@ -214,9 +215,43 @@ function capture(g: Graph, el: HTMLAudioElement): void {
 }
 
 const anyPlaying = () => [...elements].some((el) => !el.paused);
+/** A captured element plays: only those go silent with the context (a failed capture plays directly). */
+const capturedPlaying = () => [...elements].some((el) => !el.paused && levels.has(el));
 
 function resume(): void {
   if (graph && graph.ctx.state !== 'running') graph.ctx.resume().catch(() => undefined);
+}
+
+/** Called when the context will not run while an element plays (see `watchContext`). */
+let onStuck: (() => void) | null = null;
+let watchTimer: number | undefined;
+
+/**
+ * Resume the context now, then check that it really runs while something plays: a resume can be
+ * refused or left pending (iOS after a call, or a start with no gesture), and a captured element
+ * then plays silence. A few retries, then the engine is told (it pauses, so a tap brings sound back).
+ */
+function watchContext(): void {
+  resume();
+  if (!graph || watchTimer !== undefined) return;
+  let attempts = 0;
+  const step = () => {
+    watchTimer = undefined;
+    const g = graph;
+    if (!g) return;
+    const action = contextAction(g.ctx.state, capturedPlaying(), attempts);
+    if (action === 'give-up') onStuck?.();
+    if (action !== 'resume') return;
+    attempts += 1;
+    resume();
+    watchTimer = window.setTimeout(step, CONTEXT_CHECK_MS);
+  };
+  watchTimer = window.setTimeout(step, CONTEXT_CHECK_MS);
+}
+
+/** While something plays, make sure the context runs (any start, return to the app, state change). */
+function keepRunning(): void {
+  if (anyPlaying()) watchContext();
 }
 
 /**
@@ -274,10 +309,12 @@ function buildGraph(): Graph | null {
   const g: Graph = { ctx, input, filters, preamp, limiter, out: trim };
   // iOS and Chrome suspend or interrupt the context (backgrounding, calls, autoplay policy).
   ctx.addEventListener('statechange', () => {
-    if (ctx.state !== 'running' && anyPlaying()) resume();
+    if (ctx.state !== 'running') keepRunning();
   });
+  window.addEventListener('pageshow', keepRunning);
+  window.addEventListener('focus', keepRunning);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && anyPlaying()) resume();
+    if (document.visibilityState === 'visible') keepRunning();
     // Leaving the app while paused: undo eqAfterPause's suspend, so a lock-screen play has a running
     // context, but silent: a resumed context would otherwise replay the paused song's last buffer.
     if (document.visibilityState === 'hidden') {
@@ -296,15 +333,23 @@ function buildGraph(): Graph | null {
 export function registerEqElement(el: HTMLAudioElement): void {
   elements.add(el);
   if (graph) capture(graph, el);
-  // Any start, including one the OS makes itself after an interruption, brings the sound back.
+  // Any start, including one the OS makes itself after an interruption, brings the sound back:
+  // that start skipped eqBeforePlay, so the context may still be suspended from the pause.
   el.addEventListener('playing', () => {
-    if (graph) unmute(graph);
+    if (!graph || el.paused) return; // stale, or the engine stopped it again (lost route)
+    unmute(graph);
+    watchContext();
   });
 }
 
 /** Engine hook: run `fn` whenever elements get captured into the graph. */
 export function setEqCaptureListener(fn: () => void): void {
   onCapture = fn;
+}
+
+/** Engine hook: run `fn` when the context will not run while an element plays (it plays silence). */
+export function setEqStuckListener(fn: () => void): void {
+  onStuck = fn;
 }
 
 /**
@@ -330,26 +375,28 @@ export function setElementLevel(el: HTMLAudioElement, gainDb: number, ramp: bool
  */
 export function eqBeforePlay(): void {
   if (!graph && useEq.getState().enabled) buildGraph();
-  resume();
+  watchContext();
   if (graph) unmute(graph);
 }
 
 /**
  * Engine hook, called after a pause silenced every element. Suspends the context so WebKit's
  * render thread stops: with it running, a stalled graph can keep repeating its last buffer after
- * the pause (heard as a short loop that only killing the app stops). Only while the app is on
- * screen: there the next play is a tap, a gesture that may resume the context. A lock-screen or
- * CarPlay play has no gesture, and iOS may refuse to resume, which would play silence.
+ * the pause (heard as a short loop that only killing the app stops). Only after the user's own
+ * pause while the app is on screen: there the next play is a tap, a gesture that may resume the
+ * context. A lock-screen or CarPlay play has no gesture, nor does the resume after an interruption
+ * (`userPause` false), and iOS may refuse to resume then, which would play silence.
  */
-export function eqAfterPause(): void {
+export function eqAfterPause(userPause: boolean): void {
   const g = graph;
   if (!g) return;
-  const visible = document.visibilityState === 'visible';
   // A beat later, so the element's pause lands first and a quick pause/play does not churn.
   window.setTimeout(() => {
     if (graph !== g || anyPlaying()) return;
     muteIfIdle(g); // also a lock-screen pause, where the context keeps running
-    if (visible && g.ctx.state === 'running') g.ctx.suspend().catch(() => undefined);
+    // Visibility read now: a pause just before leaving the app must not suspend in the background.
+    const visible = document.visibilityState === 'visible';
+    if (userPause && visible && g.ctx.state === 'running') g.ctx.suspend().catch(() => undefined);
   }, 150);
 }
 

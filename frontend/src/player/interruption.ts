@@ -75,3 +75,47 @@ export function isStalledAfterResume(health: ElementHealth, advanced: boolean, s
   if (isDeadSource(health)) return true;
   return !advanced && health.readyState < HAVE_FUTURE_DATA && sinceMs >= RESUME_STALL_MS;
 }
+
+export interface PlayState {
+  /** The store's `playing` (the user's intent as the UI shows it). */
+  storePlaying: boolean;
+  /** The current track's element is playing (not paused, not ended). */
+  elementPlaying: boolean;
+  /** The engine is mid-change (nothing loaded, resolving, crossfade, gapless handoff): leave it alone. */
+  busy: boolean;
+  /** The output route was lost since the last play: nothing may start out loud by itself. */
+  holdPaused: boolean;
+}
+
+export type Reconcile = 'none' | 'adopt-playing' | 'adopt-paused' | 'stop';
+
+/**
+ * The element is the truth about sound; the store must follow it. The OS starts and stops the
+ * element by itself (WebKit resumes media after a call; a pause event can be lost while the app is
+ * suspended), so on return to the app and on every start, line the two up:
+ * - element playing, store paused: show playing (or, after a lost route, stop it again: `stop`);
+ * - store playing, element paused: show paused, so one tap plays (never start playback here).
+ */
+export function reconcile({ storePlaying, elementPlaying, busy, holdPaused }: PlayState): Reconcile {
+  if (busy || storePlaying === elementPlaying) return 'none';
+  if (elementPlaying) return holdPaused ? 'stop' : 'adopt-playing';
+  return 'adopt-paused';
+}
+
+/** Gap between checks that the EQ graph's context runs while a captured element plays. */
+export const CONTEXT_CHECK_MS = 700;
+/** Resume attempts before giving up on a context that will not run. */
+export const CONTEXT_RETRIES = 3;
+
+export type ContextAction = 'ok' | 'resume' | 'give-up';
+
+/**
+ * A captured element plays into its AudioContext: while that context is not running (iOS leaves it
+ * `suspended` or `interrupted` after a call or another app's audio), the element plays silence.
+ * Resume it a few times; if it still will not run, give up (the engine pauses, so a tap, a gesture
+ * that may start the context, brings the sound back) rather than play on in silence.
+ */
+export function contextAction(state: string | null, playing: boolean, attempts: number): ContextAction {
+  if (state === null || state === 'running' || state === 'closed' || !playing) return 'ok';
+  return attempts < CONTEXT_RETRIES ? 'resume' : 'give-up';
+}

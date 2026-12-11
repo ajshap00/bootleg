@@ -4,9 +4,9 @@ import { toast } from '../ui/toast';
 import { isOffline } from '../api/connectivity';
 import { downloadedIdFor } from '../features/downloads/store';
 import { effectiveDuration, pastEnd } from './endGuard';
-import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener } from './eq';
+import { eqAfterPause, eqBeforePlay, isIOS, registerEqElement, setElementLevel, setEqCaptureListener, setEqStuckListener } from './eq';
 import { gaplessLead, gaplessStep, keepMuted, silentWav } from './gapless';
-import { isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
+import { isDeadSource, isInterruption, isStalledAfterResume, reconcile, shouldAutoResume, stallAction, RESUME_STALL_MS, STALL_RELOAD_MS } from './interruption';
 import { recordPlay, startHistoryOutbox } from './history';
 import { ListenClock, isContinuation, parseSavedPlay, replacedReason, streamThreshold } from './listen';
 import type { EndReason, SavedPlay } from './listen';
@@ -36,6 +36,17 @@ const POSITION_SAVE_MS = 1_000;
 type AudioSessionNavigator = Navigator & { audioSession?: EventTarget & { type: string; state?: string } };
 const audioSession = (): AudioSessionNavigator['audioSession'] =>
   typeof navigator === 'undefined' ? undefined : (navigator as AudioSessionNavigator).audioSession;
+
+/** Ask for the playback session (before the first play, and again before every play: idempotent). */
+function claimPlaybackSession(): void {
+  const session = audioSession();
+  if (!session || session.type === 'playback') return;
+  try {
+    session.type = 'playback';
+  } catch {
+    /* unsupported value */
+  }
+}
 
 /** Crossfade needs a second element with writable volume: desktop browsers only. */
 export function crossfadeAvailable(): boolean {
@@ -161,6 +172,10 @@ class Engine {
   /** Date.now() of a pause the OS forced (call, Siri, other audio); cleared by any user play or pause. */
   private interruptedAt: number | null = null;
   private resumeCheckTimer: number | undefined;
+  /** The output route was lost since the last play: a start the OS makes by itself is stopped again. */
+  private holdPaused = false;
+  /** The pause being applied came from outside (OS, lost route), not from the user. */
+  private outsidePause = false;
   /** Token of a load waiting for its resolve-on-play track to resolve; the element is idle meanwhile. */
   private resolvingToken: number | null = null;
   /** Called when the browser refuses play() without a user gesture (Connect shows "Tap to play here"). */
@@ -170,6 +185,7 @@ class Engine {
     this.primary = this.createElement();
     this.el = this.primary;
     setEqCaptureListener(() => this.refreshLevels(false));
+    setEqStuckListener(() => this.onGraphStuck());
     onLoudness = (videoId) => this.refreshLevels(true, videoId);
   }
 
@@ -213,6 +229,7 @@ class Engine {
    * Callers run eqBeforePlay themselves.
    */
   private startEl(el: HTMLAudioElement): Promise<void> {
+    claimPlaybackSession();
     el.muted = false;
     return el.play();
   }
@@ -245,13 +262,9 @@ class Engine {
       if (s.seekRequest && s.seekRequest !== p.seekRequest) this.applySeek(s.seekRequest.position);
     });
     // Before the first play: a playback session keeps playing on silent mode and in the background.
+    claimPlaybackSession();
     const session = audioSession();
     if (session) {
-      try {
-        session.type = 'playback';
-      } catch {
-        /* unsupported value */
-      }
       // The only place an interruption (call, Siri) ends: the one signal that may resume by itself.
       session.addEventListener('statechange', () => {
         if (audioSession()?.state !== 'interrupted') this.onReturn(true);
@@ -563,10 +576,11 @@ class Engine {
     // The user (or the app for them) decided: an earlier interruption no longer resumes by itself.
     this.interruptedAt = null;
     this.clearResumeCheck();
-    if (!playing) {
+    if (playing) this.holdPaused = false;
+    else {
       this.stopSilence();
       // Pause must always silence, whatever state the engine thinks it is in: every element it owns.
-      this.silenceAll();
+      this.silenceAll(!this.outsidePause);
     }
     if (this.resolvingToken !== null) {
       // load() reads `playing` once the match arrives; meanwhile only the held silence follows it.
@@ -731,6 +745,10 @@ class Engine {
 
   private onPlaying(el: HTMLAudioElement): void {
     if (!this.isCurrent(el)) return;
+    // A start the engine did not make (WebKit resuming after a call, the OS's own play button):
+    // the store follows the element, so the UI and lock screen show playing and one tap pauses.
+    this.reconcile();
+    if (el.paused) return; // stopped again: the output route was lost since the last play
     this.stopSilence();
     this.clearStall();
     usePlayerStore.getState().setStatus('playing');
@@ -769,7 +787,11 @@ class Engine {
     const interrupted = isInterruption({ expected, audioSessionState: audioSession()?.state, hidden: document.hidden });
     if (this.session.item && this.resolvingToken === null) this.publishPosition(el);
     const s = usePlayerStore.getState();
-    if (s.playing) usePlayerStore.setState({ playing: false }); // applyPlaying(false) clears interruptedAt
+    if (s.playing) {
+      this.outsidePause = true;
+      usePlayerStore.setState({ playing: false }); // applyPlaying(false) clears interruptedAt
+      this.outsidePause = false;
+    }
     usePlayerStore.getState().setStatus('paused');
     this.reportResume();
     if (interrupted) this.interruptedAt = Date.now();
@@ -779,12 +801,12 @@ class Engine {
    * Pause both audio elements unconditionally. Every sound the engine makes plays on one of them
    * (the track, held silence, a crossfade's outgoing track, a gapless handoff's incoming one).
    */
-  private silenceAll(): void {
+  private silenceAll(userPause = true): void {
     this.gaplessPending = null;
     for (const el of [this.primary, this.secondary]) {
       if (el && !el.paused) this.pauseEl(el);
     }
-    eqAfterPause();
+    eqAfterPause(userPause);
   }
 
   // ----- interruptions and returning to the app -----
@@ -792,6 +814,48 @@ class Engine {
   private health() {
     const el = this.el;
     return { hasError: !!el.error, readyState: el.readyState, networkState: el.networkState };
+  }
+
+  /**
+   * Line the store up with the current element (see `reconcile` in interruption.ts). Never starts
+   * playback: a store that says playing over a paused element turns paused, as an outside pause.
+   */
+  private reconcile(): void {
+    const el = this.el;
+    const s = this.session;
+    const action = reconcile({
+      storePlaying: usePlayerStore.getState().playing,
+      elementPlaying: !el.paused,
+      // An ended element is between tracks: the next load decides.
+      busy: !s.item || s.failed || el.ended || this.resolvingToken !== null || !!this.fade || !!this.gaplessPending,
+      holdPaused: this.holdPaused,
+    });
+    if (action === 'adopt-playing') usePlayerStore.setState({ playing: true });
+    else if (action === 'stop') this.pauseEl(el);
+    else if (action === 'adopt-paused') this.onPause(el); // a pause whose event never arrived
+  }
+
+  /**
+   * Media Session play/pause: always acts. When the store already says so but the element
+   * disagrees (an event lost while the app was suspended), apply it to the elements anyway.
+   */
+  setPlaying(playing: boolean): void {
+    const st = usePlayerStore.getState();
+    if (!st.current) return;
+    if (st.playing !== playing) usePlayerStore.setState({ playing });
+    else if (this.session.item && this.el.paused === playing) this.applyPlaying(playing);
+  }
+
+  /**
+   * The EQ graph's context will not run while the track plays (iOS after some interruptions): the
+   * element plays silence. Pause at the spot instead, like a refused autoplay, so a tap (a gesture
+   * that may start the context) plays with sound.
+   */
+  private onGraphStuck(): void {
+    const el = this.el;
+    if (!this.isCurrent(el) || el.paused || !usePlayerStore.getState().playing) return;
+    usePlayerStore.setState({ playing: false, status: 'paused' });
+    this.onAutoplayBlocked?.();
   }
 
   /** Media time to resume from: a seek still waiting for metadata, else the element's, else the last one seen. */
@@ -811,6 +875,8 @@ class Engine {
   private onReturn(mayResume: boolean): void {
     const s = this.session;
     if (!s.item || this.resolvingToken !== null || this.fade) return;
+    // The OS may have paused or started the element while the app was away: show what it does.
+    this.reconcile();
     const playing = usePlayerStore.getState().playing;
     if (!playing && !s.failed && isDeadSource(this.health())) this.reloadAt(this.el, this.mediaTime());
     // Only the audio session leaving `interrupted` resumes: opening the app, focus or pageshow never do.
@@ -838,13 +904,16 @@ class Engine {
    */
   private onRouteLost(): void {
     this.interruptedAt = null;
+    this.holdPaused = true; // WebKit may still resume after a call that was going on: stop that too
     this.clearResumeCheck();
+    this.outsidePause = true; // the next play may come from the lock screen: keep the EQ context running
     if (usePlayerStore.getState().playing) {
       usePlayerStore.getState().pause(); // applyPlaying(false) silences every element
     } else {
       this.stopSilence();
-      this.silenceAll();
+      this.silenceAll(false);
     }
+    this.outsidePause = false;
   }
 
   /**

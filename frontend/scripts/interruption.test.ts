@@ -1,7 +1,17 @@
 // Unit tests for the interruption rules in src/player/interruption.ts. Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AUTO_RESUME_WINDOW_MS, isDeadSource, isInterruption, isStalledAfterResume, shouldAutoResume, stallAction } from '../src/player/interruption.ts';
+import {
+  AUTO_RESUME_WINDOW_MS,
+  CONTEXT_RETRIES,
+  contextAction,
+  isDeadSource,
+  isInterruption,
+  isStalledAfterResume,
+  reconcile,
+  shouldAutoResume,
+  stallAction,
+} from '../src/player/interruption.ts';
 
 test('a pause the engine caused (user, headset, lock screen) is never an interruption', () => {
   assert.equal(isInterruption({ expected: true, audioSessionState: 'interrupted', hidden: true }), false);
@@ -42,4 +52,39 @@ test('reload a dead source, or one stalled 3 s after play', () => {
   assert.equal(isStalledAfterResume(starved, true, 3000), false);
   assert.equal(isStalledAfterResume(starved, false, 1000), false);
   assert.equal(isStalledAfterResume(ok, false, 9000), false);
+});
+
+const play = { storePlaying: false, elementPlaying: false, busy: false, holdPaused: false };
+
+test('reconcile: store and element agree, or the engine is mid-change: nothing to do', () => {
+  assert.equal(reconcile(play), 'none');
+  assert.equal(reconcile({ ...play, storePlaying: true, elementPlaying: true }), 'none');
+  assert.equal(reconcile({ ...play, elementPlaying: true, busy: true }), 'none');
+  assert.equal(reconcile({ ...play, storePlaying: true, busy: true }), 'none');
+});
+
+test('reconcile: the OS started the element (WebKit resume after a call): the store shows playing', () => {
+  assert.equal(reconcile({ ...play, elementPlaying: true }), 'adopt-playing');
+});
+
+test('reconcile: after a lost output route, a start the OS makes is stopped, never adopted', () => {
+  assert.equal(reconcile({ ...play, elementPlaying: true, holdPaused: true }), 'stop');
+});
+
+test('reconcile: a pause whose event was lost: the store shows paused (it never starts playback)', () => {
+  assert.equal(reconcile({ ...play, storePlaying: true }), 'adopt-paused');
+  assert.equal(reconcile({ ...play, storePlaying: true, holdPaused: true }), 'adopt-paused');
+});
+
+test('EQ context: resume a few times while an element plays into a context that is not running, then give up', () => {
+  assert.equal(contextAction('running', true, 0), 'ok');
+  assert.equal(contextAction(null, true, 0), 'ok');
+  assert.equal(contextAction('closed', true, 0), 'ok');
+  // Nothing plays: a suspended context is fine (the pause suspends it on purpose).
+  assert.equal(contextAction('suspended', false, 9), 'ok');
+  for (const state of ['suspended', 'interrupted']) {
+    assert.equal(contextAction(state, true, 0), 'resume');
+    assert.equal(contextAction(state, true, CONTEXT_RETRIES - 1), 'resume');
+    assert.equal(contextAction(state, true, CONTEXT_RETRIES), 'give-up');
+  }
 });
