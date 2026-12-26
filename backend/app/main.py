@@ -15,7 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import artist_warm, attribution, auth, explicit_backfill, genres, lyrics_sync, overrides, song_genres, spotify_enrich, spotify_history, stream, unofficial_warm
+from . import artist_warm, attribution, auth, explicit_backfill, genres, lyrics_sync, overrides, song_genres, spotify_enrich, spotify_history, stream, unofficial_warm, ytdlp_updater
 from .connect import ConnectHub, install_shutdown_hook
 from .config import settings
 from .db import init_db
@@ -131,6 +131,8 @@ async def lifespan(app: FastAPI):
     lyrics_warmup = asyncio.create_task(lyrics_sync.run_forever(app.state.http))
     # Last.fm tags for song-level genres (genre mixes): top songs first, resumes; only with LASTFM_API_KEY.
     song_genres.start()
+    # yt-dlp kept current: a check shortly after startup, then daily; off with BOOTLEG_YTDLP_AUTO_UPDATE=0.
+    ytdlp_check = asyncio.create_task(ytdlp_updater.run_forever())
     try:
         yield
     finally:
@@ -144,6 +146,8 @@ async def lifespan(app: FastAPI):
         spotify_enrich.cancel_enrich()
         genres.cancel()
         song_genres.cancel()
+        ytdlp_check.cancel()
+        ytdlp_updater.cancel()
         await app.state.http.aclose()
 
 

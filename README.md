@@ -60,6 +60,8 @@ All optional. Set them before starting the server.
 | `BOOTLEG_PORT` | `8000` | Port (used by the Docker image) |
 | `BOOTLEG_FRONTEND_DIST` | `frontend/dist` | Where the built web app is |
 | `BOOTLEG_WIKI_CONTACT` | not set | URL or e-mail sent to Wikipedia so the Unofficial releases list can be checked against it (see [Unofficial releases](#unofficial-releases)) |
+| `BOOTLEG_YTDLP_AUTO_UPDATE` | on | Set to `0` to stop the server updating yt-dlp by itself |
+| `BOOTLEG_YTDLP_UPDATE_DELAY` | `120` | Seconds after startup before the first yt-dlp check |
 
 Example: `BOOTLEG_DATA_DIR=/srv/bootleg-data uvicorn app.main:app --host 0.0.0.0 --port 8000`
 
@@ -159,7 +161,7 @@ HTTPS (needed for Downloads): on the server run `tailscale serve --bg 8000` (see
 
 ## When playback breaks: update yt-dlp
 
-YouTube changes often. When songs skip, fail to start or searches error out, the usual fix is a newer yt-dlp. Pick one:
+YouTube changes often. When songs skip, fail to start or searches error out, the usual fix is a newer yt-dlp. The server now does this by itself: it checks for a newer yt-dlp two minutes after startup and then once a day, and also right after a stream fails the way an old yt-dlp does (at most once an hour). Set `BOOTLEG_YTDLP_AUTO_UPDATE=0` to turn that off. To update by hand, pick one:
 
 - In the app: Settings, Admin, Update yt-dlp.
 - Command line: `python -m app.manage update-ytdlp`

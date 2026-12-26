@@ -176,29 +176,36 @@ def _ydl(extra: dict[str, Any] | None = None):
     return yt_dlp.YoutubeDL(opts)
 
 
-def ytdlp_version() -> str:
+def ytdlp_version(package: str = "yt-dlp") -> str:
     try:
-        return importlib.metadata.version("yt-dlp")
+        return importlib.metadata.version(package)
     except importlib.metadata.PackageNotFoundError:
         return "unknown"
 
 
 def update_ytdlp_blocking() -> dict[str, Any]:
-    """`pip install -U yt-dlp yt-dlp-ejs` in this interpreter, then drop the old modules."""
-    before = ytdlp_version()
+    """`pip install -U yt-dlp yt-dlp-ejs` in this interpreter, then drop the old modules.
+
+    `changed` is True when either package's version moved; only then are the modules dropped,
+    so a no-op check (the daily one, usually) leaves the running code alone."""
+    before, before_ejs = ytdlp_version(), ytdlp_version("yt-dlp-ejs")
     proc = subprocess.run(
         [sys.executable, "-m", "pip", "install", "-U", "yt-dlp", "yt-dlp-ejs"],
         capture_output=True, text=True, timeout=300, check=False,
     )
     importlib.invalidate_caches()
-    for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith("yt_dlp.") or m.startswith("yt_dlp_ejs")]:
-        del sys.modules[name]
-    global _visionos
-    _visionos = None  # re-read the client table from the new yt-dlp
+    after, after_ejs = ytdlp_version(), ytdlp_version("yt-dlp-ejs")
+    changed = (before, before_ejs) != (after, after_ejs)
+    if changed:
+        for name in [m for m in sys.modules if m == "yt_dlp" or m.startswith("yt_dlp.") or m.startswith("yt_dlp_ejs")]:
+            del sys.modules[name]
+        global _visionos
+        _visionos = None  # re-read the client table from the new yt-dlp
     return {
         "ok": proc.returncode == 0,
         "before": before,
-        "after": ytdlp_version(),
+        "after": after,
+        "changed": changed,
         "output": (proc.stdout + proc.stderr)[-4000:],
     }
 

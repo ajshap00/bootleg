@@ -16,14 +16,14 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
-from . import artwork, sc_stream, stand_in, youtube_service
+from . import artwork, sc_stream, stand_in, youtube_service, ytdlp_updater
 from . import soundcloud_service as sc
 from .auth import current_user
 from .db import run_db
 from .cache import BoundedDict
 from .config import settings
-from .external_cache import delete_cache, read_cache, write_cache
-from .youtube_service import AgeRestrictedError, ExtractionError, StreamInfo
+from .external_cache import delete_cache, delete_prefix, read_cache, write_cache
+from .youtube_service import AgeRestrictedError, ExtractionError, SlotsFullError, StreamInfo, is_not_found
 
 log = logging.getLogger("bootleg.stream")
 router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
@@ -129,6 +129,14 @@ class StreamUrlCache:
 url_cache = StreamUrlCache(persistent=True)
 
 
+async def forget_resolved() -> None:
+    """After yt-dlp changed: drop every resolved YouTube URL (memory and stored rows) and the
+    cached heads made from them, so the next play resolves with the new code."""
+    url_cache._items.clear()
+    _heads.clear()
+    await run_db(delete_prefix, _STREAM_KEY)
+
+
 _inflight: dict[str, asyncio.Future[StreamInfo]] = {}
 # Total audio size per upstream URL, learned from Content-Range (StreamInfo is not ours to extend).
 # Keyed by URL, not video: a re-resolve may pick another format with another size.
@@ -175,7 +183,14 @@ async def _resolve_and_cache(video_id: str) -> StreamInfo:
     if video_id.startswith("sc:"):
         info = await sc_stream.progressive_info(video_id)
     else:
-        info = await youtube_service.resolve_stream(video_id)
+        try:
+            info = await youtube_service.resolve_stream(video_id)
+        except ExtractionError as exc:
+            # A failed resolve is the usual sign of a stale yt-dlp; a missing, age-restricted
+            # video or full slots is not.
+            if not isinstance(exc, (AgeRestrictedError, SlotsFullError)) and not is_not_found(exc):
+                ytdlp_updater.request_update(f"resolve of {video_id} failed")
+            raise
     await url_cache.put(video_id, info)
     if info.loudness_db is None and not video_id.startswith("sc:") and video_id not in _loudness_tasks:
         # In the background: never delays this stream.
@@ -473,6 +488,8 @@ async def stream_audio(video_id: str, request: Request) -> Response:
         await upstream.aclose()
         await url_cache.drop(video_id)
         _heads.pop(video_id, None)
+        if status == 403 and not video_id.startswith("sc:"):  # 403 even after a fresh resolve
+            ytdlp_updater.request_update(f"upstream 403 for {video_id}")
         raise ExtractionError(f"Upstream audio returned HTTP {status}")
 
     headers = {

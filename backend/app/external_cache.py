@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy import delete
 from sqlalchemy.dialects.sqlite import insert
 from sqlmodel import Session
 
@@ -103,3 +104,10 @@ def delete_cache(key: str) -> None:
         if row is not None:
             session.delete(row)
             session.commit()
+
+
+def delete_prefix(prefix: str) -> None:
+    """Drop every row whose key starts with `prefix` (e.g. all stored stream URLs)."""
+    with Session(get_engine()) as session:
+        session.exec(delete(ExternalCache).where(ExternalCache.key.startswith(prefix)))  # type: ignore[call-overload,attr-defined]
+        session.commit()

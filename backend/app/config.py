@@ -40,6 +40,9 @@ class Settings:
     spotify_client_id: str = ""
     spotify_client_secret: str = field(default="", repr=False)  # never logged
     lastfm_api_key: str = field(default="", repr=False)  # song tags for genre mixes; never logged
+    # Keep yt-dlp current by itself: a daily `pip install -U`, and soon after YouTube lookups fail.
+    ytdlp_auto_update: bool = True
+    ytdlp_update_delay: float = 120.0  # seconds after startup before the first check
 
     @property
     def covers_dir(self) -> Path:
@@ -62,6 +65,8 @@ def load_settings() -> Settings:
         spotify_client_id=os.environ.get("SPOTIFY_CLIENT_ID", "").strip(),
         spotify_client_secret=os.environ.get("SPOTIFY_CLIENT_SECRET", "").strip(),
         lastfm_api_key=os.environ.get("LASTFM_API_KEY", "").strip(),
+        ytdlp_auto_update=os.environ.get("BOOTLEG_YTDLP_AUTO_UPDATE", "1").strip().lower() not in {"0", "false", "no", "off"},
+        ytdlp_update_delay=float(os.environ.get("BOOTLEG_YTDLP_UPDATE_DELAY", "120")),
     )
 
 

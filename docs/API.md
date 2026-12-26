@@ -65,10 +65,12 @@ Blocking calls run in a threadpool (`run_in_threadpool` / `anyio.to_thread`).
 | GET | /api/auth/me | – | `User` |
 | GET | /api/users | – | `User[]` (all users, for sharing) |
 | POST | /api/admin/users | `{username, password}` | `User` (admin only) |
-| POST | /api/admin/update-ytdlp | – | `{ok, before, after, output}` (admin only; runs `pip install -U yt-dlp yt-dlp-ejs` in the current interpreter) |
+| POST | /api/admin/update-ytdlp | – | `{ok, before, after, changed, output}` (admin only; runs `pip install -U yt-dlp yt-dlp-ejs` in the current interpreter) |
 
 First user created is admin. CLI: `python -m app.manage adduser <name> [--admin]`
 (prompts for password), `python -m app.manage update-ytdlp`.
+The server also runs the same update by itself (`app/ytdlp_updater.py`): shortly after startup, daily, and after a
+stream resolve or upstream 403 that looks like a stale yt-dlp (at most hourly). `BOOTLEG_YTDLP_AUTO_UPDATE=0` turns it off.
 
 ### Catalog
 | Method | Path | Response |
